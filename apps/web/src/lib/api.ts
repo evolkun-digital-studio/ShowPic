@@ -98,6 +98,8 @@ export type Shoot = {
   prompt_mode: PromptMode;
   custom_prompt: string | null;
   look: Partial<Look>;
+  references: ReferenceOut[];
+  model_ref_mode: ModelRefMode;
   credits_held: number;
   error: string | null;
   finalized: boolean;
@@ -110,7 +112,8 @@ export type Credits = {
   entries: { id: string; amount: number; type: string; note: string | null; created_at: string }[];
 };
 
-export type PromptMode = "realistic" | "custom";
+/** realistic = our prompt + look options; custom = your own scene text; reference = from reference images. */
+export type PromptMode = "realistic" | "custom" | "reference";
 
 /** Outfit styling + model appearance. Values come from GET /v1/look-options; "any"/"auto" = not chosen. */
 export type Look = {
@@ -138,6 +141,13 @@ export type LookOptions = {
   extras: LookOption[];
   max_extras: number;
 };
+
+/** Reference-mode photos. Keys come from uploadFiles(); at most 3 per role and 6 in total. */
+export type ReferenceRole = "model" | "outfit" | "pose";
+export type ReferenceIn = { key: string; role: ReferenceRole };
+export type ReferenceOut = ReferenceIn & { url: string | null };
+/** inspiration = similar look, new face; same_person = this exact person (needs their written consent). */
+export type ModelRefMode = "inspiration" | "same_person";
 
 export type RedoReason = "colour" | "logo" | "print" | "fit" | "face" | "pose" | "background" | "other";
 
@@ -207,6 +217,10 @@ export const api = {
       prompt_mode: PromptMode;
       custom_prompt?: string | null;
       look?: Look;
+      references?: ReferenceIn[];
+      reference_note?: string | null;
+      model_ref_mode?: ModelRefMode;
+      consent_confirmed?: boolean;
     },
     idempotencyKey: string,
   ) => post<Shoot>("/v1/shoots", d, { idempotencyKey }),

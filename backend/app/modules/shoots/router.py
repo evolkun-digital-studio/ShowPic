@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai import prompts
-from app.ai.prompts import MAX_CUSTOM_PROMPT
+from app.ai.prompts import MAX_CUSTOM_PROMPT, MAX_REFERENCE_NOTE
 from app.core import storage
 from app.core.config import settings
 from app.core.errors import AppError, not_found
@@ -24,6 +24,10 @@ from app.modules.credits import ledger
 router = APIRouter(prefix="/v1", tags=["shoots"])
 
 RedoReason = Literal["colour", "logo", "print", "fit", "face", "pose", "background", "other"]
+ReferenceRole = Literal["model", "outfit", "pose"]
+MAX_REFS_PER_ROLE = 3
+MAX_REFS_TOTAL = 6
+REF_ROLE_NAMES = {"model": "Model look", "outfit": "Outfit styling", "pose": "Pose & scene"}
 
 
 # Look option values come from the prompt library, so the API, prompts and /look-options never drift apart
@@ -41,15 +45,33 @@ class Look(BaseModel):
     vary_model: bool = False
 
 
+class ReferenceIn(BaseModel):
+    key: str = Field(min_length=1, max_length=500)
+    role: ReferenceRole
+
+
+class ReferenceOut(BaseModel):
+    key: str
+    role: str
+    url: str | None
+
+
 class ShootIn(BaseModel):
     garment_id: uuid.UUID
     preset_id: uuid.UUID
     brand_model_id: uuid.UUID | None = None
     num_images: int = Field(default=4, ge=1)
     priority: Literal["realtime", "batch"] = "realtime"
-    prompt_mode: Literal["realistic", "custom"] = "realistic"
+    # realistic = our prompt + look options; custom = the brand's scene text; reference = from reference images
+    prompt_mode: Literal["realistic", "custom", "reference"] = "realistic"
     custom_prompt: str | None = Field(default=None, max_length=MAX_CUSTOM_PROMPT)
-    look: Look = Look()
+    look: Look = Look()  # realistic and custom only; ignored (stored as {}) in reference mode
+    # Reference mode only: optional short instruction, e.g. "same vibe but in daylight" (stored in custom_prompt)
+    reference_note: str | None = Field(default=None, max_length=MAX_REFERENCE_NOTE)
+    # Reference mode only: photos uploaded via POST /v1/uploads/sign. See validate_references for the rules.
+    references: list[ReferenceIn] = Field(default_factory=list, max_length=MAX_REFS_TOTAL)
+    model_ref_mode: Literal["inspiration", "same_person"] = "inspiration"
+    consent_confirmed: bool = False
 
 
 class OutputOut(BaseModel):
@@ -76,6 +98,8 @@ class ShootOut(BaseModel):
     prompt_mode: str
     custom_prompt: str | None
     look: dict
+    references: list[ReferenceOut] = []
+    model_ref_mode: str = "inspiration"
     credits_held: int
     error: str | None
     finalized: bool
@@ -116,6 +140,12 @@ async def shoot_out(db: AsyncSession, s: Shoot, with_outputs: bool = True) -> Sh
         prompt_mode=s.prompt_mode,
         custom_prompt=s.custom_prompt,
         look=s.look or {},
+        references=[
+            # the clean copy once the worker made it (metadata stripped; raw uploads may be cleaned up later)
+            ReferenceOut(key=r["key"], role=r["role"], url=storage.presign_get(r.get("clean_key") or r["key"]))
+            for r in (s.references or [])
+        ],
+        model_ref_mode=s.model_ref_mode,
         credits_held=s.credits_held,
         error=s.error,
         finalized=s.finalized_at is not None,
@@ -153,6 +183,65 @@ async def _moderate_text(text_: str) -> None:
         raise AppError(
             "prompt_blocked", "This prompt was blocked by content moderation", 422, {"categories": result["categories"]}
         )
+
+
+def validate_references(body: ShootIn, workspace_id: uuid.UUID, flatlay: bool) -> list[dict]:
+    """Role limits, ownership, size, consent and brand-model rules. Returns the references to store."""
+    refs = list({r.key: r for r in body.references}.values())  # the same upload twice counts once
+    counts = {role: sum(r.role == role for r in refs) for role in REF_ROLE_NAMES}
+    for role, n in counts.items():
+        if n > MAX_REFS_PER_ROLE:
+            raise AppError(
+                "too_many_references", f"Up to {MAX_REFS_PER_ROLE} {REF_ROLE_NAMES[role]} images", 422, {"role": role}
+            )
+    if len(refs) > MAX_REFS_TOTAL:
+        raise AppError("too_many_references", f"Up to {MAX_REFS_TOTAL} reference images in total", 422)
+    if flatlay and counts["model"]:
+        raise AppError("references_not_for_flatlay", "Flat lays have no model; use outfit or pose references", 422)
+    if counts["model"] and body.brand_model_id:
+        raise AppError("brand_model_and_model_refs", "Choose a brand model OR model references, not both", 422)
+    if counts["model"] and body.model_ref_mode == "same_person" and not body.consent_confirmed:
+        raise AppError("consent_required", "Confirm you have this person's written consent to use their likeness", 422)
+    prefix = f"ws/{workspace_id}/uploads/"
+    for r in refs:
+        if not r.key.startswith(prefix):
+            raise AppError("forbidden_key", "Upload key does not belong to this workspace", 403)
+        meta = storage.head(r.key)
+        if meta is None:
+            raise AppError("upload_missing", f"Upload {r.key} not found; upload the file first", 400)
+        if meta["ContentLength"] > settings.max_upload_bytes:  # presigned PUT cannot enforce size, so check here
+            raise AppError("file_too_large", "File exceeds the upload limit", 413)
+    return [{"key": r.key, "role": r.role, "clean_key": None} for r in refs]
+
+
+async def _moderate_references(refs: list[dict]) -> None:
+    """Check every reference image with the moderation model (only when a real provider is configured)."""
+    if settings.use_mock_ai or not refs:
+        return
+    from app.ai import imaging
+    from app.ai.providers.base import ProviderError
+    from app.ai.providers.openai_provider import moderate_image
+
+    def check(key: str) -> dict:
+        png, _ = imaging.reencode(storage.get_bytes(key))
+        return moderate_image(png)
+
+    for i, r in enumerate(refs, start=1):
+        try:
+            result = await asyncio.to_thread(check, r["key"])
+        except ProviderError as exc:
+            raise AppError("moderation_unavailable", "Could not check the reference images, try again", 503) from exc
+        except Exception as exc:  # not a decodable image
+            raise AppError(
+                "reference_unreadable", f"Reference image {i} ({REF_ROLE_NAMES[r['role']]}) could not be read", 422
+            ) from exc
+        if result["flagged"]:
+            raise AppError(
+                "reference_blocked",
+                f"Reference image {i} ({REF_ROLE_NAMES[r['role']]}) was blocked by content moderation",
+                422,
+                {"index": i, "key": r["key"], "role": r["role"], "categories": result["categories"]},
+            )
 
 
 def _enqueue_shoot(shoot: Shoot) -> None:
@@ -204,6 +293,20 @@ async def create_shoot(
             raise AppError("prompt_too_short", "Describe the scene and model in at least a few words", 400)
         await _moderate_text(custom)
 
+    note = (body.reference_note or "").strip() if body.prompt_mode == "reference" else ""
+    if body.prompt_mode == "reference":
+        if not body.references:
+            raise AppError("references_required", "Add at least one reference image", 400)
+        if note:
+            await _moderate_text(note)
+    elif body.references:
+        raise AppError(
+            "references_only_in_reference_mode", "Reference images can only be used with the 'reference' mode", 400
+        )
+    references = validate_references(body, user.workspace_id, flatlay=preset.kind == "flatlay")
+    await _moderate_references(references)  # before any credits are held
+    has_model_refs = any(r["role"] == "model" for r in references)
+
     cost = body.num_images * preset.credits_per_image
     shoot = Shoot(
         workspace_id=user.workspace_id,
@@ -223,8 +326,14 @@ async def create_shoot(
         num_images=body.num_images,
         priority=body.priority,
         prompt_mode=body.prompt_mode,
-        custom_prompt=custom if body.prompt_mode == "custom" else None,
-        look={**body.look.model_dump(), "extras": list(dict.fromkeys(body.look.extras))},
+        # the column holds the brand's scene in custom mode and the optional note in reference mode
+        custom_prompt=custom if body.prompt_mode == "custom" else (note or None),
+        # in reference mode the references define the look
+        look={}
+        if body.prompt_mode == "reference"
+        else {**body.look.model_dump(), "extras": list(dict.fromkeys(body.look.extras))},
+        references=references,
+        model_ref_mode=body.model_ref_mode if has_model_refs else "inspiration",
         idempotency_key=idempotency_key,
         credits_held=cost,
         status="queued",

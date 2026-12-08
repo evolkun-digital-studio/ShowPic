@@ -173,9 +173,62 @@ def garment_reference_signature(garment_png: bytes) -> list[float]:
     return imaging.ab_signature(imaging.load(garment_png))
 
 
+REF_ROLE_ORDER = ("model", "outfit", "pose")
+MAX_INPUT_IMAGES = 8  # product + brand model / reference images sent to the provider
+MAX_BRAND_MODEL_REFS = 3
+
+
+def clean_reference_key(key: str) -> str:
+    return key.rsplit(".", 1)[0] + "-clean.png"
+
+
+def prepare_references(shoot_id: uuid.UUID) -> list[dict]:
+    """Re-encode each shoot reference once (strips metadata, max 2048 px) and store "<key>-clean.png".
+    Idempotent: references that already have a clean_key are skipped. Returns the updated list."""
+    with sync_session() as db:
+        shoot = db.get(Shoot, shoot_id)
+        refs = [dict(r) for r in (shoot.references or [])]
+        todo = [r for r in refs if not r.get("clean_key")]
+        if not todo:
+            return refs
+        for r in todo:
+            try:
+                clean_png, _ = imaging.reencode(storage.get_bytes(r["key"]))
+            except Exception as exc:
+                raise PermanentProviderError(f"{r['role']} reference image could not be read") from exc
+            r["clean_key"] = clean_reference_key(r["key"])
+            storage.put_bytes(r["clean_key"], clean_png)
+        shoot.references = refs  # new list, so the JSONB change is saved
+    return refs
+
+
+def provider_inputs(brand_model_pngs: list[bytes], refs: list[dict]):
+    """Fixed order after the product: brand model photos, then model, outfit and pose references, capped so
+    the product plus these is at most MAX_INPUT_IMAGES. Returns (pngs, labels incl. PRODUCT, references used)."""
+    labels = [prompts.PRODUCT]
+    pngs: list[bytes] = []
+    for png in brand_model_pngs[:MAX_BRAND_MODEL_REFS]:
+        pngs.append(png)
+        labels.append(prompts.BRAND_MODEL)
+    used = []
+    for role in REF_ROLE_ORDER:
+        for r in refs:
+            if r["role"] != role or len(labels) >= MAX_INPUT_IMAGES:
+                continue
+            pngs.append(storage.get_bytes(r["clean_key"]))
+            labels.append(prompts.REF_LABELS[role])
+            used.append({"key": r["key"], "role": role})
+    return pngs, labels, used
+
+
 def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
     """Generate one image, QA it, retry once with a new seed if it fails QA. Returns final output status.
-    Caller must already have claimed the output (status 'generating')."""
+    Caller must already have claimed the output (status 'generating').
+    Redo goes through here too, so it reuses the shoot's mode and stored (already cleaned) references."""
+    with sync_session() as db:
+        reference_mode = db.get(Shoot, shoot_id).prompt_mode == "reference"
+    # Only reference mode sends reference images; the other modes never load them
+    references = prepare_references(shoot_id) if reference_mode else []
     with sync_session() as db:
         shoot = db.get(Shoot, shoot_id)
         garment = db.get(Garment, shoot.garment_id)
@@ -183,7 +236,11 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
         if _spend_today(db) >= settings.daily_ai_spend_cap_usd:
             raise PermanentProviderError("daily AI spend cap reached")
         garment_png = storage.get_bytes(garment.clean_key)
-        refs = [imaging.to_png(imaging.load(storage.get_bytes(k))) for k in (bm.reference_keys if bm else [])][:3]
+        bm_pngs = [
+            imaging.to_png(imaging.load(storage.get_bytes(k)))
+            for k in (bm.reference_keys if bm else [])[:MAX_BRAND_MODEL_REFS]
+        ]
+        refs, image_labels, refs_used = provider_inputs(bm_pngs, references)
         position = db.get(Output, output_id).position
         prompt = prompts.build_prompt(
             shoot.preset_snapshot,
@@ -193,6 +250,9 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
             custom_prompt=shoot.custom_prompt,
             position=position,
             look=shoot.look,
+            image_labels=image_labels,
+            model_ref_mode=shoot.model_ref_mode,
+            reference_note=shoot.custom_prompt if reference_mode else None,
         )
         g_json, g_category = garment.garment_json, garment.category
     g_sig = garment_reference_signature(garment_png)
@@ -246,6 +306,9 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
                     "preset_version": shoot.preset_snapshot.get("version"),
                     "prompt_mode": shoot.prompt_mode,
                     "look": shoot.look,
+                    "model_ref_mode": shoot.model_ref_mode,
+                    "references": refs_used,
+                    "input_images": image_labels,
                     **result.meta,
                 },
                 cost_usd=Output.cost_usd + Decimal(str(result.cost_usd)),

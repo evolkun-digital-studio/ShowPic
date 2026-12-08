@@ -150,6 +150,12 @@ class Shoot(Base):
     custom_prompt: Mapped[str | None] = mapped_column(Text)
     # outfit styling + model appearance chosen for the shoot (see app.ai.prompts look options)
     look: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}", nullable=False)
+    # per-shoot reference photos: [{"key", "role": model|outfit|pose, "clean_key"}] (clean_key set by the worker)
+    references: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]", nullable=False)
+    # inspiration = similar look, new face; same_person = keep the person's identity (consent confirmed at creation)
+    model_ref_mode: Mapped[str] = mapped_column(
+        String(20), default="inspiration", server_default="inspiration", nullable=False
+    )
     idempotency_key: Mapped[str] = mapped_column(String(200), nullable=False)
     credits_held: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     error: Mapped[str | None] = mapped_column(Text)
