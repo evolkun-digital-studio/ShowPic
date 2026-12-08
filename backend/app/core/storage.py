@@ -1,0 +1,80 @@
+"""S3-compatible storage: MinIO locally, Cloudflare R2 in production.
+
+Two clients: the internal one talks to the storage service from inside Docker; the public one signs URLs
+with the hostname the browser can reach (the host is part of the signature).
+Keys: ws/{workspace}/uploads/..., ws/{workspace}/outputs/..., ws/{workspace}/exports/...
+"""
+
+import io
+import uuid
+
+import boto3
+from botocore.config import Config
+
+from app.core.config import settings
+
+_cfg = Config(signature_version="s3v4", s3={"addressing_style": "path"})
+
+
+def _client(endpoint: str):
+    return boto3.client(
+        "s3",
+        endpoint_url=endpoint,
+        aws_access_key_id=settings.s3_access_key,
+        aws_secret_access_key=settings.s3_secret_key,
+        region_name=settings.s3_region,
+        config=_cfg,
+    )
+
+
+internal = _client(settings.s3_endpoint_internal)
+public = _client(settings.s3_endpoint_public)
+
+ALLOWED_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+
+
+def upload_key(workspace_id, content_type: str) -> str:
+    return f"ws/{workspace_id}/uploads/{uuid.uuid4()}.{ALLOWED_TYPES[content_type]}"
+
+
+def output_key(workspace_id, shoot_id, position: int) -> str:
+    return f"ws/{workspace_id}/outputs/{shoot_id}/{position}-{uuid.uuid4().hex[:8]}.png"
+
+
+def presign_put(key: str, content_type: str) -> str:
+    return public.generate_presigned_url(
+        "put_object",
+        Params={"Bucket": settings.s3_bucket, "Key": key, "ContentType": content_type},
+        ExpiresIn=settings.presign_expiry_seconds,
+    )
+
+
+def presign_get(key: str | None) -> str | None:
+    if not key:
+        return None
+    return public.generate_presigned_url(
+        "get_object", Params={"Bucket": settings.s3_bucket, "Key": key}, ExpiresIn=settings.presign_expiry_seconds
+    )
+
+
+def head(key: str) -> dict | None:
+    try:
+        return internal.head_object(Bucket=settings.s3_bucket, Key=key)
+    except internal.exceptions.ClientError:
+        return None
+
+
+def get_bytes(key: str) -> bytes:
+    return internal.get_object(Bucket=settings.s3_bucket, Key=key)["Body"].read()
+
+
+def put_bytes(key: str, data: bytes, content_type: str = "image/png") -> None:
+    internal.upload_fileobj(io.BytesIO(data), settings.s3_bucket, key, ExtraArgs={"ContentType": content_type})
+
+
+def delete_prefix(prefix: str) -> None:
+    paginator = internal.get_paginator("list_objects_v2")
+    for page in paginator.paginate(Bucket=settings.s3_bucket, Prefix=prefix):
+        objs = [{"Key": o["Key"]} for o in page.get("Contents", [])]
+        if objs:
+            internal.delete_objects(Bucket=settings.s3_bucket, Delete={"Objects": objs})

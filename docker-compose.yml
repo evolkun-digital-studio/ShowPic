@@ -1,0 +1,101 @@
+# AI Fashion Photoshoot Studio - local development stack
+# Start everything:  docker compose up --build
+# Web: http://localhost:3000   API docs: http://localhost:8000/docs   MinIO console: http://localhost:9001
+
+x-backend: &backend
+  build: ./backend
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql+asyncpg://studio:studio@db:5432/studio
+    SYNC_DATABASE_URL: postgresql+psycopg://studio:studio@db:5432/studio
+    REDIS_URL: redis://redis:6379/0
+    BROKER_URL: redis://redis:6379/1
+    S3_ENDPOINT_INTERNAL: http://minio:9000
+    S3_ENDPOINT_PUBLIC: http://localhost:9000
+  depends_on:
+    db: { condition: service_healthy }
+    redis: { condition: service_healthy }
+    minio: { condition: service_started }
+  restart: unless-stopped
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: studio
+      POSTGRES_PASSWORD: studio
+      POSTGRES_DB: studio
+    ports: ["5433:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U studio -d studio"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6380:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # S3-compatible storage (Cloudflare R2 in production).
+  # MinIO Inc. stopped publishing images in Oct 2025; this is a maintained community build of the same server.
+  minio:
+    image: pgsty/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports: ["9000:9000", "9001:9001"]
+    volumes: [miniodata:/data]
+
+  # Runs migrations, seeds presets, creates the storage bucket + CORS, then exits
+  migrate:
+    <<: *backend
+    restart: "no"
+    command: sh -c "alembic upgrade head && python -m app.scripts.seed && python -m app.scripts.setup_storage"
+
+  api:
+    <<: *backend
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    ports: ["8000:8000"]
+    volumes: ["./backend/app:/app/app"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/healthz')"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  worker:
+    <<: *backend
+    # threads pool: AI calls are I/O bound, so threads beat prefork processes on memory
+    command: celery -A app.workers.celery_app worker -Q realtime,batch,exports,maintenance -P threads -c 8 --loglevel=INFO
+    volumes: ["./backend/app:/app/app"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  beat:
+    <<: *backend
+    command: celery -A app.workers.celery_app beat --loglevel=INFO --schedule=/home/app/celerybeat-schedule
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  web:
+    build:
+      context: ./apps/web
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:8000
+    ports: ["3000:3000"]
+    depends_on:
+      api: { condition: service_healthy }
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  miniodata:

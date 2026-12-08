@@ -1,0 +1,72 @@
+import logging
+import time
+import uuid
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
+
+from app.core.config import settings
+from app.core.errors import register_error_handlers
+from app.core.redis import async_redis
+from app.db.session import async_engine
+from app.modules.admin.router import router as admin_router
+from app.modules.auth.router import account_router
+from app.modules.auth.router import router as auth_router
+from app.modules.brand_models.router import router as brand_models_router
+from app.modules.credits.router import router as credits_router
+from app.modules.garments.router import router as garments_router
+from app.modules.presets.router import router as presets_router
+from app.modules.shoots.router import router as shoots_router
+
+logging.basicConfig(level=logging.INFO, format='{"ts":"%(asctime)s","level":"%(levelname)s","msg":"%(message)s"}')
+log = logging.getLogger("api")
+
+app = FastAPI(title="AI Fashion Photoshoot API", version="1.0.0")
+register_error_handlers(app)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origin_list,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.middleware("http")
+async def request_id(request: Request, call_next):
+    rid = request.headers.get("X-Request-ID") or uuid.uuid4().hex
+    start = time.perf_counter()
+    response = await call_next(request)
+    response.headers["X-Request-ID"] = rid
+    log.info(
+        "%s %s %s %.0fms rid=%s",
+        request.method,
+        request.url.path,
+        response.status_code,
+        (time.perf_counter() - start) * 1000,
+        rid,
+    )
+    return response
+
+
+for r in (
+    auth_router,
+    account_router,
+    garments_router,
+    presets_router,
+    brand_models_router,
+    shoots_router,
+    credits_router,
+    admin_router,
+):
+    app.include_router(r)
+
+
+@app.get("/healthz", tags=["health"])
+async def healthz():
+    async with async_engine.connect() as conn:
+        await conn.execute(text("SELECT 1"))
+    await async_redis.ping()
+    return {"ok": True, "ai": "mock" if settings.use_mock_ai else "openai"}

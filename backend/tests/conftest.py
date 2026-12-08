@@ -1,0 +1,91 @@
+"""Integration tests run against real Postgres + Redis + S3 (MinIO in Docker). Celery runs tasks inline.
+
+docker compose run --rm -e DATABASE_URL=... api pytest     (see README)
+"""
+
+import os
+
+os.environ.setdefault("ENVIRONMENT", "test")
+os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://studio:studio@localhost:5432/studio_test")
+os.environ.setdefault("SYNC_DATABASE_URL", "postgresql+psycopg://studio:studio@localhost:5432/studio_test")
+os.environ.setdefault("REDIS_URL", "redis://localhost:6379/5")
+os.environ.setdefault("BROKER_URL", "redis://localhost:6379/6")
+os.environ.setdefault("S3_BUCKET", "studio-test")
+os.environ["OPENAI_API_KEY"] = ""  # always the mock provider in tests
+os.environ["SIGNUP_FREE_CREDITS"] = "20"
+
+import io  # noqa: E402
+
+import httpx  # noqa: E402
+import pytest  # noqa: E402
+from PIL import Image, ImageDraw  # noqa: E402
+from sqlalchemy import text  # noqa: E402
+
+from alembic import command  # noqa: E402
+from alembic.config import Config  # noqa: E402
+from app.core import storage  # noqa: E402
+from app.core.config import settings  # noqa: E402
+from app.db.session import sync_engine  # noqa: E402
+from app.workers.celery_app import app as celery_app  # noqa: E402
+
+celery_app.conf.task_always_eager = True
+celery_app.conf.task_eager_propagates = True
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+@pytest.fixture(scope="session", autouse=True)
+def database():
+    with sync_engine.begin() as conn:
+        conn.execute(text("DROP SCHEMA public CASCADE; CREATE SCHEMA public;"))
+    cfg = Config(os.path.join(HERE, "alembic.ini"))
+    cfg.set_main_option("script_location", os.path.join(HERE, "alembic"))
+    command.upgrade(cfg, "head")
+    from app.scripts.seed import main as seed
+
+    seed()
+    try:
+        storage.internal.create_bucket(Bucket=settings.s3_bucket)
+    except Exception:
+        pass
+    yield
+
+
+@pytest.fixture
+async def client():
+    from app.main import app
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+        yield c
+
+
+def garment_photo(colour=(20, 40, 120), size=(1200, 1600)) -> bytes:
+    """A navy 'shirt' with a white stripe and some texture on a light background."""
+    img = Image.new("RGB", size, (240, 240, 238))
+    d = ImageDraw.Draw(img)
+    w, h = size
+    d.rectangle([w * 0.2, h * 0.15, w * 0.8, h * 0.85], fill=colour)
+    d.rectangle([w * 0.2, h * 0.45, w * 0.8, h * 0.5], fill=(250, 250, 250))
+    for x in range(int(w * 0.2), int(w * 0.8), 12):
+        d.line([(x, h * 0.15), (x, h * 0.85)], fill=tuple(min(255, c + 25) for c in colour))
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=92)
+    return buf.getvalue()
+
+
+async def signup(client, email: str, brand: str = "Test Brand") -> dict:
+    r = await client.post("/v1/auth/signup", json={"email": email, "password": "password123", "brand_name": brand})
+    assert r.status_code == 201, r.text
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+async def upload(client, headers, data: bytes, content_type="image/jpeg") -> str:
+    r = await client.post(
+        "/v1/uploads/sign", headers=headers, json={"files": [{"content_type": content_type, "size": len(data)}]}
+    )
+    assert r.status_code == 200, r.text
+    signed = r.json()[0]
+    async with httpx.AsyncClient() as raw:
+        put = await raw.put(signed["url"], content=data, headers={"Content-Type": content_type})
+    assert put.status_code in (200, 204), put.text
+    return signed["key"]

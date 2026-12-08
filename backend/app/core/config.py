@@ -1,0 +1,69 @@
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    environment: str = "local"
+    jwt_secret: str = "dev-secret-change-me"
+    jwt_expiry_minutes: int = 60 * 24
+    cors_origins: str = "http://localhost:3000"
+
+    database_url: str = "postgresql+asyncpg://studio:studio@localhost:5432/studio"
+    sync_database_url: str = "postgresql+psycopg://studio:studio@localhost:5432/studio"
+    # Set to 0 behind a transaction-mode pooler (Supabase Supavisor / PgBouncer)
+    db_statement_cache_size: int = 100
+
+    redis_url: str = "redis://localhost:6379/0"
+    broker_url: str = "redis://localhost:6379/1"
+
+    s3_endpoint_internal: str = "http://localhost:9000"
+    s3_endpoint_public: str = "http://localhost:9000"
+    s3_bucket: str = "studio"
+    s3_access_key: str = "minioadmin"
+    s3_secret_key: str = "minioadmin"
+    s3_region: str = "us-east-1"
+    presign_expiry_seconds: int = 15 * 60
+    max_upload_bytes: int = 20 * 1024 * 1024
+
+    openai_api_key: str = ""
+    image_model_final: str = "gpt-image-2.6-sunburst"
+    image_model_preview: str = "gpt-image-2.6-flare"
+    image_size: str = "1024x1536"
+    image_quality: str = "high"
+    provider_timeout_seconds: int = 300
+
+    signup_free_credits: int = 20
+    max_free_redos_per_output: int = 2
+    max_images_per_shoot: int = 8
+    daily_ai_spend_cap_usd: float = 50.0
+    shoot_rate_limit_per_minute: int = 10
+
+    # Garment input checks: below *_hard the upload is rejected, below *_warn it is accepted with a warning
+    input_min_side_hard: int = 400  # px on the short side
+    input_min_side_warn: int = 768
+    input_blur_hard: float = 12.0  # variance of Laplacian
+    input_blur_warn: float = 40.0
+
+    qa_pass_threshold: float = 0.80
+    qa_review_threshold: float = 0.65
+
+    heartbeat_timeout_minutes: int = 10
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def use_mock_ai(self) -> bool:
+        return not self.openai_api_key
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+settings = get_settings()

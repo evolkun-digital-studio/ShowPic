@@ -1,0 +1,397 @@
+import asyncio
+import uuid
+from datetime import UTC, datetime
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Header, Query, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.ai import prompts
+from app.ai.prompts import MAX_CUSTOM_PROMPT
+from app.core import storage
+from app.core.config import settings
+from app.core.errors import AppError, not_found
+from app.core.redis import async_redis, rate_limit, shoot_channel
+from app.core.security import CurrentUser, current_user, current_user_sse
+from app.db.models import BrandModel, Garment, Output, Preset, ProviderCall, Shoot
+from app.db.session import get_db
+from app.modules.credits import ledger
+
+router = APIRouter(prefix="/v1", tags=["shoots"])
+
+RedoReason = Literal["colour", "logo", "print", "fit", "face", "pose", "background", "other"]
+
+
+# Look option values come from the prompt library, so the API, prompts and /look-options never drift apart
+class Look(BaseModel):
+    style: Literal[tuple(prompts.STYLES)] = "auto"  # type: ignore[valid-type]
+    region: Literal[tuple(prompts.REGIONS)] = "any"  # type: ignore[valid-type]
+    skin_tone: Literal[tuple(prompts.SKIN_TONES)] = "any"  # type: ignore[valid-type]
+    gender: Literal[tuple(prompts.GENDERS)] = "any"  # type: ignore[valid-type]
+    age: Literal[tuple(prompts.AGES)] = "any"  # type: ignore[valid-type]
+    body_type: Literal[tuple(prompts.BODY_TYPES)] = "any"  # type: ignore[valid-type]
+    hair: Literal[tuple(prompts.HAIR)] = "any"  # type: ignore[valid-type]
+    extras: list[Literal[tuple(prompts.FACE_EXTRAS)]] = Field(  # type: ignore[valid-type]
+        default_factory=list, max_length=prompts.MAX_EXTRAS
+    )
+    vary_model: bool = False
+
+
+class ShootIn(BaseModel):
+    garment_id: uuid.UUID
+    preset_id: uuid.UUID
+    brand_model_id: uuid.UUID | None = None
+    num_images: int = Field(default=4, ge=1)
+    priority: Literal["realtime", "batch"] = "realtime"
+    prompt_mode: Literal["realistic", "custom"] = "realistic"
+    custom_prompt: str | None = Field(default=None, max_length=MAX_CUSTOM_PROMPT)
+    look: Look = Look()
+
+
+class OutputOut(BaseModel):
+    id: uuid.UUID
+    position: int
+    status: str
+    image_url: str | None
+    qa_score: float | None
+    qa_details: dict
+    model: str | None
+    kept: bool
+    redo_count: int
+    redos_left: int
+
+
+class ShootOut(BaseModel):
+    id: uuid.UUID
+    status: str
+    garment_id: uuid.UUID
+    preset_id: uuid.UUID
+    preset_name: str | None
+    brand_model_id: uuid.UUID | None
+    num_images: int
+    prompt_mode: str
+    custom_prompt: str | None
+    look: dict
+    credits_held: int
+    error: str | None
+    finalized: bool
+    created_at: datetime
+    outputs: list[OutputOut] = []
+
+
+def output_out(o: Output) -> OutputOut:
+    return OutputOut(
+        id=o.id,
+        position=o.position,
+        status=o.status,
+        image_url=storage.presign_get(o.image_key),
+        qa_score=float(o.qa_score) if o.qa_score is not None else None,
+        qa_details=o.qa_details,
+        model=o.model,
+        kept=o.kept_at is not None,
+        redo_count=o.redo_count,
+        redos_left=max(0, settings.max_free_redos_per_output - o.redo_count),
+    )
+
+
+async def shoot_out(db: AsyncSession, s: Shoot, with_outputs: bool = True) -> ShootOut:
+    outs = []
+    if with_outputs:
+        outs = [
+            output_out(o)
+            for o in (await db.scalars(select(Output).where(Output.shoot_id == s.id).order_by(Output.position))).all()
+        ]
+    return ShootOut(
+        id=s.id,
+        status=s.status,
+        garment_id=s.garment_id,
+        preset_id=s.preset_id,
+        preset_name=s.preset_snapshot.get("name"),
+        brand_model_id=s.brand_model_id,
+        num_images=s.num_images,
+        prompt_mode=s.prompt_mode,
+        custom_prompt=s.custom_prompt,
+        look=s.look or {},
+        credits_held=s.credits_held,
+        error=s.error,
+        finalized=s.finalized_at is not None,
+        created_at=s.created_at,
+        outputs=outs,
+    )
+
+
+async def get_shoot(db: AsyncSession, user: CurrentUser, shoot_id: uuid.UUID) -> Shoot:
+    s = await db.get(Shoot, shoot_id)
+    if not s or s.workspace_id != user.workspace_id:
+        raise not_found("Shoot")
+    return s
+
+
+async def _check_spend_cap(db: AsyncSession) -> None:
+    today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    spent = await db.scalar(
+        select(func.coalesce(func.sum(ProviderCall.cost_usd), 0)).where(ProviderCall.created_at >= today)
+    )
+    if float(spent) >= settings.daily_ai_spend_cap_usd:
+        raise AppError("spend_cap_reached", "Daily AI spend cap reached; new shoots are paused until tomorrow", 503)
+
+
+async def _moderate_text(text_: str) -> None:
+    """Block custom prompts that break content rules (only when a real provider is configured)."""
+    if settings.use_mock_ai:
+        return
+    import asyncio as _asyncio
+
+    from app.ai.providers.openai_provider import moderate_text
+
+    result = await _asyncio.to_thread(moderate_text, text_)
+    if result["flagged"]:
+        raise AppError(
+            "prompt_blocked", "This prompt was blocked by content moderation", 422, {"categories": result["categories"]}
+        )
+
+
+def _enqueue_shoot(shoot: Shoot) -> None:
+    from app.workers.tasks import run_shoot
+
+    run_shoot.apply_async(args=[str(shoot.id)], queue=shoot.priority)
+
+
+@router.get("/look-options")
+async def look_options(_: CurrentUser = Depends(current_user)) -> dict:
+    """Every look option value with a human label, so clients don't hardcode them."""
+    return prompts.look_options()
+
+
+@router.post("/shoots", response_model=ShootOut, status_code=201)
+async def create_shoot(
+    body: ShootIn,
+    idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=8, max_length=200),
+    user: CurrentUser = Depends(current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    existing = await db.scalar(
+        select(Shoot).where(Shoot.workspace_id == user.workspace_id, Shoot.idempotency_key == idempotency_key)
+    )
+    if existing:
+        return await shoot_out(db, existing)
+
+    await rate_limit(f"shoots:{user.workspace_id}", settings.shoot_rate_limit_per_minute)
+    if body.num_images > settings.max_images_per_shoot:
+        raise AppError("too_many_images", f"Max {settings.max_images_per_shoot} images per shoot")
+    await _check_spend_cap(db)
+
+    garment = await db.get(Garment, body.garment_id)
+    if not garment or garment.workspace_id != user.workspace_id:
+        raise not_found("Garment")
+    if garment.status != "ready":
+        raise AppError("garment_not_ready", "Garment is not ready (still analysing or rejected)", 409)
+    preset = await db.get(Preset, body.preset_id)
+    if not preset or not preset.active:
+        raise not_found("Preset")
+    if body.brand_model_id:
+        bm = await db.get(BrandModel, body.brand_model_id)
+        if not bm or bm.workspace_id != user.workspace_id:
+            raise not_found("Brand model")
+
+    custom = (body.custom_prompt or "").strip()
+    if body.prompt_mode == "custom":
+        if len(custom) < 10:
+            raise AppError("prompt_too_short", "Describe the scene and model in at least a few words", 400)
+        await _moderate_text(custom)
+
+    cost = body.num_images * preset.credits_per_image
+    shoot = Shoot(
+        workspace_id=user.workspace_id,
+        garment_id=garment.id,
+        preset_id=preset.id,
+        brand_model_id=body.brand_model_id,
+        preset_snapshot={
+            "slug": preset.slug,
+            "name": preset.name,
+            "kind": preset.kind,
+            "version": preset.version,
+            "prompt_template": preset.prompt_template,
+            "params": preset.params,
+            "model_route": preset.model_route,
+            "credits_per_image": preset.credits_per_image,
+        },
+        num_images=body.num_images,
+        priority=body.priority,
+        prompt_mode=body.prompt_mode,
+        custom_prompt=custom if body.prompt_mode == "custom" else None,
+        look={**body.look.model_dump(), "extras": list(dict.fromkeys(body.look.extras))},
+        idempotency_key=idempotency_key,
+        credits_held=cost,
+        status="queued",
+    )
+    db.add(shoot)
+    try:
+        await db.flush()
+        # hold + shoot + outputs commit together, or not at all
+        await db.run_sync(lambda s: ledger.hold_for_shoot(s, user.workspace_id, shoot.id, cost))
+        db.add_all(
+            [Output(workspace_id=user.workspace_id, shoot_id=shoot.id, position=i) for i in range(body.num_images)]
+        )
+        await db.commit()
+    except IntegrityError:
+        # Same Idempotency-Key raced in from a parallel request: return the winner
+        await db.rollback()
+        winner = await db.scalar(
+            select(Shoot).where(Shoot.workspace_id == user.workspace_id, Shoot.idempotency_key == idempotency_key)
+        )
+        return await shoot_out(db, winner)
+    except AppError:
+        await db.rollback()
+        raise
+
+    _enqueue_shoot(shoot)
+    return await shoot_out(db, shoot)
+
+
+@router.get("/shoots", response_model=list[ShootOut])
+async def list_shoots(
+    user: CurrentUser = Depends(current_user),
+    db: AsyncSession = Depends(get_db),
+    before: datetime | None = Query(default=None),
+    limit: int = Query(default=20, le=100),
+):
+    q = select(Shoot).where(Shoot.workspace_id == user.workspace_id)
+    if before:
+        q = q.where(Shoot.created_at < before)
+    rows = (await db.scalars(q.order_by(Shoot.created_at.desc()).limit(limit))).all()
+    return [await shoot_out(db, s) for s in rows]
+
+
+@router.get("/shoots/{shoot_id}", response_model=ShootOut)
+async def read_shoot(
+    shoot_id: uuid.UUID, user: CurrentUser = Depends(current_user), db: AsyncSession = Depends(get_db)
+):
+    return await shoot_out(db, await get_shoot(db, user, shoot_id))
+
+
+@router.get("/shoots/{shoot_id}/events")
+async def shoot_events(
+    shoot_id: uuid.UUID,
+    request: Request,
+    user: CurrentUser = Depends(current_user_sse),
+    db: AsyncSession = Depends(get_db),
+):
+    """Server-sent events. Sends a keep-alive comment every 15 s so proxies (Cloudflare ~100 s) keep it open.
+    Clients refetch GET /shoots/{id} on each event; polling every 3 s is the fallback."""
+    await get_shoot(db, user, shoot_id)
+
+    async def stream():
+        pubsub = async_redis.pubsub()
+        await pubsub.subscribe(shoot_channel(shoot_id))
+        try:
+            yield "event: ready\ndata: {}\n\n"
+            started = asyncio.get_running_loop().time()
+            while not await request.is_disconnected():
+                msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=15)
+                if msg:
+                    yield f"event: update\ndata: {msg['data']}\n\n"
+                else:
+                    yield ": keep-alive\n\n"
+                if asyncio.get_running_loop().time() - started > 600:
+                    break
+        finally:
+            await pubsub.unsubscribe()
+            await pubsub.aclose()
+
+    return StreamingResponse(
+        stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+    )
+
+
+async def _get_output_locked(db: AsyncSession, user: CurrentUser, shoot_id: uuid.UUID, output_id: uuid.UUID):
+    shoot = await get_shoot(db, user, shoot_id)
+    out = await db.scalar(select(Output).where(Output.id == output_id, Output.shoot_id == shoot.id).with_for_update())
+    if not out:
+        raise not_found("Output")
+    return shoot, out
+
+
+@router.post("/shoots/{shoot_id}/outputs/{output_id}/keep", response_model=OutputOut)
+async def keep_output(
+    shoot_id: uuid.UUID,
+    output_id: uuid.UUID,
+    user: CurrentUser = Depends(current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Keeping an image is what we charge for: one held credit becomes a capture."""
+    shoot, out = await _get_output_locked(db, user, shoot_id, output_id)
+    if out.kept_at is not None:
+        return output_out(out)  # idempotent
+    if shoot.finalized_at is not None:
+        raise AppError("shoot_finalised", "This shoot is finalised; unkept credits were already returned", 409)
+    if out.status not in ("ready", "needs_review"):
+        raise AppError("output_not_ready", "Only finished images can be kept", 409)
+    cost = int(shoot.preset_snapshot.get("credits_per_image", 1))
+    await db.run_sync(lambda s: ledger.capture_for_output(s, user.workspace_id, shoot.id, out.id, cost))
+    out.kept_at = datetime.now(UTC)
+    await db.commit()
+    return output_out(out)
+
+
+class RedoIn(BaseModel):
+    reason: RedoReason
+    note: str | None = Field(default=None, max_length=300)
+
+
+@router.post("/shoots/{shoot_id}/outputs/{output_id}/redo", response_model=OutputOut)
+async def redo_output(
+    shoot_id: uuid.UUID,
+    output_id: uuid.UUID,
+    body: RedoIn,
+    user: CurrentUser = Depends(current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Regenerate one image. Free up to MAX_FREE_REDOS_PER_OUTPUT; the reason is stored as a labelled failure."""
+    shoot, out = await _get_output_locked(db, user, shoot_id, output_id)
+    if shoot.finalized_at is not None:
+        raise AppError("shoot_finalised", "This shoot is finalised", 409)
+    if out.kept_at is not None:
+        raise AppError("already_kept", "Kept images cannot be regenerated", 409)
+    if out.status not in ("ready", "needs_review", "failed"):
+        raise AppError("output_busy", "This image is still being generated", 409)
+    if out.redo_count >= settings.max_free_redos_per_output:
+        raise AppError("redo_limit", "No free redos left for this image", 402)
+    await rate_limit(f"redo:{user.workspace_id}", settings.shoot_rate_limit_per_minute * 3)
+    await _check_spend_cap(db)
+    out.redo_count += 1
+    out.redo_reasons = [
+        *out.redo_reasons,
+        {"reason": body.reason, "note": body.note, "previous_key": out.image_key, "at": datetime.now(UTC).isoformat()},
+    ]
+    out.status = "pending"
+    await db.commit()
+    from app.workers.tasks import regenerate_output
+
+    regenerate_output.apply_async(args=[str(out.id)], queue="realtime")
+    return output_out(out)
+
+
+@router.post("/shoots/{shoot_id}/finalize", response_model=ShootOut)
+async def finalize_shoot(
+    shoot_id: uuid.UUID, user: CurrentUser = Depends(current_user), db: AsyncSession = Depends(get_db)
+):
+    """Done reviewing: return held credits for every image not kept."""
+    shoot = await get_shoot(db, user, shoot_id)
+    if shoot.finalized_at is None:
+        busy = await db.scalar(
+            select(func.count())
+            .select_from(Output)
+            .where(Output.shoot_id == shoot.id, Output.status.in_(("pending", "generating")))
+        )
+        if busy:
+            raise AppError("shoot_busy", "Wait for all images to finish before finalising", 409)
+        await db.run_sync(lambda s: ledger.release_remaining(s, user.workspace_id, shoot.id))
+        await db.execute(update(Shoot).where(Shoot.id == shoot.id).values(finalized_at=func.now()))
+        await db.commit()
+        await db.refresh(shoot)
+    return await shoot_out(db, shoot)

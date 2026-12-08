@@ -1,0 +1,74 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { Button, ErrorNote, Input } from "@/components/ui";
+import { api, tokenStore } from "@/lib/api";
+
+export function AuthForm({ mode }: { mode: "login" | "signup" }) {
+  const router = useRouter();
+  const [error, setError] = useState<unknown>(null);
+  const [loading, setLoading] = useState(false);
+
+  async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    setLoading(true);
+    setError(null);
+    try {
+      const email = String(f.get("email"));
+      const password = String(f.get("password"));
+      const res =
+        mode === "signup"
+          ? await api.signup({ email, password, brand_name: String(f.get("brand_name")), name: String(f.get("name") || "") || undefined })
+          : await api.login({ email, password });
+      tokenStore.set(res.access_token);
+      router.replace("/dashboard");
+    } catch (err) {
+      setError(err);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="flex min-h-screen items-center justify-center px-6">
+      <div className="w-full max-w-sm">
+        <Link href="/" className="font-display text-2xl">
+          Studio
+        </Link>
+        <h1 className="mt-8 text-xl font-medium">{mode === "signup" ? "Create your brand workspace" : "Welcome back"}</h1>
+        <form onSubmit={onSubmit} className="mt-6 space-y-4">
+          {mode === "signup" && (
+            <>
+              <Input name="brand_name" label="Brand name" required maxLength={200} />
+              <Input name="name" label="Your name" />
+            </>
+          )}
+          <Input name="email" type="email" label="Email" required autoComplete="email" />
+          <Input
+            name="password"
+            type="password"
+            label="Password"
+            required
+            minLength={8}
+            autoComplete={mode === "signup" ? "new-password" : "current-password"}
+            hint={mode === "signup" ? "At least 8 characters" : undefined}
+          />
+          <ErrorNote error={error} />
+          <Button type="submit" loading={loading} className="w-full">
+            {mode === "signup" ? "Create account" : "Sign in"}
+          </Button>
+        </form>
+        <p className="mt-6 text-sm text-ink-soft">
+          {mode === "signup" ? (
+            <>Already have an account? <Link href="/login" className="text-ink underline">Sign in</Link></>
+          ) : (
+            <>New here? <Link href="/signup" className="text-ink underline">Create an account</Link></>
+          )}
+        </p>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,201 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { use, useEffect, useState } from "react";
+import { Badge, Button, Card, ErrorNote, PageHeader, statusTone } from "@/components/ui";
+import { api, type LookOptions, type Output, type RedoReason, type Shoot } from "@/lib/api";
+
+const REASONS: { value: RedoReason; label: string }[] = [
+  { value: "colour", label: "Colour is wrong" },
+  { value: "logo", label: "Logo or text wrong" },
+  { value: "print", label: "Print or pattern wrong" },
+  { value: "fit", label: "Fit or length changed" },
+  { value: "face", label: "Model looks different" },
+  { value: "pose", label: "Bad pose or hands" },
+  { value: "background", label: "Background" },
+  { value: "other", label: "Something else" },
+];
+
+/** Human labels for the shoot's chosen look; defaults ("auto"/"any") are left out. */
+function lookBadges(look: Shoot["look"], options?: LookOptions): string[] {
+  const label = (field: Exclude<keyof LookOptions, "max_extras">, value: string) =>
+    options?.[field].find((o) => o.value === value)?.label ?? value.replace(/_/g, " ");
+  const out: string[] = [];
+  if (look.style && look.style !== "auto") out.push(label("style", look.style));
+  for (const f of ["region", "gender", "age", "skin_tone", "body_type", "hair"] as const) {
+    const v = look[f];
+    if (v && v !== "any") out.push(f === "skin_tone" ? `${label(f, v)} skin` : f === "age" ? `age ${label(f, v)}` : label(f, v));
+  }
+  for (const e of look.extras ?? []) out.push(label("extras", e));
+  if (look.vary_model) out.push("different person each image");
+  return out;
+}
+
+const busy = (s?: Shoot) =>
+  !!s && (["queued", "processing"].includes(s.status) || s.outputs.some((o) => ["pending", "generating"].includes(o.status)));
+
+/** Live updates via server-sent events; TanStack polling every 3 s is the fallback. */
+function useShootEvents(id: string, active: boolean) {
+  const qc = useQueryClient();
+  const [live, setLive] = useState(false);
+  useEffect(() => {
+    if (!active || typeof EventSource === "undefined") return;
+    const es = new EventSource(api.eventsUrl(id));
+    es.addEventListener("ready", () => setLive(true));
+    es.addEventListener("update", () => qc.invalidateQueries({ queryKey: ["shoot", id] }));
+    es.onerror = () => setLive(false);
+    return () => es.close();
+  }, [id, active, qc]);
+  return live;
+}
+
+export default function ShootPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = use(params);
+  const qc = useQueryClient();
+  const shoot = useQuery({
+    queryKey: ["shoot", id],
+    queryFn: () => api.shoot(id),
+    refetchInterval: (q) => (busy(q.state.data) ? 3000 : false),
+  });
+  const s = shoot.data;
+  const lookOptions = useQuery({ queryKey: ["look-options"], queryFn: api.lookOptions, staleTime: Infinity });
+  const live = useShootEvents(id, busy(s));
+
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ["shoot", id] });
+    qc.invalidateQueries({ queryKey: ["credits"] });
+  };
+  const finalize = useMutation({ mutationFn: () => api.finalize(id), onSuccess: refresh });
+
+  if (!s) return null;
+  const kept = s.outputs.filter((o) => o.kept).length;
+  const perImage = s.num_images ? s.credits_held / s.num_images : 1;
+
+  return (
+    <>
+      <PageHeader
+        title={s.preset_name ?? "Shoot"}
+        subtitle={`${new Date(s.created_at).toLocaleString()} · ${s.prompt_mode === "custom" ? "custom prompt" : "realistic prompt"} · ${kept} of ${s.num_images} kept`}
+        action={
+          <div className="flex items-center gap-3">
+            <Badge tone={statusTone(s.status)}>{s.status}</Badge>
+            {busy(s) && <span className="text-xs text-ink-mute">{live ? "live" : "refreshing every 3 s"}</span>}
+            {!s.finalized && s.status !== "failed" && (
+              <Button variant="secondary" loading={finalize.isPending} disabled={busy(s)} onClick={() => finalize.mutate()}>
+                Finish and return {Math.max(0, s.num_images - kept) * perImage} unused credits
+              </Button>
+            )}
+            {s.finalized && <Badge>finalised</Badge>}
+          </div>
+        }
+      />
+      {lookBadges(s.look ?? {}, lookOptions.data).length > 0 && (
+        <div className="-mt-4 mb-6 flex flex-wrap gap-1.5">
+          {lookBadges(s.look ?? {}, lookOptions.data).map((b) => (
+            <Badge key={b}>{b}</Badge>
+          ))}
+        </div>
+      )}
+      {s.prompt_mode === "custom" && s.custom_prompt && (
+        <p className="mb-6 rounded-lg border border-line bg-white px-4 py-3 text-sm text-ink-soft">
+          <span className="font-medium text-ink">Your prompt: </span>
+          {s.custom_prompt}
+        </p>
+      )}
+      {s.error && <ErrorNote error={new Error(s.error)} />}
+      <ErrorNote error={finalize.error} />
+      <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+        {s.outputs.map((o) => (
+          <OutputCard key={o.id} shoot={s} output={o} onChange={refresh} />
+        ))}
+      </div>
+    </>
+  );
+}
+
+function OutputCard({ shoot, output: o, onChange }: { shoot: Shoot; output: Output; onChange: () => void }) {
+  const [askReason, setAskReason] = useState(false);
+  const keep = useMutation({ mutationFn: () => api.keep(shoot.id, o.id), onSuccess: onChange });
+  const redo = useMutation({
+    mutationFn: (r: RedoReason) => api.redo(shoot.id, o.id, r),
+    onSuccess: () => {
+      setAskReason(false);
+      onChange();
+    },
+  });
+  const generating = ["pending", "generating"].includes(o.status);
+  const canAct = !shoot.finalized && !o.kept && ["ready", "needs_review", "failed"].includes(o.status);
+
+  return (
+    <Card className={`overflow-hidden ${o.kept ? "ring-2 ring-ink" : ""}`}>
+      <div className="relative aspect-[2/3] bg-paper">
+        {o.image_url && !generating && (
+          <a href={o.image_url} target="_blank" rel="noreferrer">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={o.image_url} alt={`Output ${o.position + 1}`} className="h-full w-full object-cover" />
+          </a>
+        )}
+        {generating && (
+          <div className="absolute inset-0 flex animate-pulse items-center justify-center text-sm text-ink-mute">
+            Generating…
+          </div>
+        )}
+        {o.kept && <span className="absolute left-2 top-2 rounded-full bg-ink px-2 py-0.5 text-xs text-white">Kept</span>}
+      </div>
+      <div className="space-y-3 p-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Badge tone={statusTone(o.status)}>{o.status === "needs_review" ? "check closely" : o.status}</Badge>
+          {o.qa_score !== null && (
+            <span className="text-xs text-ink-mute" title={`Colour difference (ΔE): ${o.qa_details.delta_e ?? "n/a"}`}>
+              accuracy {Math.round(o.qa_score * 100)}%
+            </span>
+          )}
+        </div>
+        {o.status === "failed" && o.qa_details.error && <p className="text-xs text-red-700">{o.qa_details.error}</p>}
+        {o.status !== "failed" && o.qa_details.low_confidence && (
+          <p className="text-xs text-amber-700">
+            Low accuracy score - compare colour and logo with your product before keeping.
+          </p>
+        )}
+        {askReason ? (
+          <div className="space-y-1">
+            <p className="text-xs font-medium">What&apos;s wrong?</p>
+            {REASONS.map((r) => (
+              <button
+                key={r.value}
+                onClick={() => redo.mutate(r.value)}
+                disabled={redo.isPending}
+                className="block w-full rounded px-2 py-1 text-left text-xs text-ink-soft hover:bg-paper hover:text-ink"
+              >
+                {r.label}
+              </button>
+            ))}
+            <button onClick={() => setAskReason(false)} className="text-xs text-ink-mute underline">
+              cancel
+            </button>
+          </div>
+        ) : (
+          canAct && (
+            <div className="flex gap-2">
+              {o.status !== "failed" && (
+                <Button className="flex-1 px-2" loading={keep.isPending} onClick={() => keep.mutate()}>
+                  Keep
+                </Button>
+              )}
+              <Button
+                variant="secondary"
+                className="flex-1 px-2"
+                disabled={o.redos_left === 0}
+                title={o.redos_left === 0 ? "No free redos left" : `${o.redos_left} free redos left`}
+                onClick={() => setAskReason(true)}
+              >
+                Redo ({o.redos_left})
+              </Button>
+            </div>
+          )
+        )}
+        <ErrorNote error={keep.error || redo.error} />
+      </div>
+    </Card>
+  );
+}

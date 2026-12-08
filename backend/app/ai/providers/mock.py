@@ -1,0 +1,57 @@
+"""Mock provider: no API key, no cost. Composes the real garment onto a studio backdrop so the whole
+pipeline (QA, keep, redo, credits) can be exercised locally. Every 5th seed shifts the hue on purpose,
+so you can watch QA catch a colour error and retry."""
+
+import random
+import time
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter
+
+from app.ai import imaging
+from app.ai.providers.base import GenerationRequest, GenerationResult, ImageProvider
+
+BACKDROPS = {"studio": (236, 234, 230), "lifestyle": (205, 214, 200), "flatlay": (245, 240, 232)}
+
+
+class MockProvider(ImageProvider):
+    name = "mock"
+
+    def generate(self, req: GenerationRequest) -> GenerationResult:
+        start = time.perf_counter()
+        rng = random.Random(req.seed)
+        time.sleep(rng.uniform(0.5, 1.5))
+        w, h = (int(v) for v in req.size.split("x"))
+        bg = BACKDROPS.get(req.preset_kind, BACKDROPS["studio"])
+        canvas = Image.new("RGB", (w, h), bg)
+        draw = ImageDraw.Draw(canvas)
+        for y in range(h):  # soft floor gradient
+            shade = int(18 * y / h)
+            draw.line([(0, y), (w, y)], fill=tuple(max(0, c - shade) for c in bg))
+
+        garment = imaging.load(req.garment_png)
+        mask = imaging.garment_mask(garment)
+        alpha = Image.fromarray((mask * 255).astype(np.uint8)).resize(garment.size).filter(ImageFilter.GaussianBlur(2))
+        if req.seed % 5 == 0:
+            garment = _shift_hue(garment, 0.18)  # deliberate error for QA to catch
+        scale = min(w * 0.7 / garment.width, h * 0.7 / garment.height)
+        size = (int(garment.width * scale), int(garment.height * scale))
+        garment, alpha = garment.resize(size), alpha.resize(size)
+        jitter = rng.randint(-w // 20, w // 20)
+        canvas.paste(garment, ((w - size[0]) // 2 + jitter, (h - size[1]) // 2), alpha)
+        draw.text((24, 24), f"MOCK - {req.preset_kind} - seed {req.seed}", fill=(90, 90, 90))
+
+        return GenerationResult(
+            image_png=imaging.to_png(canvas),
+            provider=self.name,
+            model="mock-1",
+            latency_ms=int((time.perf_counter() - start) * 1000),
+            meta={"seed": req.seed},
+        )
+
+
+def _shift_hue(img: Image.Image, amount: float) -> Image.Image:
+    hsv = np.asarray(img.convert("HSV"), dtype=np.uint16).copy()
+    hsv[..., 0] = (hsv[..., 0] + int(amount * 255)) % 256
+    hsv[..., 1] = np.maximum(hsv[..., 1], 60)  # make sure greys visibly change too
+    return Image.fromarray(hsv.astype(np.uint8), mode="HSV").convert("RGB")

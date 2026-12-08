@@ -1,0 +1,363 @@
+"""The shoot pipeline. Every state change is a compare-and-set, so a sweeper, a retry and a redelivered
+task can never overwrite each other's work or charge twice."""
+
+import logging
+import random
+import uuid
+from datetime import UTC, datetime
+from decimal import Decimal
+
+from sqlalchemy import func, select, text, update
+from sqlalchemy.orm import Session
+
+from app.ai import imaging, prompts, qa
+from app.ai.providers.base import GenerationRequest, PermanentProviderError, ProviderError
+from app.ai.router import route
+from app.core import storage
+from app.core.config import settings
+from app.core.redis import publish_shoot_event
+from app.db.models import BrandModel, Garment, Output, ProviderCall, Shoot
+from app.db.session import sync_session
+from app.modules.credits import ledger
+
+log = logging.getLogger("pipeline")
+
+
+# ---------------------------------------------------------------- claims and heartbeats
+def claim_shoot(shoot_id: uuid.UUID) -> bool:
+    """Atomically move queued -> processing (or take over a processing shoot whose heartbeat went stale)."""
+    with sync_session() as db:
+        row = db.execute(
+            text("""
+            UPDATE shoots SET status = 'processing', heartbeat_at = now(), attempts = attempts + 1, updated_at = now()
+            WHERE id = :id AND (
+                status = 'queued'
+                OR (status = 'processing' AND heartbeat_at < now() - make_interval(mins => :mins))
+            )
+            RETURNING id
+        """),
+            {"id": shoot_id, "mins": settings.heartbeat_timeout_minutes},
+        ).first()
+    return row is not None
+
+
+def heartbeat(shoot_id: uuid.UUID) -> None:
+    with sync_session() as db:
+        db.execute(
+            text("UPDATE shoots SET heartbeat_at = now() WHERE id = :id AND status = 'processing'"), {"id": shoot_id}
+        )
+
+
+def claim_output(db: Session, output_id: uuid.UUID) -> bool:
+    res = db.execute(
+        update(Output)
+        .where(Output.id == output_id, Output.status == "pending")
+        .values(status="generating", updated_at=func.now())
+    )
+    return res.rowcount == 1
+
+
+def requeue_shoot(shoot_id: uuid.UUID) -> None:
+    """Before a Celery retry: hand the shoot back so the retried task can claim it again."""
+    with sync_session() as db:
+        db.execute(
+            text("UPDATE shoots SET status = 'queued' WHERE id = :id AND status = 'processing'"), {"id": shoot_id}
+        )
+        db.execute(
+            text("UPDATE outputs SET status = 'pending' WHERE shoot_id = :id AND status = 'generating'"),
+            {"id": shoot_id},
+        )
+
+
+def emit(shoot_id, **event) -> None:
+    publish_shoot_event(shoot_id, {"shoot_id": str(shoot_id), **event})
+
+
+# ---------------------------------------------------------------- garment analysis
+def analyse_garment(garment_id: uuid.UUID) -> None:
+    with sync_session() as db:
+        g = db.get(Garment, garment_id)
+        if not g or g.status not in ("analysing", "uploaded"):
+            return
+        raw = storage.get_bytes(g.source_keys[0])
+        try:
+            clean_png, img = imaging.reencode(raw)
+        except Exception:  # not a decodable image
+            g.status, g.input_quality = "rejected", {"ok": False, "issues": ["unreadable_image"]}
+            return
+        quality = imaging.input_quality(img)
+
+        if not settings.use_mock_ai:
+            from app.ai.providers.openai_provider import moderate_image
+
+            mod = moderate_image(clean_png)
+            if mod["flagged"]:
+                g.status = "rejected"
+                g.input_quality = {**quality, "ok": False, "issues": ["moderation"], "moderation": mod}
+                return
+
+        clean_key = g.source_keys[0].rsplit(".", 1)[0] + "-clean.png"
+        storage.put_bytes(clean_key, clean_png)
+        g.clean_key = clean_key
+        g.input_quality = quality
+        g.garment_json = {
+            "category": g.category,
+            "colours": imaging.dominant_colours(img, k=3),
+            "analysed_at": datetime.now(UTC).isoformat(),
+        }
+        g.signature = imaging.signature(img)
+        # Only hard issues reject; warnings are stored in input_quality and shown to the user
+        g.status = "rejected" if quality["issues"] else "ready"
+
+
+# ---------------------------------------------------------------- generation
+def _spend_today(db: Session) -> float:
+    today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    return float(
+        db.scalar(select(func.coalesce(func.sum(ProviderCall.cost_usd), 0)).where(ProviderCall.created_at >= today))
+    )
+
+
+def _record_call(db: Session, shoot: Shoot, task: str, provider: str, model: str, result=None, error=None) -> None:
+    db.add(
+        ProviderCall(
+            workspace_id=shoot.workspace_id,
+            shoot_id=shoot.id,
+            task=task,
+            provider=provider,
+            model=model,
+            tokens_in=getattr(result, "tokens_in", 0),
+            tokens_out=getattr(result, "tokens_out", 0),
+            cost_usd=getattr(result, "cost_usd", 0),
+            latency_ms=getattr(result, "latency_ms", 0),
+            success=error is None,
+            error=error,
+        )
+    )
+
+
+def _generate_with_fallback(shoot: Shoot, req: GenerationRequest):
+    """Try each (provider, model) on the route. Temporary errors move to the next; the last one is raised."""
+    last_exc: Exception | None = None
+    for provider, model in route(shoot.preset_snapshot.get("model_route", "final")):
+        req.model = model
+        try:
+            result = provider.generate(req)
+            with sync_session() as db:
+                _record_call(db, shoot, "generate", provider.name, model, result)
+            return result
+        except ProviderError as exc:
+            last_exc = exc
+            with sync_session() as db:
+                _record_call(db, shoot, "generate", provider.name, model, error=str(exc)[:500])
+            log.warning("provider %s/%s failed: %s", provider.name, model, exc)
+    raise last_exc or ProviderError("no provider available")
+
+
+def qa_status(score: float) -> str:
+    """QA alone never discards an image: below the pass threshold it is shown as "needs_review" (check closely).
+    "failed" is reserved for generation/provider errors."""
+    return "ready" if score >= settings.qa_pass_threshold else "needs_review"
+
+
+def qa_details(report: dict, **extra) -> dict:
+    details = {k: v for k, v in report.items() if k != "signature"} | extra
+    if report["score"] < settings.qa_review_threshold:
+        details["low_confidence"] = True  # the UI warns: compare colour and logo before keeping
+    return details
+
+
+def garment_reference_signature(garment_png: bytes) -> list[float]:
+    """Lightness-independent a*b* signature of the product photo (its plain background suits garment_mask).
+    Computed on demand so it always matches qa.score's output signature, also for older garments."""
+    return imaging.ab_signature(imaging.load(garment_png))
+
+
+def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
+    """Generate one image, QA it, retry once with a new seed if it fails QA. Returns final output status.
+    Caller must already have claimed the output (status 'generating')."""
+    with sync_session() as db:
+        shoot = db.get(Shoot, shoot_id)
+        garment = db.get(Garment, shoot.garment_id)
+        bm = db.get(BrandModel, shoot.brand_model_id) if shoot.brand_model_id else None
+        if _spend_today(db) >= settings.daily_ai_spend_cap_usd:
+            raise PermanentProviderError("daily AI spend cap reached")
+        garment_png = storage.get_bytes(garment.clean_key)
+        refs = [imaging.to_png(imaging.load(storage.get_bytes(k))) for k in (bm.reference_keys if bm else [])][:3]
+        position = db.get(Output, output_id).position
+        prompt = prompts.build_prompt(
+            shoot.preset_snapshot,
+            garment.garment_json,
+            {"attributes": bm.attributes} if bm else None,
+            mode=shoot.prompt_mode,
+            custom_prompt=shoot.custom_prompt,
+            position=position,
+            look=shoot.look,
+        )
+        g_json, g_category = garment.garment_json, garment.category
+    g_sig = garment_reference_signature(garment_png)
+    preset_kind = shoot.preset_snapshot.get("kind", "studio")
+
+    best = None
+    for attempt in range(2):  # first try + one QA retry with a new seed
+        heartbeat(shoot_id)
+        seed = random.randint(1, 2**31 - 1)
+        req = GenerationRequest(
+            prompt=prompt,
+            garment_png=garment_png,
+            reference_pngs=refs,
+            size=settings.image_size,
+            quality=settings.image_quality,
+            seed=seed,
+            preset_kind=shoot.preset_snapshot.get("kind", "studio"),
+        )
+        result = _generate_with_fallback(shoot, req)
+        report = qa.score(g_json, g_sig, imaging.load(result.image_png), preset_kind=preset_kind, category=g_category)
+        candidate = (report["score"], result, report, seed, attempt)
+        if best is None or candidate[0] > best[0]:
+            best = candidate
+        if report["score"] >= settings.qa_pass_threshold:
+            break
+
+    score, result, report, seed, attempt = best
+    status = qa_status(score)
+
+    with sync_session() as db:
+        out = db.get(Output, output_id)
+        key = storage.output_key(shoot.workspace_id, shoot.id, out.position)
+        storage.put_bytes(key, result.image_png)
+        # compare-and-set: if the sweeper already failed this output, discard our result
+        res = db.execute(
+            update(Output)
+            .where(Output.id == output_id, Output.status == "generating")
+            .values(
+                status=status,
+                image_key=key,
+                qa_score=score,
+                qa_details=qa_details(report, attempts=attempt + 1),
+                signature=report["signature"],
+                model=result.model,
+                provider=result.provider,
+                prompt=prompt,
+                seed=seed,
+                generation_meta={
+                    "prompt_version": prompts.PROMPT_VERSION,
+                    "preset": shoot.preset_snapshot.get("slug"),
+                    "preset_version": shoot.preset_snapshot.get("version"),
+                    "prompt_mode": shoot.prompt_mode,
+                    "look": shoot.look,
+                    **result.meta,
+                },
+                cost_usd=Output.cost_usd + Decimal(str(result.cost_usd)),
+                updated_at=func.now(),
+            )
+            .execution_options(synchronize_session=False)
+        )
+        if res.rowcount == 0:
+            return "discarded"
+    emit(shoot_id, type="output", output_id=str(output_id), status=status, qa_score=score)
+    return status
+
+
+def rescore_output(output_id: uuid.UUID) -> str | None:
+    """Recompute QA for an existing image without regenerating it (no AI cost).
+    Only ready / needs_review outputs and failed outputs whose failure was QA (an image and no error) are
+    touched; provider/timeout failures, kept_at and credits never change. Returns the new status, or None
+    when skipped. Compare-and-set on status, so an output a user is regenerating right now is left alone."""
+    with sync_session() as db:
+        out = db.get(Output, output_id)
+        if not out or not out.image_key:
+            return None
+        if out.status not in ("ready", "needs_review", "failed"):
+            return None
+        if out.status == "failed" and (out.qa_details or {}).get("error"):
+            return None  # generation/provider failure: the stored image is from an earlier attempt
+        shoot = db.get(Shoot, out.shoot_id)
+        garment = db.get(Garment, shoot.garment_id)
+        old_status, old_details, image_key = out.status, dict(out.qa_details or {}), out.image_key
+        g_json, g_category, clean_key = garment.garment_json, garment.category, garment.clean_key
+        preset_kind = shoot.preset_snapshot.get("kind", "studio")
+        shoot_id = shoot.id
+
+    g_sig = garment_reference_signature(storage.get_bytes(clean_key))
+    report = qa.score(
+        g_json, g_sig, imaging.load(storage.get_bytes(image_key)), preset_kind=preset_kind, category=g_category
+    )
+    status = qa_status(report["score"])
+    keep = {k: old_details[k] for k in ("attempts",) if k in old_details}
+
+    with sync_session() as db:
+        res = db.execute(
+            update(Output)
+            .where(Output.id == output_id, Output.status == old_status, Output.image_key == image_key)
+            .values(
+                status=status,
+                qa_score=report["score"],
+                qa_details=qa_details(report, **keep, rescored_at=datetime.now(UTC).isoformat()),
+                signature=report["signature"],
+                updated_at=func.now(),
+            )
+            .execution_options(synchronize_session=False)
+        )
+        if res.rowcount == 0:
+            return None
+        # A shoot marked failed only because QA rejected every image now has usable images again.
+        # It stays finalised (credits were already returned), so nothing can be kept or charged.
+        if old_status == "failed" and status != "failed":
+            db.execute(
+                update(Shoot)
+                .where(Shoot.id == shoot_id, Shoot.status == "failed", Shoot.error == "No image could be generated")
+                .values(status="done", error=None, updated_at=func.now())
+            )
+    return status
+
+
+def fail_output(output_id: uuid.UUID, reason: str) -> None:
+    with sync_session() as db:
+        db.execute(
+            update(Output)
+            .where(Output.id == output_id, Output.status == "generating")
+            .values(status="failed", qa_details={"error": reason[:500]}, updated_at=func.now())
+        )
+
+
+def finish_shoot(shoot_id: uuid.UUID) -> str:
+    """processing -> done if any image succeeded, else failed (and every held credit goes back)."""
+    with sync_session() as db:
+        statuses = db.scalars(select(Output.status).where(Output.shoot_id == shoot_id)).all()
+        if any(s in ("pending", "generating") for s in statuses):
+            return "processing"
+        ok = any(s in ("ready", "needs_review") for s in statuses)
+        new_status = "done" if ok else "failed"
+        res = db.execute(
+            update(Shoot)
+            .where(Shoot.id == shoot_id, Shoot.status == "processing")
+            .values(status=new_status, error=None if ok else "No image could be generated", updated_at=func.now())
+        )
+        if res.rowcount and not ok:
+            shoot = db.get(Shoot, shoot_id)
+            ledger.release_remaining(db, shoot.workspace_id, shoot_id, note="shoot failed")
+            shoot.finalized_at = datetime.now(UTC)
+    emit(shoot_id, type="shoot", status=new_status)
+    return new_status
+
+
+def fail_shoot(shoot_id: uuid.UUID, reason: str) -> None:
+    with sync_session() as db:
+        db.execute(
+            text("UPDATE outputs SET status='failed' WHERE shoot_id=:id AND status IN ('pending','generating')"),
+            {"id": shoot_id},
+        )
+        shoot = db.get(Shoot, shoot_id)
+        if shoot and shoot.status in ("queued", "processing"):
+            ok = db.scalar(
+                select(func.count())
+                .select_from(Output)
+                .where(Output.shoot_id == shoot_id, Output.status.in_(("ready", "needs_review")))
+            )
+            shoot.status = "done" if ok else "failed"
+            shoot.error = reason[:500]
+            if not ok and shoot.finalized_at is None:
+                ledger.release_remaining(db, shoot.workspace_id, shoot_id, note=f"failed: {reason[:80]}")
+                shoot.finalized_at = datetime.now(UTC)
+    emit(shoot_id, type="shoot", status="failed", error=reason)

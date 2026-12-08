@@ -1,0 +1,257 @@
+"""SQLAlchemy models. Postgres is the source of truth; every customer table carries workspace_id."""
+
+import uuid
+from datetime import datetime
+from decimal import Decimal
+
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+EMBEDDING_DIM = 64  # colour/print signature size used by the built-in QA; raise when you add a learned embedder
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+def uuid_pk() -> Mapped[uuid.UUID]:
+    return mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+
+
+def created_at_col() -> Mapped[datetime]:
+    return mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[uuid.UUID] = uuid_pk()
+    email: Mapped[str] = mapped_column(String(320), unique=True, nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(200), nullable=False)
+    name: Mapped[str | None] = mapped_column(String(200))
+    locale: Mapped[str] = mapped_column(String(10), default="en", nullable=False)
+    country: Mapped[str | None] = mapped_column(String(2))
+    created_at: Mapped[datetime] = created_at_col()
+
+
+class Workspace(Base):
+    __tablename__ = "workspaces"
+    id: Mapped[uuid.UUID] = uuid_pk()
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    plan: Mapped[str] = mapped_column(String(30), default="free", nullable=False)
+    region: Mapped[str] = mapped_column(String(20), default="us", nullable=False)
+    created_at: Mapped[datetime] = created_at_col()
+
+
+class Member(Base):
+    __tablename__ = "members"
+    __table_args__ = (UniqueConstraint("workspace_id", "user_id"),)
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    role: Mapped[str] = mapped_column(String(20), default="owner", nullable=False)  # owner | admin | member
+    created_at: Mapped[datetime] = created_at_col()
+
+
+class BrandModel(Base):
+    """The consistent face of a brand."""
+
+    __tablename__ = "brand_models"
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    reference_keys: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
+    attributes: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    # Required when references show a real person: record of their consent
+    consent_confirmed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    created_at: Mapped[datetime] = created_at_col()
+
+
+class Preset(Base):
+    __tablename__ = "presets"
+    id: Mapped[uuid.UUID] = uuid_pk()
+    slug: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    kind: Mapped[str] = mapped_column(String(30), nullable=False)  # studio | lifestyle | flatlay
+    prompt_template: Mapped[str] = mapped_column(Text, nullable=False)
+    params: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    model_route: Mapped[str] = mapped_column(String(30), default="final", nullable=False)
+    credits_per_image: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = created_at_col()
+
+
+class Garment(Base):
+    __tablename__ = "garments"
+    __table_args__ = (
+        Index("ix_garments_ws_created", "workspace_id", "created_at"),
+        Index(
+            "ix_garments_signature",
+            "signature",
+            postgresql_using="hnsw",
+            postgresql_ops={"signature": "vector_cosine_ops"},
+        ),
+    )
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    category: Mapped[str] = mapped_column(String(50), default="top", nullable=False)
+    # source_keys: front first, then back / detail shots
+    source_keys: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
+    clean_key: Mapped[str | None] = mapped_column(String(500))
+    garment_json: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    # The brand confirms what we read; confirmed attributes become must-keep constraints
+    confirmed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(20), default="uploaded", nullable=False
+    )  # uploaded|analysing|ready|rejected
+    input_quality: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    signature: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIM))
+    created_at: Mapped[datetime] = created_at_col()
+
+
+class Shoot(Base):
+    __tablename__ = "shoots"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "idempotency_key", name="uq_shoots_ws_idem"),
+        Index("ix_shoots_ws_created", "workspace_id", "created_at"),
+        Index("ix_shoots_status_heartbeat", "status", "heartbeat_at"),
+    )
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    garment_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("garments.id", ondelete="CASCADE"), nullable=False)
+    brand_model_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("brand_models.id", ondelete="SET NULL"))
+    preset_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("presets.id"), nullable=False)
+    # Snapshot of the preset at creation, so later preset edits never change a running shoot
+    preset_snapshot: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    num_images: Mapped[int] = mapped_column(Integer, nullable=False)
+    # queued | processing | done | failed  (finalized_at set once unkept credits are released)
+    status: Mapped[str] = mapped_column(String(20), default="queued", nullable=False)
+    priority: Mapped[str] = mapped_column(String(20), default="realtime", nullable=False)
+    # realistic = our pre-written photographic prompt; custom = the brand's own scene description
+    prompt_mode: Mapped[str] = mapped_column(
+        String(20), default="realistic", server_default="realistic", nullable=False
+    )
+    custom_prompt: Mapped[str | None] = mapped_column(Text)
+    # outfit styling + model appearance chosen for the shoot (see app.ai.prompts look options)
+    look: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}", nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(200), nullable=False)
+    credits_held: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    error: Mapped[str | None] = mapped_column(Text)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finalized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = created_at_col()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class Output(Base):
+    __tablename__ = "outputs"
+    __table_args__ = (
+        Index("ix_outputs_shoot", "shoot_id", "position"),
+        Index(
+            "ix_outputs_signature",
+            "signature",
+            postgresql_using="hnsw",
+            postgresql_ops={"signature": "vector_cosine_ops"},
+        ),
+    )
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    shoot_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("shoots.id", ondelete="CASCADE"), nullable=False)
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    # pending | generating | ready | needs_review | failed
+    status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)
+    image_key: Mapped[str | None] = mapped_column(String(500))
+    qa_score: Mapped[float | None] = mapped_column(Numeric(5, 4))
+    qa_details: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    signature: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIM))
+    # Reproducibility: exact model, prompt version, seed and references used
+    model: Mapped[str | None] = mapped_column(String(100))
+    provider: Mapped[str | None] = mapped_column(String(50))
+    prompt: Mapped[str | None] = mapped_column(Text)
+    seed: Mapped[int | None] = mapped_column(BigInteger)
+    generation_meta: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    cost_usd: Mapped[Decimal] = mapped_column(Numeric(10, 5), default=0, nullable=False)
+    redo_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    redo_reasons: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
+    kept_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = created_at_col()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class CreditLedger(Base):
+    """Insert-only. Balance = SUM(amount). Types: grant, purchase, hold, capture, release, refund, adjust."""
+
+    __tablename__ = "credit_ledger"
+    __table_args__ = (
+        Index("ix_ledger_ws_created", "workspace_id", "created_at"),
+        Index("ix_ledger_ref", "ref_type", "ref_id"),
+    )
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    amount: Mapped[int] = mapped_column(Integer, nullable=False)
+    type: Mapped[str] = mapped_column(String(20), nullable=False)
+    ref_type: Mapped[str | None] = mapped_column(String(30))
+    ref_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    note: Mapped[str | None] = mapped_column(String(300))
+    created_at: Mapped[datetime] = created_at_col()
+
+
+class WorkspaceBalance(Base):
+    """Materialised balance, updated in the same transaction as each ledger insert. The ledger stays the truth."""
+
+    __tablename__ = "workspace_balances"
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True)
+    balance: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class ProviderCall(Base):
+    __tablename__ = "provider_calls"
+    __table_args__ = (Index("ix_provider_calls_created", "created_at"),)
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    shoot_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    task: Mapped[str] = mapped_column(String(50), nullable=False)
+    provider: Mapped[str] = mapped_column(String(50), nullable=False)
+    model: Mapped[str] = mapped_column(String(100), nullable=False)
+    tokens_in: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    tokens_out: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    cost_usd: Mapped[Decimal] = mapped_column(Numeric(10, 5), default=0, nullable=False)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    success: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = created_at_col()
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_log"
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    action: Mapped[str] = mapped_column(String(100), nullable=False)
+    entity: Mapped[str] = mapped_column(String(100), nullable=False)
+    entity_id: Mapped[str | None] = mapped_column(String(100))
+    before: Mapped[dict | None] = mapped_column(JSONB)
+    after: Mapped[dict | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = created_at_col()

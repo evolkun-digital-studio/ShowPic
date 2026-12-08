@@ -113,3 +113,4 @@ MinIO Inc. removed `minio/minio` and `minio/mc` from Docker Hub in October 2025.
 `pgsty/minio`, a community build of the same server, and creates the bucket with its own Python script
 (`backend/app/scripts/setup_storage.py`), so `mc` is not needed. Any S3-compatible server works: change the
 `minio` service image and the `S3_*` settings.
+# ShowPic
