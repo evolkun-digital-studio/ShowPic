@@ -1,7 +1,9 @@
 // Typed client for the FastAPI back end. Mirrors the OpenAPI schema at /openapi.json
 // (regenerate with `npx openapi-typescript http://localhost:8000/openapi.json -o src/lib/schema.d.ts`).
 
-export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+// Relative by default: the Next.js server proxies /api/* to the API container (see next.config.mjs), so the
+// browser only ever talks to the origin it loaded the page from. Set NEXT_PUBLIC_API_URL only to bypass the proxy.
+export const API_URL = process.env.NEXT_PUBLIC_API_URL || "/api";
 const TOKEN_KEY = "studio_token";
 
 export type ApiErrorBody = { error: { code: string; message: string; details?: Record<string, unknown> } };

@@ -13,6 +13,7 @@ os.environ.setdefault("BROKER_URL", "redis://localhost:6379/6")
 os.environ.setdefault("S3_BUCKET", "studio-test")
 os.environ["OPENAI_API_KEY"] = ""  # always the mock provider in tests
 os.environ["SIGNUP_FREE_CREDITS"] = "20"
+os.environ.setdefault("FILES_MODE", "proxy")  # browser file access through /v1/files (same-origin)
 
 import io  # noqa: E402
 
@@ -85,7 +86,26 @@ async def upload(client, headers, data: bytes, content_type="image/jpeg") -> str
     )
     assert r.status_code == 200, r.text
     signed = r.json()[0]
-    async with httpx.AsyncClient() as raw:
-        put = await raw.put(signed["url"], content=data, headers={"Content-Type": content_type})
+    put = await put_url(client, signed["url"], data, content_type)
     assert put.status_code in (200, 204), put.text
     return signed["key"]
+
+
+def api_path(url: str) -> str:
+    """A same-origin file URL ("/api/v1/files/...") as the path the ASGI test client serves ("/v1/files/...")."""
+    base = settings.public_api_base.rstrip("/")
+    return url[len(base) :] if base and url.startswith(base + "/") else url
+
+
+async def put_url(client, url: str, data: bytes, content_type: str):
+    if url.startswith("http"):  # FILES_MODE=presigned: straight to S3
+        async with httpx.AsyncClient() as raw:
+            return await raw.put(url, content=data, headers={"Content-Type": content_type})
+    return await client.put(api_path(url), content=data, headers={"Content-Type": content_type})
+
+
+async def get_url(client, url: str):
+    if url.startswith("http"):
+        async with httpx.AsyncClient() as raw:
+            return await raw.get(url)
+    return await client.get(api_path(url))

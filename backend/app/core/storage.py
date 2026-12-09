@@ -2,6 +2,9 @@
 
 Two clients: the internal one talks to the storage service from inside Docker; the public one signs URLs
 with the hostname the browser can reach (the host is part of the signature).
+
+FILES_MODE=proxy (default): the browser never talks to storage. presign_get/presign_put return same-origin API URLs
+({PUBLIC_API_BASE}/v1/files/{token}) served by app.modules.files. FILES_MODE=presigned: direct pre-signed S3 URLs.
 Keys: ws/{workspace}/uploads/..., ws/{workspace}/outputs/..., ws/{workspace}/exports/...
 """
 
@@ -12,6 +15,7 @@ import boto3
 from botocore.config import Config
 
 from app.core.config import settings
+from app.core.filetokens import make_file_token
 
 _cfg = Config(signature_version="s3v4", s3={"addressing_style": "path"})
 
@@ -41,7 +45,13 @@ def output_key(workspace_id, shoot_id, position: int) -> str:
     return f"ws/{workspace_id}/outputs/{shoot_id}/{position}-{uuid.uuid4().hex[:8]}.png"
 
 
+def _proxy_url(token: str) -> str:
+    return f"{settings.public_api_base.rstrip('/')}/v1/files/{token}"
+
+
 def presign_put(key: str, content_type: str) -> str:
+    if settings.files_mode == "proxy":
+        return _proxy_url(make_file_token(key, "put", settings.presign_expiry_seconds, content_type=content_type))
     return public.generate_presigned_url(
         "put_object",
         Params={"Bucket": settings.s3_bucket, "Key": key, "ContentType": content_type},
@@ -52,6 +62,8 @@ def presign_put(key: str, content_type: str) -> str:
 def presign_get(key: str | None) -> str | None:
     if not key:
         return None
+    if settings.files_mode == "proxy":
+        return _proxy_url(make_file_token(key, "get", settings.presign_expiry_seconds))
     return public.generate_presigned_url(
         "get_object", Params={"Bucket": settings.s3_bucket, "Key": key}, ExpiresIn=settings.presign_expiry_seconds
     )

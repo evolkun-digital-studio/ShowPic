@@ -413,7 +413,10 @@ async def shoot_events(
             await pubsub.aclose()
 
     return StreamingResponse(
-        stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+        stream(),
+        media_type="text/event-stream",
+        # no-transform: the Next.js /api proxy must not gzip-buffer the event stream
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
     )
 
 
