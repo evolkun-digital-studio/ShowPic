@@ -1,16 +1,18 @@
 """Prompt building.
 
-Two modes per shoot:
-  realistic - our pre-written photographic prompt (preset scene + realism rules)  [default]
+Three modes per shoot:
+  realistic - our pre-written photographic prompt (preset scene + realism rules + look options)  [default]
   custom    - the brand's own scene/model description
-Both always get the garment fidelity rules and the confirmed garment facts, so accuracy never depends on
+  reference - generated from the brand's reference images (model look / outfit / pose) + an optional note
+All always get the garment fidelity rules and the confirmed garment facts, so accuracy never depends on
 what the user typed.
 """
 
 import random
 
-PROMPT_VERSION = "2026-12-08.3"
+PROMPT_VERSION = "2026-12-08.5"
 MAX_CUSTOM_PROMPT = 1000
+MAX_REFERENCE_NOTE = 300
 
 FIDELITY_RULES = (
     "GARMENT (most important): the first input image is the exact product being sold. Reproduce it exactly - "
@@ -267,6 +269,59 @@ def _brand_model_line(brand_model: dict) -> str:
     return line + (f" ({attrs})" if attrs else "")
 
 
+# ---------------------------------------------------------------- per-shoot reference images
+# Labels for each provider input image, in the fixed order the worker sends them
+PRODUCT, BRAND_MODEL = "PRODUCT", "BRAND MODEL"
+REF_LABELS = {"model": "MODEL REFERENCE", "outfit": "OUTFIT REFERENCE", "pose": "POSE REFERENCE"}
+_LABEL_TEXT = {  # (one image, several images)
+    PRODUCT: ("the PRODUCT garment", "the PRODUCT garment"),
+    BRAND_MODEL: ("a BRAND MODEL photo", "BRAND MODEL photos"),
+    REF_LABELS["model"]: ("a MODEL REFERENCE", "MODEL REFERENCES"),
+    REF_LABELS["outfit"]: ("an OUTFIT REFERENCE", "OUTFIT REFERENCES"),
+    REF_LABELS["pose"]: ("a POSE REFERENCE", "POSE REFERENCES"),
+}
+MODEL_REF_INSPIRATION = (
+    "MODEL REFERENCE: Use the model reference images only for overall look: approximate age range, build, skin "
+    "tone, hairstyle, makeup and attitude. Generate a different, real-looking person - do NOT copy their face or "
+    "identity."
+)
+MODEL_REF_SAME_PERSON = (
+    "MODEL REFERENCE: The person in the model reference images must appear as themselves: keep their face, facial "
+    "features, skin tone and hairstyle exactly. The person must be an adult."
+)
+OUTFIT_REF_RULE = (
+    "OUTFIT REFERENCE: Use the outfit reference only to style the OTHER clothing and accessories (bottoms, shoes, "
+    "layers, jewellery, bags, colour palette). Never copy any garment from it onto the product, and never let it "
+    "change the product's colour, shape, logo or details."
+)
+POSE_REF_RULE = (
+    "POSE REFERENCE: Use the pose reference only for body pose, framing, camera angle and scene mood. Do not copy "
+    "the clothes or the identity of anyone in it."
+)
+REF_PRECEDENCE = (
+    "PRIORITY when anything conflicts: PRODUCT fidelity first, then the reference images, then the brand note, "
+    "then the preset scene."
+)
+POSE_REF_SCENE = "SCENE: Recreate the scene, pose, framing and mood of the pose reference."
+REF_STYLING = "STYLING: Style the rest of the outfit to suit the garment and the references."
+ADULT_RULE = "Any person shown must be an adult."
+
+
+def _input_images_line(labels: list[str]) -> str:
+    """'INPUT IMAGES: Image 1 is the PRODUCT garment. Images 2-3 are MODEL REFERENCES. ...'"""
+    groups: list[list] = []  # [label, first, last], consecutive runs of one label
+    for i, label in enumerate(labels, start=1):
+        if groups and groups[-1][0] == label:
+            groups[-1][2] = i
+        else:
+            groups.append([label, i, i])
+    parts = []
+    for label, first, last in groups:
+        one, many = _LABEL_TEXT.get(label, (label, label))
+        parts.append(f"Image {first} is {one}." if first == last else f"Images {first}-{last} are {many}.")
+    return "INPUT IMAGES: " + " ".join(parts)
+
+
 def _resolve_look(look: dict | None, position: int) -> dict:
     """Normalise a stored look (unknown/missing values fall back to 'any') and apply vary_model."""
     look = look or {}
@@ -298,6 +353,9 @@ def _model_line(look: dict) -> str:
     return f"MODEL: a real {subject}, " + ", ".join(d for d in details if d) + ". " + FACE_RULES
 
 
+MODEL_DEFAULT = "MODEL: a real adult person aged 20-35 whose look suits the garment and the references. " + FACE_RULES
+
+
 def _styling_line(style: str) -> str:
     line = "STYLING: " + STYLES[style] + " " + STYLE_RULE
     return line if style == "auto" else line + " " + STYLE_INDEPENDENT
@@ -308,6 +366,50 @@ def _model_explicitly_set(look: dict) -> bool:
     return any(look[f] != "any" for f in fields) or bool(look["extras"]) or look["vary_model"]
 
 
+def _reference_prompt(
+    preset: dict,
+    garment: dict,
+    brand_model: dict | None,
+    labels: list[str],
+    model_ref_mode: str,
+    reference_note: str | None,
+    position: int,
+) -> list[str]:
+    """Reference mode: the reference images define the person, styling and (with a pose reference) the scene."""
+    kind = preset.get("kind", "studio")
+    flat = kind == "flatlay"
+    roles = {role for role, label in REF_LABELS.items() if label in labels}
+    if flat:
+        model = ""
+    elif "model" in roles:
+        model = MODEL_REF_SAME_PERSON if model_ref_mode == "same_person" else MODEL_REF_INSPIRATION + " " + FACE_RULES
+    elif brand_model:
+        model = _brand_model_line(brand_model)
+    else:
+        model = MODEL_DEFAULT
+    if "outfit" in roles:
+        styling = OUTFIT_REF_RULE + " " + STYLE_RULE
+    else:
+        styling = STYLE_RULE if flat else REF_STYLING + " " + STYLE_RULE
+    note = (reference_note or "").strip()
+    return [
+        _input_images_line(labels),
+        REF_PRECEDENCE,
+        POSE_REF_SCENE if "pose" in roles else "SCENE: " + preset.get("prompt_template", "").strip(),
+        CAMERA.get(kind, CAMERA["studio"]),
+        POSE_REF_RULE if "pose" in roles else "",
+        model,
+        styling,
+        # the note is a styling/scene tweak only; FIDELITY_RULES below still win
+        f"Brand note: {note} (this never changes the product)" if note else "",
+        "" if flat or "pose" in roles else POSE_VARIATIONS[position % len(POSE_VARIATIONS)],
+        FIDELITY_RULES,
+        *_garment_facts(garment),
+        "" if flat else REALISM_RULES,
+        "" if flat else ADULT_RULE,
+    ]
+
+
 def build_prompt(
     preset: dict,
     garment: dict,
@@ -316,13 +418,24 @@ def build_prompt(
     custom_prompt: str | None = None,
     position: int = 0,
     look: dict | None = None,
+    image_labels: list[str] | None = None,
+    model_ref_mode: str = "inspiration",
+    reference_note: str | None = None,
 ) -> str:
     """position varies the pose (and, with look.vary_model, the person) between images of one shoot.
-    A brand model overrides the look's appearance fields; the look's styling still applies."""
+    A brand model overrides the look's appearance fields; the look's styling still applies.
+    image_labels names each provider input image in order (PRODUCT first). Reference images (model / outfit /
+    pose) only exist in mode="reference"; the other modes get at most the product and brand model photos."""
+    labels = image_labels or []
+    if mode == "reference":
+        parts = _reference_prompt(preset, garment, brand_model, labels, model_ref_mode, reference_note, position)
+        return "\n".join(p for p in parts if p)
+
     kind = preset.get("kind", "studio")
     flat = kind == "flatlay"
     pose = POSE_VARIATIONS[position % len(POSE_VARIATIONS)] if not flat else ""
     lk = _resolve_look(look, position)
+    head = [_input_images_line(labels)] if len(labels) > 1 else []  # only worth saying with brand model photos
 
     if mode == "custom" and custom_prompt:
         # Only what the user explicitly chose is added; their scene text wins on scene and mood
@@ -335,6 +448,7 @@ def build_prompt(
             if extra:
                 extra.append("If anything above conflicts with the brand's scene, the scene wins on setting and mood.")
         parts = [
+            *head,
             "SCENE (from the brand): " + custom_prompt.strip(),
             *extra,
             FIDELITY_RULES,
@@ -342,10 +456,11 @@ def build_prompt(
             STYLE_RULE if flat else "",
             # keep realism + adult model even for custom prompts; the user's scene wins on everything else
             REALISM_RULES,
-            "" if flat else "Any person shown must be an adult.",
+            "" if flat else ADULT_RULE,
         ]
     else:
         parts = [
+            *head,
             "SCENE: " + preset.get("prompt_template", "").strip(),
             CAMERA.get(kind, CAMERA["studio"]),
             "" if flat else (_brand_model_line(brand_model) if brand_model else _model_line(lk)),

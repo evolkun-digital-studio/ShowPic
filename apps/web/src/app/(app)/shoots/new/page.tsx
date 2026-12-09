@@ -2,11 +2,32 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useMemo, useState } from "react";
-import { Button, Card, ErrorNote, PageHeader, Select } from "@/components/ui";
-import { api, newIdempotencyKey, type Look, type LookOptions, type PromptMode } from "@/lib/api";
+import { Suspense, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { Button, Card, ErrorNote, PageHeader, Select, Spinner } from "@/components/ui";
+import {
+  api,
+  newIdempotencyKey,
+  uploadFiles,
+  type Look,
+  type LookOptions,
+  type ModelRefMode,
+  type PromptMode,
+  type ReferenceIn,
+  type ReferenceRole,
+} from "@/lib/api";
 
 const MAX_PROMPT = 1000;
+const MAX_NOTE = 300;
+const MODES: [PromptMode, string, string][] = [
+  ["realistic", "Realistic model (recommended)", "Our tested photo prompt: real skin, real light, natural poses."],
+  ["custom", "Write your own", "Describe the scene, model and mood yourself."],
+  ["reference", "Use references", "Upload photos of a model look, outfit or pose to copy the vibe."],
+];
+const MODE_LABEL: Record<PromptMode, string> = {
+  realistic: "Realistic model",
+  custom: "Write your own",
+  reference: "Use references",
+};
 const EXAMPLES = [
   "A woman in her early 30s walking through a busy Mumbai market at golden hour, candid smile",
   "A man in his late 20s leaning on a railing at a seaside promenade on a cloudy morning, relaxed",
@@ -188,6 +209,280 @@ function LookSection({
   );
 }
 
+// ---------------------------------------------------------------- reference images
+const ACCEPT = ["image/jpeg", "image/png", "image/webp"];
+const MAX_PER_ROLE = 3;
+const MAX_TOTAL = 6;
+type RefItem = { id: string; role: ReferenceRole; preview: string; key?: string; status: "uploading" | "done" | "error"; error?: string };
+const REF_BOXES: { role: ReferenceRole; title: string; help: string }[] = [
+  {
+    role: "model",
+    title: "Model look",
+    help: "A photo of the kind of person you want. By default we create a new face with a similar look.",
+  },
+  {
+    role: "outfit",
+    title: "Outfit styling",
+    help: "Outfits you like, e.g. a Pinterest look. We style the other pieces around your product.",
+  },
+  { role: "pose", title: "Pose & scene", help: "A pose or framing you want to copy." },
+];
+
+function ReferenceBox({
+  title,
+  help,
+  items,
+  canAdd,
+  disabled,
+  disabledNote,
+  onAdd,
+  onRemove,
+  children,
+}: {
+  title: string;
+  help: string;
+  items: RefItem[];
+  canAdd: number;
+  disabled?: boolean;
+  disabledNote?: string;
+  onAdd: (files: File[]) => void;
+  onRemove: (id: string) => void;
+  children?: ReactNode;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const [over, setOver] = useState(false);
+  const add = (list: FileList | null) => {
+    const files = Array.from(list ?? []).filter((f) => ACCEPT.includes(f.type)).slice(0, canAdd);
+    if (files.length) onAdd(files);
+  };
+  const full = canAdd <= 0;
+  return (
+    <div className={`rounded-lg border border-line p-3 ${disabled ? "opacity-50" : ""}`}>
+      <div className="flex items-baseline justify-between gap-2">
+        <p className="text-sm font-medium">{title}</p>
+        <span className="text-xs text-ink-mute">
+          {items.length}/{MAX_PER_ROLE}
+        </span>
+      </div>
+      <p className="mt-0.5 text-xs text-ink-soft">{disabled && disabledNote ? disabledNote : help}</p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {items.map((it) => (
+          <div key={it.id} className="relative h-20 w-16 overflow-hidden rounded-md border border-line bg-paper" title={it.error}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={it.preview} alt="" className={`h-full w-full object-cover ${it.status === "done" ? "" : "opacity-50"}`} />
+            {it.status === "uploading" && (
+              <span className="absolute inset-0 flex items-center justify-center text-ink">
+                <Spinner />
+              </span>
+            )}
+            {it.status === "error" && (
+              <span className="absolute inset-x-0 bottom-0 bg-red-600/90 px-1 text-center text-[10px] text-white">failed</span>
+            )}
+            <button
+              type="button"
+              aria-label="Remove"
+              onClick={() => onRemove(it.id)}
+              className="absolute right-0.5 top-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-black/60 text-xs leading-none text-white hover:bg-black"
+            >
+              ×
+            </button>
+          </div>
+        ))}
+        {!full && !disabled && (
+          <button
+            type="button"
+            onClick={() => input.current?.click()}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setOver(true);
+            }}
+            onDragLeave={() => setOver(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setOver(false);
+              add(e.dataTransfer.files);
+            }}
+            className={`flex h-20 min-w-16 flex-1 items-center justify-center rounded-md border border-dashed px-2 text-center text-xs transition ${
+              over ? "border-ink bg-paper text-ink" : "border-line text-ink-mute hover:border-ink-mute"
+            }`}
+          >
+            Drop or click to add
+          </button>
+        )}
+        <input
+          ref={input}
+          type="file"
+          accept={ACCEPT.join(",")}
+          multiple
+          hidden
+          onChange={(e) => {
+            add(e.target.files);
+            e.target.value = "";
+          }}
+        />
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function ReferencesSection({
+  items,
+  setItems,
+  modelMode,
+  setModelMode,
+  consent,
+  setConsent,
+  brandModelChosen,
+  isFlatlay,
+  note,
+  setNote,
+}: {
+  items: RefItem[];
+  setItems: Dispatch<SetStateAction<RefItem[]>>;
+  note: string;
+  setNote: (n: string) => void;
+  modelMode: ModelRefMode;
+  setModelMode: (m: ModelRefMode) => void;
+  consent: boolean;
+  setConsent: (c: boolean) => void;
+  brandModelChosen: boolean;
+  isFlatlay: boolean;
+}) {
+  const qc = useQueryClient();
+  const [saveName, setSaveName] = useState<string | null>(null);
+  const boxes = REF_BOXES.filter((b) => !isFlatlay || b.role !== "model"); // flat lays have no model
+  const visible = items.filter((it) => boxes.some((b) => b.role === it.role));
+  const modelKeys = items.filter((it) => it.role === "model" && it.key).map((it) => it.key!);
+  const saveModel = useMutation({
+    mutationFn: (name: string) =>
+      api.createBrandModel({ name, reference_keys: modelKeys, attributes: {}, real_person: true, consent_confirmed: true }),
+    onSuccess: () => {
+      setSaveName(null);
+      qc.invalidateQueries({ queryKey: ["brand-models"] });
+    },
+  });
+
+  const patch = (id: string, p: Partial<RefItem>) => setItems((xs) => xs.map((x) => (x.id === id ? { ...x, ...p } : x)));
+  const add = (role: ReferenceRole, files: File[]) => {
+    const added = files.map((f) => ({ id: newIdempotencyKey(), role, preview: URL.createObjectURL(f), status: "uploading" as const }));
+    setItems((xs) => [...xs, ...added]);
+    // Upload as soon as files are picked, one request per file so each thumbnail has its own spinner
+    added.forEach((it, i) =>
+      uploadFiles([files[i]])
+        .then(([key]) => patch(it.id, { key, status: "done" }))
+        .catch((e: unknown) => patch(it.id, { status: "error", error: e instanceof Error ? e.message : "Upload failed" })),
+    );
+  };
+  const remove = (id: string) =>
+    setItems((xs) => {
+      const it = xs.find((x) => x.id === id);
+      if (it) URL.revokeObjectURL(it.preview);
+      return xs.filter((x) => x.id !== id);
+    });
+
+  return (
+    <div className="space-y-3">
+      <div className={`grid gap-3 ${boxes.length > 2 ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
+        {boxes.map((b) => {
+          const mine = items.filter((it) => it.role === b.role);
+          const disabled = b.role === "model" && brandModelChosen;
+          return (
+            <ReferenceBox
+              key={b.role}
+              title={b.title}
+              help={b.help}
+              items={mine}
+              canAdd={Math.min(MAX_PER_ROLE - mine.length, MAX_TOTAL - visible.length)}
+              disabled={disabled}
+              disabledNote="Use a brand model OR model references"
+              onAdd={(files) => add(b.role, files)}
+              onRemove={remove}
+            >
+              {b.role === "model" && !disabled && (
+                <div className="mt-3 space-y-1.5 text-xs">
+                  {(
+                    [
+                      ["inspiration", "Similar look, new face"],
+                      ["same_person", "This exact person (needs their consent)"],
+                    ] as const
+                  ).map(([value, label]) => (
+                    <label key={value} className="flex items-center gap-2">
+                      <input
+                        type="radio"
+                        name="model-ref-mode"
+                        checked={modelMode === value}
+                        onChange={() => setModelMode(value)}
+                        className="accent-black"
+                      />
+                      {label}
+                    </label>
+                  ))}
+                  {modelMode === "same_person" && (
+                    <label className="flex items-start gap-2 rounded-md bg-amber-50 p-2 text-amber-900">
+                      <input
+                        type="checkbox"
+                        required
+                        checked={consent}
+                        onChange={(e) => setConsent(e.target.checked)}
+                        className="mt-0.5 accent-black"
+                      />
+                      I have this person&apos;s written consent to use their likeness.
+                    </label>
+                  )}
+                  {modelMode === "same_person" && consent && modelKeys.length > 0 && (
+                    <div className="pt-1">
+                      {saveName === null ? (
+                        <button type="button" onClick={() => setSaveName("")} className="text-ink underline hover:no-underline">
+                          Save as brand model
+                        </button>
+                      ) : (
+                        <div className="flex gap-1.5">
+                          <input
+                            value={saveName}
+                            onChange={(e) => setSaveName(e.target.value.slice(0, 200))}
+                            placeholder="Model name"
+                            className="min-w-0 flex-1 rounded-md border border-line px-2 py-1 text-xs focus:border-ink focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            disabled={!saveName.trim() || saveModel.isPending}
+                            onClick={() => saveModel.mutate(saveName.trim())}
+                            className="rounded-md bg-ink px-2 py-1 text-white disabled:opacity-50"
+                          >
+                            Save
+                          </button>
+                        </div>
+                      )}
+                      {saveModel.isSuccess && <p className="mt-1 text-green-700">Saved as brand model “{saveModel.data.name}”.</p>}
+                      <ErrorNote error={saveModel.error} />
+                    </div>
+                  )}
+                </div>
+              )}
+            </ReferenceBox>
+          );
+        })}
+      </div>
+      <label className="block">
+        <span className="mb-1.5 block text-sm font-medium">Anything to change? (optional)</span>
+        <input
+          value={note}
+          onChange={(e) => setNote(e.target.value.slice(0, MAX_NOTE))}
+          placeholder="e.g. same vibe but in daylight"
+          className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink placeholder:text-ink-mute focus:border-ink focus:outline-none"
+        />
+        <span className="mt-1 flex justify-between text-xs text-ink-mute">
+          <span>References add input images, so each image may cost slightly more.</span>
+          <span>
+            {note.length}/{MAX_NOTE}
+          </span>
+        </span>
+      </label>
+    </div>
+  );
+}
+
 function NewShootForm() {
   const router = useRouter();
   const qc = useQueryClient();
@@ -206,7 +501,10 @@ function NewShootForm() {
   const [mode, setMode] = useState<PromptMode>("realistic");
   const [customPrompt, setCustomPrompt] = useState("");
   const [look, setLook] = useState<Look>(DEFAULT_LOOK);
-  const customOk = mode === "realistic" || customPrompt.trim().length >= 10;
+  const [refItems, setRefItems] = useState<RefItem[]>([]);
+  const [modelMode, setModelMode] = useState<ModelRefMode>("inspiration");
+  const [consent, setConsent] = useState(false);
+  const [refNote, setRefNote] = useState("");
   // One key per form session: a double-click or a retried request can never create two shoots
   const [idemKey] = useState(newIdempotencyKey);
 
@@ -214,6 +512,19 @@ function NewShootForm() {
   const preset = presets.data?.find((p) => p.id === (presetId || presets.data?.[0]?.id));
   const cost = (preset?.credits_per_image ?? 1) * count;
   const isFlatlay = preset?.kind === "flatlay";
+  // Every panel keeps its state when switching modes; only the selected mode's data is sent.
+  // Model references are hidden (and not sent) on flat lays. In reference mode a brand model and model
+  // references are exclusive; if both were picked (e.g. across mode switches) the model references win.
+  const isRef = mode === "reference";
+  const hasModelRefs = !isFlatlay && refItems.some((it) => it.role === "model");
+  const sentRefs = refItems.filter((it) => it.role !== "model" || !isFlatlay);
+  const references: ReferenceIn[] = sentRefs.filter((it) => it.key).map((it) => ({ key: it.key!, role: it.role }));
+  const refsUploading = sentRefs.some((it) => it.status === "uploading");
+  const needsConsent = modelMode === "same_person" && references.some((r) => r.role === "model") && !consent;
+  const modeOk =
+    mode === "realistic" ||
+    (mode === "custom" && customPrompt.trim().length >= 10) ||
+    (isRef && references.length > 0 && !refsUploading && !needsConsent);
 
   const create = useMutation({
     mutationFn: () =>
@@ -221,11 +532,17 @@ function NewShootForm() {
         {
           garment_id: garment!.id,
           preset_id: preset!.id,
-          brand_model_id: modelId || null,
+          brand_model_id: isRef && hasModelRefs ? null : modelId || null,
           num_images: count,
           prompt_mode: mode,
           custom_prompt: mode === "custom" ? customPrompt.trim() : null,
-          look: isFlatlay ? DEFAULT_LOOK : look, // flat lays have no model or outfit
+          look: isFlatlay || isRef ? DEFAULT_LOOK : look, // flat lays have no model; references define the look
+          ...(isRef && {
+            references,
+            reference_note: refNote.trim() || null,
+            model_ref_mode: modelMode,
+            consent_confirmed: modelMode === "same_person" && consent,
+          }),
         },
         idemKey,
       ),
@@ -279,13 +596,8 @@ function NewShootForm() {
 
           <div>
             <span className="mb-2 block text-sm font-medium">Prompt</span>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {(
-                [
-                  ["realistic", "Realistic model (recommended)", "Our tested photo prompt: real skin, real camera and light, natural poses."],
-                  ["custom", "Write your own", "Describe the scene, model and mood. Garment accuracy rules are still applied."],
-                ] as const
-              ).map(([value, title, desc]) => (
+            <div className="grid gap-3 sm:grid-cols-3">
+              {MODES.map(([value, title, desc]) => (
                 <button
                   key={value}
                   type="button"
@@ -327,13 +639,30 @@ function NewShootForm() {
                   ))}
                 </div>
                 <p className="mt-2 text-xs text-ink-mute">
-                  The preset still sets the image shape and credit price. Your text replaces its scene.
+                  The preset still sets the image shape and credit price. Your text replaces its scene. Garment
+                  accuracy rules are still applied.
                 </p>
+              </div>
+            )}
+            {isRef && (
+              <div className="mt-3">
+                <ReferencesSection
+                  items={refItems}
+                  setItems={setRefItems}
+                  modelMode={modelMode}
+                  setModelMode={setModelMode}
+                  consent={consent}
+                  setConsent={setConsent}
+                  brandModelChosen={!!modelId && !hasModelRefs}
+                  isFlatlay={isFlatlay}
+                  note={refNote}
+                  setNote={setRefNote}
+                />
               </div>
             )}
           </div>
 
-          {!isFlatlay && lookOptions.data && (
+          {!isRef && !isFlatlay && lookOptions.data && (
             <LookSection
               look={look}
               setLook={setLook}
@@ -344,7 +673,12 @@ function NewShootForm() {
           )}
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <Select label="Brand model" value={modelId} onChange={(e) => setModelId(e.target.value)}>
+            <Select
+              label="Brand model"
+              value={isRef && hasModelRefs ? "" : modelId}
+              disabled={isRef && hasModelRefs}
+              onChange={(e) => setModelId(e.target.value)}
+            >
               <option value="">Any adult model</option>
               {models.data?.map((m) => (
                 <option key={m.id} value={m.id}>
@@ -360,11 +694,21 @@ function NewShootForm() {
               ))}
             </Select>
           </div>
+          {isRef && (hasModelRefs || modelId) && (
+            <p className="-mt-3 text-xs text-ink-mute">Use a brand model OR model references.</p>
+          )}
         </Card>
 
         <Card className="h-fit space-y-4 p-6">
           <h2 className="font-medium">Summary</h2>
           <dl className="space-y-2 text-sm">
+            <div className="flex justify-between gap-3">
+              <dt className="text-ink-soft">Prompt</dt>
+              <dd className="text-right font-medium">
+                {MODE_LABEL[mode]}
+                {isRef && ` (${references.length} image${references.length === 1 ? "" : "s"})`}
+              </dd>
+            </div>
             <div className="flex justify-between">
               <dt className="text-ink-soft">Credits held</dt>
               <dd className="font-medium">{cost}</dd>
@@ -377,11 +721,21 @@ function NewShootForm() {
           <p className="text-xs text-ink-mute">
             Unkept images are returned to your balance when you finalise the shoot. Each image gets free redos.
           </p>
+          {isRef && refsUploading && <p className="text-xs text-ink-mute">Waiting for reference uploads to finish…</p>}
+          {isRef && references.length === 0 && !refsUploading && (
+            <p className="text-xs text-ink-mute">Add at least one reference image.</p>
+          )}
+          {isRef && needsConsent && <p className="text-xs text-amber-800">Confirm the model&apos;s consent, or choose “Similar look, new face”.</p>}
           <ErrorNote error={create.error} />
           <Button
             className="w-full"
             loading={create.isPending}
-            disabled={!garment || !preset || !customOk || (credits.data !== undefined && credits.data.balance < cost)}
+            disabled={
+              !garment ||
+              !preset ||
+              !modeOk ||
+              (credits.data !== undefined && credits.data.balance < cost)
+            }
             onClick={() => create.mutate()}
           >
             Start shoot

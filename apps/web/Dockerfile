@@ -6,8 +6,11 @@ RUN npm ci --no-audit --no-fund
 
 FROM node:22-alpine AS build
 WORKDIR /app
-ARG NEXT_PUBLIC_API_URL=http://localhost:8000
-ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL NEXT_TELEMETRY_DISABLED=1
+# Empty = the browser calls the relative /api path (same origin). API_INTERNAL_URL is where the Next.js server
+# forwards /api/* to; with output "standalone" rewrites are fixed at build time, so it must be set here.
+ARG NEXT_PUBLIC_API_URL=
+ARG API_INTERNAL_URL=http://api:8000
+ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL API_INTERNAL_URL=$API_INTERNAL_URL NEXT_TELEMETRY_DISABLED=1
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN npm run build

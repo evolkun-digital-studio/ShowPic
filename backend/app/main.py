@@ -15,6 +15,7 @@ from app.modules.auth.router import account_router
 from app.modules.auth.router import router as auth_router
 from app.modules.brand_models.router import router as brand_models_router
 from app.modules.credits.router import router as credits_router
+from app.modules.files.router import router as files_router
 from app.modules.garments.router import router as garments_router
 from app.modules.presets.router import router as presets_router
 from app.modules.shoots.router import router as shoots_router
@@ -25,6 +26,8 @@ log = logging.getLogger("api")
 app = FastAPI(title="AI Fashion Photoshoot API", version="1.0.0")
 register_error_handlers(app)
 
+# The web app reaches the API same-origin through its /api rewrite, so it needs no CORS. CORS_ORIGINS only
+# matters for calling the API directly from another origin; settings never lets it be "*".
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
@@ -59,6 +62,7 @@ for r in (
     brand_models_router,
     shoots_router,
     credits_router,
+    files_router,
     admin_router,
 ):
     app.include_router(r)

@@ -1,7 +1,22 @@
+// Same-origin API: the browser calls /api/..., and the Next.js server forwards it to the FastAPI container.
+// Only port 3000 needs to be reachable, so the app works through tunnels, port forwarding and on other devices.
+// With output "standalone" rewrites are resolved at BUILD time: pass API_INTERNAL_URL as a build arg.
+const API_INTERNAL_URL = process.env.API_INTERNAL_URL || "http://api:8000";
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: "standalone",
   reactStrictMode: true,
-  images: { unoptimized: true }, // images are pre-signed storage URLs
+  images: { unoptimized: true }, // images are served by the API at /api/v1/files/{token}
+  experimental: {
+    // Proxied requests (live updates over SSE, large uploads) may stay open longer than the 30 s default
+    proxyTimeout: 10 * 60 * 1000,
+    // Proxied request bodies are cut at 10 MB by default, which stalls uploads. Keep this above the API's
+    // MAX_UPLOAD_BYTES (20 MB) so the API, not the proxy, enforces the real limit with a clean 413.
+    middlewareClientMaxBodySize: "25mb",
+  },
+  async rewrites() {
+    return [{ source: "/api/:path*", destination: `${API_INTERNAL_URL}/:path*` }];
+  },
 };
 export default nextConfig;

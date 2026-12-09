@@ -26,6 +26,14 @@ class Settings(BaseSettings):
     s3_secret_key: str = "minioadmin"
     s3_region: str = "us-east-1"
     presign_expiry_seconds: int = 15 * 60
+    # How the browser reads and uploads files:
+    #   proxy     - through the API at {PUBLIC_API_BASE}/v1/files/{token} (same origin as the web app; works through
+    #               tunnels / port forwarding / other devices because nothing points at localhost:9000)
+    #   presigned - direct pre-signed S3 URLs signed for S3_ENDPOINT_PUBLIC (production with R2 + a public hostname)
+    files_mode: str = "proxy"
+    # Path or URL prefix the browser uses to reach the API. "/api" = the Next.js same-origin rewrite.
+    public_api_base: str = "/api"
+    file_put_rate_limit_per_minute: int = 60  # per workspace
     max_upload_bytes: int = 20 * 1024 * 1024
 
     openai_api_key: str = ""
@@ -54,7 +62,8 @@ class Settings(BaseSettings):
 
     @property
     def cors_origin_list(self) -> list[str]:
-        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+        # Never a wildcard: the API sends credentials, and the web app is same-origin through /api anyway
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip() and o.strip() != "*"]
 
     @property
     def use_mock_ai(self) -> bool:

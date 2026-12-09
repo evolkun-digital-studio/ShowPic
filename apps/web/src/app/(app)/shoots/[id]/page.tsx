@@ -31,6 +31,60 @@ function lookBadges(look: Shoot["look"], options?: LookOptions): string[] {
   return out;
 }
 
+const REF_GROUPS = [
+  ["model", "Model look"],
+  ["outfit", "Outfit styling"],
+  ["pose", "Pose & scene"],
+] as const;
+
+/** Reference mode: the shoot's reference photos grouped by role, plus the brand's note. */
+function References({ shoot }: { shoot: Shoot }) {
+  const refs = shoot.references ?? [];
+  if (shoot.prompt_mode !== "reference" || !refs.length) return null;
+  return (
+    <div className="-mt-2 mb-6 flex flex-wrap gap-6">
+      {REF_GROUPS.map(([role, title]) => {
+        const mine = refs.filter((r) => r.role === role);
+        if (!mine.length) return null;
+        return (
+          <div key={role}>
+            <p className="mb-1.5 text-xs font-medium uppercase tracking-wide text-ink-mute">
+              {title}
+              {role === "model" && (
+                <span className="ml-1 normal-case tracking-normal">
+                  ({shoot.model_ref_mode === "same_person" ? "this exact person" : "similar look, new face"})
+                </span>
+              )}
+            </p>
+            <div className="flex gap-1.5">
+              {mine.map((r) =>
+                r.url ? (
+                  <a key={r.key} href={r.url} target="_blank" rel="noreferrer">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={r.url} alt={`${title} reference`} className="h-16 w-12 rounded-md border border-line object-cover" />
+                  </a>
+                ) : null,
+              )}
+            </div>
+          </div>
+        );
+      })}
+      {shoot.custom_prompt && (
+        <p className="self-end text-sm text-ink-soft">
+          <span className="font-medium text-ink">Note: </span>
+          {shoot.custom_prompt}
+        </p>
+      )}
+    </div>
+  );
+}
+
+const MODE_SUBTITLE: Record<Shoot["prompt_mode"], string> = {
+  realistic: "realistic prompt",
+  custom: "custom prompt",
+  reference: "reference prompt",
+};
+
 const busy = (s?: Shoot) =>
   !!s && (["queued", "processing"].includes(s.status) || s.outputs.some((o) => ["pending", "generating"].includes(o.status)));
 
@@ -75,7 +129,7 @@ export default function ShootPage({ params }: { params: Promise<{ id: string }> 
     <>
       <PageHeader
         title={s.preset_name ?? "Shoot"}
-        subtitle={`${new Date(s.created_at).toLocaleString()} · ${s.prompt_mode === "custom" ? "custom prompt" : "realistic prompt"} · ${kept} of ${s.num_images} kept`}
+        subtitle={`${new Date(s.created_at).toLocaleString()} · ${MODE_SUBTITLE[s.prompt_mode] ?? s.prompt_mode} · ${kept} of ${s.num_images} kept`}
         action={
           <div className="flex items-center gap-3">
             <Badge tone={statusTone(s.status)}>{s.status}</Badge>
@@ -96,6 +150,7 @@ export default function ShootPage({ params }: { params: Promise<{ id: string }> 
           ))}
         </div>
       )}
+      <References shoot={s} />
       {s.prompt_mode === "custom" && s.custom_prompt && (
         <p className="mb-6 rounded-lg border border-line bg-white px-4 py-3 text-sm text-ink-soft">
           <span className="font-medium text-ink">Your prompt: </span>
