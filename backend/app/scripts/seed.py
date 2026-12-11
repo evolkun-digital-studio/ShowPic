@@ -11,7 +11,7 @@ PRESETS = [
         "name": "Studio white",
         "kind": "studio",
         "credits_per_image": 1,
-        "prompt_template": "Full-length catalogue photo of the model wearing the garment in a bright white photo studio, the garment clearly the hero of the image, sharp focus on the garment.",
+        "prompt_template": "Full-length catalogue photo of the model wearing the Apparel in a bright white photo studio, the Apparel clearly the hero of the image, sharp focus on the Apparel.",
         "params": {"description": "Clean marketplace shot on white", "aspect": "2:3"},
     },
     {
@@ -19,7 +19,7 @@ PRESETS = [
         "name": "Studio grey editorial",
         "kind": "studio",
         "credits_per_image": 1,
-        "prompt_template": "Editorial fashion photo in a studio with a warm light-grey seamless backdrop, directional key light with soft fill, three-quarter framing from knees up, the garment clearly visible.",
+        "prompt_template": "Editorial fashion photo in a studio with a warm light-grey seamless backdrop, directional key light with soft fill, three-quarter framing from knees up, the Apparel clearly visible.",
         "params": {"description": "Editorial look for product pages", "aspect": "2:3"},
     },
     {
@@ -27,7 +27,7 @@ PRESETS = [
         "name": "City street",
         "kind": "lifestyle",
         "credits_per_image": 2,
-        "prompt_template": "Lifestyle fashion photo on a real, quiet European city street in daylight, stone buildings and shop fronts, the model walking naturally, full body in frame, the garment in sharp focus.",
+        "prompt_template": "Lifestyle fashion photo on a real, quiet European city street in daylight, stone buildings and shop fronts, the model walking naturally, full body in frame, the Apparel in sharp focus.",
         "params": {"description": "Social-ready outdoor scene", "aspect": "4:5"},
     },
     {
@@ -35,7 +35,7 @@ PRESETS = [
         "name": "Flat lay on linen",
         "kind": "flatlay",
         "credits_per_image": 1,
-        "prompt_template": "Overhead flat-lay product photo of the garment neatly arranged on natural off-white linen, sleeves arranged naturally, nothing covering the garment.",
+        "prompt_template": "Overhead flat-lay product photo of the Apparel neatly arranged on natural off-white linen, sleeves arranged naturally, nothing covering the Apparel.",
         "params": {"description": "No model; works for kidswear too", "aspect": "1:1"},
     },
     # Gen Z scenes
@@ -52,7 +52,7 @@ PRESETS = [
         "name": "Urban night",
         "kind": "lifestyle",
         "credits_per_image": 2,
-        "prompt_template": "Night street fashion photo under real city lights and shop neon, wet pavement reflections, slight motion, full body, garment well lit.",
+        "prompt_template": "Night street fashion photo under real city lights and shop neon, wet pavement reflections, slight motion, full body, Apparel well lit.",
         "params": {"description": "City lights, neon and wet pavement", "aspect": "4:5"},
     },
     {
@@ -60,7 +60,7 @@ PRESETS = [
         "name": "Skatepark",
         "kind": "lifestyle",
         "credits_per_image": 2,
-        "prompt_template": "Candid photo at a concrete skatepark on a bright afternoon, relaxed Gen Z vibe, full body, garment in focus.",
+        "prompt_template": "Candid photo at a concrete skatepark on a bright afternoon, relaxed Gen Z vibe, full body, Apparel in focus.",
         "params": {"description": "Relaxed concrete skatepark afternoon", "aspect": "4:5"},
     },
     {

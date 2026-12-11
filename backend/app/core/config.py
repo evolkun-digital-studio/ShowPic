@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     jwt_secret: str = "dev-secret-change-me"
     jwt_expiry_minutes: int = 60 * 24
     cors_origins: str = "http://localhost:3000"
+    site_admin_user_ids: str = ""  # comma-separated user UUIDs allowed to edit public site content
 
     database_url: str = "postgresql+asyncpg://studio:studio@localhost:5432/studio"
     sync_database_url: str = "postgresql+psycopg://studio:studio@localhost:5432/studio"
@@ -49,7 +50,7 @@ class Settings(BaseSettings):
     daily_ai_spend_cap_usd: float = 50.0
     shoot_rate_limit_per_minute: int = 10
 
-    # Garment input checks: below *_hard the upload is rejected, below *_warn it is accepted with a warning
+    # Apparel input checks: below *_hard the upload is rejected, below *_warn it is accepted with a warning
     input_min_side_hard: int = 400  # px on the short side
     input_min_side_warn: int = 768
     input_blur_hard: float = 12.0  # variance of Laplacian

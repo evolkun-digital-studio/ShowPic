@@ -1,0 +1,182 @@
+// Studio-screen client. Signed in → the real FastAPI back end (via the shared `api` client);
+// signed out or using demo data → an in-browser mock, so the whole flow works without a back end.
+import { API_URL, api, newIdempotencyKey, tokenStore, uploadFiles, type Shoot } from "@/lib/api";
+import { ANGLES, BACKEND_CATEGORY, MOCK_MODELS, MOCK_RESULTS, POSES } from "@/config/studio";
+import type {
+  AiModel, ApparelCategory, LookEdit, Scene, ShootRequest, ShootResult, ShotImage, UploadedApparel,
+} from "@/lib/types";
+
+const isLive = () => !!tokenStore.get();
+const isMock = (id: string) => id.startsWith("mock-");
+const MOCK_KEY = "showpic_mock_shoots";
+const MOCK_DELAY_MS = 2500;
+
+type MockShoot = ShootRequest & { id: string; createdAt: number; images: ShotImage[] };
+
+function readMocks(): Record<string, MockShoot> {
+  try {
+    return JSON.parse(window.sessionStorage.getItem(MOCK_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+function writeMock(s: MockShoot) {
+  window.sessionStorage.setItem(MOCK_KEY, JSON.stringify({ ...readMocks(), [s.id]: s }));
+}
+const rid = () => Math.random().toString(36).slice(2, 10);
+
+export async function getCredits(): Promise<number> {
+  if (!isLive()) return 0;
+  return (await api.credits()).balance;
+}
+
+export async function getModels(): Promise<AiModel[]> {
+  if (!isLive()) return MOCK_MODELS;
+  try {
+    const models = (await api.brandModels())
+      .filter((m) => m.reference_urls[0])
+      .map((m) => ({ id: m.id, name: m.name, thumbnailUrl: m.reference_urls[0] }));
+    // Fill the 8-slot grid with demo models when the workspace has fewer of its own.
+    return [...models, ...MOCK_MODELS].slice(0, Math.max(8, models.length));
+  } catch {
+    return MOCK_MODELS;
+  }
+}
+
+export async function uploadApparel(file: File, category: ApparelCategory): Promise<UploadedApparel> {
+  const name = file.name.replace(/\.[^.]+$/, "") || "Apparel";
+  const localUrl = URL.createObjectURL(file);
+  if (!isLive()) return { id: `mock-apparel-${rid()}`, url: localUrl, category, name };
+  const [key] = await uploadFiles([file]);
+  const g = await api.createApparel({ name, category: BACKEND_CATEGORY[category], source_keys: [key] });
+  return { id: g.id, url: g.image_url ?? localUrl, category, name: g.name };
+}
+
+export async function createShoot(req: ShootRequest): Promise<{ shootId: string; status: string }> {
+  if (isLive() && !isMock(req.apparelId)) {
+    const presets = await api.presets();
+    const want = req.scene.toLowerCase().replace("é", "e");
+    const preset =
+      presets.find((p) => `${p.slug} ${p.name}`.toLowerCase().includes(want)) ??
+      presets.find((p) => p.kind !== "flatlay") ??
+      presets[0];
+    if (!preset) throw new Error("No scene presets are set up on the server.");
+    const s = await api.createShoot(
+      {
+        Apparel_id: req.apparelId,
+        preset_id: preset.id,
+        brand_model_id: isMock(req.modelId) ? null : req.modelId,
+        num_images: req.shots,
+        prompt_mode: "realistic",
+      },
+      newIdempotencyKey(),
+    );
+    return { shootId: s.id, status: s.status };
+  }
+  const id = `mock-${rid()}`;
+  const images = Array.from({ length: req.shots }, (_, i) => ({
+    id: `${id}-${i}`,
+    url: MOCK_RESULTS[i % MOCK_RESULTS.length],
+    pose: req.pose ?? POSES[i % POSES.length],
+    angle: ANGLES[i % ANGLES.length],
+    scene: req.scene,
+  }));
+  writeMock({ ...req, id, createdAt: Date.now(), images });
+  return { shootId: id, status: "processing" };
+}
+
+function fromLive(s: Shoot, apparel: { name: string; url: string | null; category: string }): ShootResult {
+  const scene = (["Studio", "Street", "Beach", "Café", "Runway"] as Scene[]).find((sc) =>
+    (s.preset_name ?? "").toLowerCase().includes(sc.toLowerCase().replace("é", "e")),
+  ) ?? "Studio";
+  return {
+    id: s.id,
+    status: s.status,
+    shots: s.num_images,
+    images: s.outputs
+      .filter((o) => o.image_url && (o.status === "ready" || o.status === "needs_review"))
+      .map((o, i) => ({ id: o.id, url: o.image_url!, pose: POSES[i % 4], angle: ANGLES[i % 4], scene })),
+    apparel: { ...apparel, sku: s.Apparel_id.slice(0, 8).toUpperCase() },
+    modelName: "AI model",
+    scene,
+    error: s.error,
+  };
+}
+
+export async function getShoot(id: string): Promise<ShootResult> {
+  if (!isMock(id)) {
+    const s = await api.shoot(id);
+    const g = await api.Apparel(s.Apparel_id).catch(() => null);
+    return fromLive(s, { name: g?.name ?? "Your apparel", url: g?.clean_url ?? g?.image_url ?? null, category: g?.category ?? "" });
+  }
+  const m = readMocks()[id];
+  if (!m) throw new Error("This shoot was not found. Demo shoots only last for this browser tab.");
+  const done = Date.now() - m.createdAt > MOCK_DELAY_MS;
+  return {
+    id,
+    status: done ? "done" : "processing",
+    shots: m.shots,
+    images: done ? m.images : [],
+    apparel: { name: m.apparelName, url: m.apparelUrl, category: m.category, sku: id.slice(5).toUpperCase() },
+    modelName: m.modelName,
+    scene: m.scene,
+  };
+}
+
+/** Re-shoots one image with a new pose/angle/scene. Returns the new image. */
+export async function editLook(shootId: string, imageId: string, edit: LookEdit): Promise<ShotImage | null> {
+  if (!isMock(shootId)) {
+    // TODO(back end): no pose/angle/scene edit endpoint yet; a redo is the closest match.
+    await api.redo(shootId, imageId, "pose");
+    return null; // the regenerated output arrives through getShoot polling
+  }
+  const m = readMocks()[shootId];
+  if (!m) throw new Error("Shoot not found.");
+  const img: ShotImage = {
+    id: `${shootId}-${m.images.length}`,
+    url: MOCK_RESULTS[(m.images.length + 3) % MOCK_RESULTS.length],
+    ...edit,
+  };
+  await new Promise((r) => setTimeout(r, 900));
+  writeMock({ ...m, images: [...m.images, img] });
+  return img;
+}
+
+/** CMS images uploaded in /admin/homepage: {slot: version}. Empty when none or the API is unreachable. */
+export async function getSiteImages(): Promise<Record<string, number>> {
+  try {
+    const res = await fetch(`${API_URL}/v1/homepage/images`);
+    return res.ok ? await res.json() : {};
+  } catch {
+    return {};
+  }
+}
+
+export const siteImageUrl = (slot: string, version: number | string) =>
+  `${API_URL}/v1/homepage/images/${slot}?v=${version}`;
+
+// ---- Saved looks ----
+// TODO(back end): there is no saved-looks endpoint yet, so saves live in this browser (localStorage).
+export type SavedLook = { shootId: string; imageId: string; url: string; title: string; savedAt: number };
+const SAVED_KEY = "showpic_saved_looks";
+
+export function getSavedLooks(): SavedLook[] {
+  try {
+    return JSON.parse(window.localStorage.getItem(SAVED_KEY) || "[]");
+  } catch {
+    return [];
+  }
+}
+
+export function isLookSaved(imageId: string) {
+  return getSavedLooks().some((l) => l.imageId === imageId);
+}
+
+/** Adds the look, or removes it if already saved. Returns true when it is now saved. */
+export function toggleSavedLook(look: Omit<SavedLook, "savedAt">): boolean {
+  const all = getSavedLooks();
+  const saved = all.some((l) => l.imageId === look.imageId);
+  const next = saved ? all.filter((l) => l.imageId !== look.imageId) : [{ ...look, savedAt: Date.now() }, ...all];
+  window.localStorage.setItem(SAVED_KEY, JSON.stringify(next));
+  return !saved;
+}

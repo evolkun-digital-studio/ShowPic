@@ -13,7 +13,7 @@ from app.core import storage
 from app.db.models import Output, Shoot
 from app.db.session import sync_session
 from tests.conftest import signup, upload
-from tests.test_flow import ready_garment
+from tests.test_flow import ready_Apparel
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -40,10 +40,10 @@ def provider_spy(monkeypatch):
 
 async def setup_shoot(client, prefix: str):
     h = await signup(client, f"{prefix}-{uuid.uuid4().hex[:6]}@example.com")
-    g = await ready_garment(client, h)
+    g = await ready_Apparel(client, h)
     presets = (await client.get("/v1/presets", headers=h)).json()
     studio = next(p for p in presets if p["slug"] == "studio-white")
-    return h, {"garment_id": g["id"], "preset_id": studio["id"], "num_images": 1}
+    return h, {"Apparel_id": g["id"], "preset_id": studio["id"], "num_images": 1}
 
 
 def shoot_row(shoot_id: str):
@@ -98,8 +98,8 @@ async def test_reference_mode_order_prompt_and_redo(client, provider_spy):
     assert p.startswith("INPUT IMAGES")
     assert "Image 1 is the PRODUCT" in p and "Image 2 is a MODEL REFERENCE" in p
     assert "Image 3 is an OUTFIT REFERENCE" in p and "Image 4 is a POSE REFERENCE" in p
-    assert "do NOT copy their face" in p and "Never copy any garment from it" in p
-    assert "GARMENT (most important)" in p and "PHOTO REALISM" in p
+    assert "do NOT copy their face" in p and "Never copy any Apparel from it" in p
+    assert "Apparel (most important)" in p and "PHOTO REALISM" in p
     assert out.generation_meta["prompt_mode"] == "reference"
     assert out.generation_meta["references"] == [
         {"key": model_key, "role": "model"},
@@ -139,7 +139,7 @@ async def test_reference_mode_outfit_and_note(client):
     p = out.prompt
     assert "INPUT IMAGES" in p and "OUTFIT REFERENCE" in p and f"Brand note: {note}" in p
     assert f"SCENE: {shoot['scene']}" in p  # no pose reference: the preset still sets the scene
-    assert "GARMENT (most important)" in p and "PHOTO REALISM" in p
+    assert "Apparel (most important)" in p and "PHOTO REALISM" in p
     assert has_pose_variation(p)
     assert prompts.STYLES["y2k"] not in p and "East Asian" not in p
 
@@ -239,12 +239,12 @@ def test_reference_prompt_labels_brand_model_and_flatlay():
     studio = {"kind": "studio", "prompt_template": "Studio."}
     labels = [prompts.PRODUCT, prompts.BRAND_MODEL, prompts.BRAND_MODEL, prompts.REF_LABELS["outfit"]]
     p = prompts.build_prompt(studio, {}, {"attributes": {}}, mode="reference", image_labels=labels)
-    assert "Image 1 is the PRODUCT garment. Images 2-3 are BRAND MODEL photos. Image 4 is an OUTFIT REFERENCE." in p
+    assert "Image 1 is the PRODUCT Apparel. Images 2-3 are BRAND MODEL photos. Image 4 is an OUTFIT REFERENCE." in p
     assert "reference photos" in p and "MODEL REFERENCE:" not in p  # brand model line, no model reference rule
     assert "PRIORITY" in p and "brand note" in p
 
     p = prompts.build_prompt(studio, {}, None, mode="reference", image_labels=[prompts.PRODUCT, "POSE REFERENCE"])
-    assert prompts.MODEL_DEFAULT in p and "Style the rest of the outfit to suit the garment and the references" in p
+    assert prompts.MODEL_DEFAULT in p and "Style the rest of the outfit to suit the Apparel and the references" in p
 
     flat = {"kind": "flatlay", "prompt_template": "Flat lay."}
     p = prompts.build_prompt(flat, {}, None, mode="reference", image_labels=[prompts.PRODUCT, "OUTFIT REFERENCE"])

@@ -92,6 +92,7 @@ services:
     build:
       context: ./apps/web
       args:
+        NEXT_PUBLIC_ASSET_BASE_URL: ${NEXT_PUBLIC_ASSET_BASE_URL:-} # public image asset base URL, baked in at build time
         NEXT_PUBLIC_API_URL: ""                # relative /api -> same origin
         API_INTERNAL_URL: http://api:8000      # rewrite target, baked in at build time (standalone output)
     environment:

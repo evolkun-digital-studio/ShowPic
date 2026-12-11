@@ -1,4 +1,4 @@
-"""OpenAI GPT Image provider (image edits with garment + brand-model references)."""
+"""OpenAI GPT Image provider (image edits with Apparel + brand-model references)."""
 
 import base64
 import io
@@ -46,7 +46,7 @@ class OpenAIImageProvider(ImageProvider):
         )  # Celery owns retries
 
     def generate(self, req: GenerationRequest) -> GenerationResult:
-        files = [("garment.png", req.garment_png, "image/png")]
+        files = [("Apparel.png", req.Apparel_png, "image/png")]
         files += [(f"reference-{i}.png", ref, "image/png") for i, ref in enumerate(req.reference_pngs)]
         start = time.perf_counter()
         try:

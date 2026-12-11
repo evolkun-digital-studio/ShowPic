@@ -1,7 +1,7 @@
 // Illustrative homepage visuals. These are drawn SVG stand-ins for real generated
 // photography — swap <Look /> for <img src=...> once sample shoots are generated.
 
-export type Garment = {
+export type Apparel = {
   name: string;
   kind: "jacket" | "jersey" | "sweat" | "tee" | "track" | "leather" | "shirt";
   color: string;
@@ -9,7 +9,7 @@ export type Garment = {
   pants: string;
 };
 
-export const GARMENTS: Garment[] = [
+export const ApparelS: Apparel[] = [
   { name: "Vintage denim trucker", kind: "jacket", color: "#5b7fa6", trim: "#3f5d80", pants: "#2b2b2b" },
   { name: "90s football jersey", kind: "jersey", color: "#2f6b4f", trim: "#f2f1ef", pants: "#e9e4da" },
   { name: "College sweatshirt", kind: "sweat", color: "#7a2f3a", trim: "#efe6d8", pants: "#4c6a8c" },
@@ -22,9 +22,9 @@ export const GARMENTS: Garment[] = [
 
 const SKIN = ["#e8c6a8", "#c99a74", "#8d5d3d", "#f1d5bd", "#a87452", "#5e3b28"];
 const HAIR = ["#2a1d15", "#6b4a2b", "#111111", "#c9a26b", "#3b2a20", "#1a1a1a"];
-const BG = ["#ece9e4", "#e4e0d8", "#dfe3e6", "#e9e4dc", "#e2ddd3", "#eae7e1"];
+const BG = ["var(--visual-soft-blue)", "var(--visual-ice-blue)", "var(--visual-powder-blue)"];
 
-function Top({ g }: { g: Garment }) {
+function Top({ g }: { g: Apparel }) {
   const sleeve = g.kind === "tee" || g.kind === "jersey" ? 26 : 70;
   return (
     <g>
@@ -77,14 +77,14 @@ function Top({ g }: { g: Garment }) {
   );
 }
 
-/** A full-body "model wearing garment" illustration. */
+/** A full-body "model wearing Apparel" illustration. */
 export function Look({
   g,
   i = 0,
   className = "",
   pose = 0,
 }: {
-  g: Garment;
+  g: Apparel;
   i?: number;
   className?: string;
   pose?: number;
@@ -115,11 +115,11 @@ export function Look({
   );
 }
 
-/** A garment laid flat (the input "garment photo"). */
-export function Flat({ g, className = "", style }: { g: Garment; className?: string; style?: React.CSSProperties }) {
+/** A Apparel laid flat (the input "Apparel photo"). */
+export function Flat({ g, className = "", style }: { g: Apparel; className?: string; style?: React.CSSProperties }) {
   return (
-    <svg viewBox="0 0 200 200" className={className} style={style} role="img" aria-label={`Garment photo: ${g.name}`}>
-      <rect width="200" height="200" fill="#f7f6f4" />
+    <svg viewBox="0 0 200 200" className={className} style={style} role="img" aria-label={`Apparel photo: ${g.name}`}>
+      <rect width="200" height="200" fill="var(--visual-ice-blue)" />
       <g transform="translate(0 -18)">
         <Top g={g} />
       </g>

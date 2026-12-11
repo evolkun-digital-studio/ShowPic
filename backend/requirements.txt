@@ -19,6 +19,6 @@ numpy==2.2.1
 openai==3.66.0
 httpx==0.28.1
 python-multipart==0.0.20
-# garment segmentation for output QA (CPU). rembg 2.0.69 is the newest release compatible with numpy 2.2 / pillow 11
+# Apparel segmentation for output QA (CPU). rembg 2.0.69 is the newest release compatible with numpy 2.2 / pillow 11
 rembg==2.0.69
 onnxruntime==1.32.0
