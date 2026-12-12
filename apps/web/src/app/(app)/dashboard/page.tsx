@@ -25,7 +25,7 @@ export default function Dashboard() {
       />
       {shoots.data?.length === 0 && (
         <Empty title="No shoots yet">
-          <Link href="/garments" className="underline">Upload a garment</Link> to start your first shoot.
+          <Link href="/Apparels" className="underline">Upload a Apparel</Link> to start your first shoot.
         </Empty>
       )}
       <div className="grid gap-4 md:grid-cols-2">
@@ -36,7 +36,7 @@ export default function Dashboard() {
               <Card className="flex gap-4 p-4 transition hover:border-ink-mute">
                 <div className="grid w-40 shrink-0 grid-cols-2 gap-1">
                   {s.outputs.slice(0, 4).map((o) => (
-                    <div key={o.id} className="aspect-[2/3] overflow-hidden rounded bg-paper">
+                    <div key={o.id} className="aspect-[2/3] overflow-hidden rounded visual-card">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       {o.image_url && <img src={o.image_url} alt="" className="h-full w-full object-cover" />}
                     </div>

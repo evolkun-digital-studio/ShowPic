@@ -14,7 +14,7 @@ app.conf.update(
     task_default_queue="realtime",
     task_routes={
         "shoots.*": {"queue": "realtime"},
-        "garments.*": {"queue": "realtime"},
+        "Apparels.*": {"queue": "realtime"},
         "exports.*": {"queue": "exports"},
         "maintenance.*": {"queue": "maintenance"},
     },

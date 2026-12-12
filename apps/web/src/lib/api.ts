@@ -26,13 +26,13 @@ export type Me = {
 
 export type Colour = { hex: string; share: number; lab: number[] };
 
-export type Garment = {
+export type Apparel = {
   id: string;
   name: string;
   category: string;
   status: "uploaded" | "analysing" | "ready" | "rejected";
   confirmed: boolean;
-  garment_json: {
+  Apparel_json: {
     category?: string;
     colours?: Colour[];
     confirmed?: { colour_names?: string[]; material?: string; pattern?: string; must_keep?: string[]; notes?: string };
@@ -92,7 +92,7 @@ export type Output = {
 export type Shoot = {
   id: string;
   status: "queued" | "processing" | "done" | "failed";
-  garment_id: string;
+  Apparel_id: string;
   preset_id: string;
   preset_name: string | null;
   brand_model_id: string | null;
@@ -198,21 +198,21 @@ export const api = {
     consent_confirmed: boolean;
   }) => post<BrandModel>("/v1/brand-models", d),
 
-  garments: () => request<Garment[]>("/v1/garments"),
-  garment: (id: string) => request<Garment>(`/v1/garments/${id}`),
-  createGarment: (d: { name: string; category: string; source_keys: string[] }) => post<Garment>("/v1/garments", d),
-  confirmGarment: (
+  Apparels: () => request<Apparel[]>("/v1/Apparels"),
+  Apparel: (id: string) => request<Apparel>(`/v1/Apparels/${id}`),
+  createApparel: (d: { name: string; category: string; source_keys: string[] }) => post<Apparel>("/v1/Apparels", d),
+  confirmApparel: (
     id: string,
     d: { colour_names: string[]; material?: string; pattern?: string; must_keep: string[]; notes?: string },
-  ) => post<Garment>(`/v1/garments/${id}/confirm`, d),
-  reanalyse: (id: string) => post<Garment>(`/v1/garments/${id}/reanalyse`),
+  ) => post<Apparel>(`/v1/Apparels/${id}/confirm`, d),
+  reanalyse: (id: string) => post<Apparel>(`/v1/Apparels/${id}/reanalyse`),
 
   lookOptions: () => request<LookOptions>("/v1/look-options"),
   shoots: () => request<Shoot[]>("/v1/shoots"),
   shoot: (id: string) => request<Shoot>(`/v1/shoots/${id}`),
   createShoot: (
     d: {
-      garment_id: string;
+      Apparel_id: string;
       preset_id: string;
       brand_model_id?: string | null;
       num_images: number;

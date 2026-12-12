@@ -5,6 +5,8 @@ const API_INTERNAL_URL = process.env.API_INTERNAL_URL || "http://api:8000";
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // Keep development and production builds from overwriting each other's server chunks.
+  distDir: process.env.NODE_ENV === "development" ? ".next-dev" : ".next",
   output: "standalone",
   reactStrictMode: true,
   images: { unoptimized: true }, // images are served by the API at /api/v1/files/{token}

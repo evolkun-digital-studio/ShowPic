@@ -12,7 +12,7 @@ class PermanentProviderError(Exception):
 @dataclass
 class GenerationRequest:
     prompt: str
-    garment_png: bytes
+    Apparel_png: bytes
     reference_pngs: list[bytes] = field(default_factory=list)
     model: str = ""
     size: str = "1024x1536"

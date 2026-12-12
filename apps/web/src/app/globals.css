@@ -1,6 +1,50 @@
-@tailwind base;
+﻿@tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-:root { color-scheme: light; }
-body { @apply bg-paper text-ink antialiased; }
+:root {
+  color-scheme: light;
+  --site-background: #F8FAFC;
+  --site-section: #F0F5FA;
+  --site-border: #E2E8F0;
+  --visual-soft-blue: #E6F2FF;
+  --visual-ice-blue: #F0F8FF;
+  --visual-powder-blue: #D6EBFF;
+  --visual-frosted-white: rgba(255, 255, 255, 0.75);
+}
+.visual-demo { background: linear-gradient(180deg, var(--visual-ice-blue) 0%, var(--visual-powder-blue) 100%); }
+.visual-card { background: var(--visual-soft-blue); }
+.visual-frosted { background: var(--visual-frosted-white); }
+.visual-monochrome g { filter: grayscale(1); }
+body { @apply text-ink antialiased; background: var(--site-background); }
+
+
+/* ShowPic studio (dark) scope */
+.sp { background: #0B0B0D; color: #E8EAED; color-scheme: dark; }
+.sp :focus-visible { outline: 2px solid #FFFFFF; outline-offset: 2px; }
+.sp-scroll { scrollbar-width: none; }
+.sp-scroll::-webkit-scrollbar { display: none; }
+
+/* Shared ShowPic card: flat by default; the blue glow fades in from the bottom on hover (or keyboard focus inside).
+   Plain CSS so it never depends on the Tailwind build. */
+.card-glow {
+  position: relative;
+  isolation: isolate;
+  background: #17181C;
+  border: 1px solid #FFFFFF;
+}
+.card-glow::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: radial-gradient(130% 45% at 50% 115%, #CDE0FF 0%, #5E6F99 38%, #17181C 72%);
+  opacity: 0;
+  transition: opacity 250ms ease;
+  pointer-events: none;
+}
+.card-glow:hover::before, .card-glow:focus-within::before { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .card-glow::before { transition: none; } }
+/* Dark-on-white surfaces (primary buttons, selected pills, icon circles) keep dark text in every state. */
+.sp .on-white, .sp .on-white:hover, .sp .on-white:visited, .sp .on-white:focus-visible { color: #0B0B0D; }
