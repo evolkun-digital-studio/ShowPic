@@ -1,5 +1,5 @@
 // Content for the ShowPic studio screens. Swap image paths for real assets (local /public paths or full URLs).
-import { Eraser, Palette, RotateCw, Shirt, Sparkles, UserRoundPlus, type LucideIcon } from "lucide-react";
+import { Eraser, Gem, Mountain, Palette, PersonStanding, RotateCw, Shirt, Sparkles, User, UserRoundPlus, type LucideIcon } from "lucide-react";
 import type { SiteImageId } from "@/config/site-images";
 import type { AiModel, Angle, ApparelCategory, Pose, Scene, ToolId } from "@/lib/types";
 
@@ -19,17 +19,17 @@ export const BACKEND_CATEGORY: Record<ApparelCategory, string> = {
   Dress: "dress", Top: "top", Bottom: "trousers", Set: "other", Outerwear: "jacket",
 };
 
-export const TOOLS: { id: ToolId; label: string }[] = [
-  { id: "try-on", label: "AI model try-on" },
-  { id: "dress-try-on", label: "Dress & gown try-on" },
-  { id: "change-pose", label: "Change pose" },
-  { id: "model-changer", label: "Model changer" },
-  { id: "photo-angle", label: "Photo angle" },
-  { id: "change-scene", label: "Change scene" },
-  { id: "colour-changer", label: "Colour changer" },
-  { id: "remove-background", label: "Remove background" },
-  { id: "enhance-image", label: "Enhance image" },
-  { id: "flat-lay", label: "Flat-lay" },
+export const TOOLS: { id: ToolId; label: string; icon: LucideIcon }[] = [
+  { id: "try-on", label: "AI model try-on", icon: User },
+  { id: "dress-try-on", label: "Dress & gown try-on", icon: Gem },
+  { id: "change-pose", label: "Change pose", icon: PersonStanding },
+  { id: "model-changer", label: "Model changer", icon: UserRoundPlus },
+  { id: "photo-angle", label: "Photo angle", icon: RotateCw },
+  { id: "change-scene", label: "Change scene", icon: Mountain },
+  { id: "colour-changer", label: "Colour changer", icon: Palette },
+  { id: "remove-background", label: "Remove background", icon: Eraser },
+  { id: "enhance-image", label: "Enhance image", icon: Sparkles },
+  { id: "flat-lay", label: "Flat-lay", icon: Shirt },
 ];
 
 /** Recommended tools on the home dashboard: image cards first, then icon action tiles. */

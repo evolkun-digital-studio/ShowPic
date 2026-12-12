@@ -2,7 +2,8 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { Button, Card, Empty, ErrorNote, Input, PageHeader } from "@/components/ui";
+import { User } from "lucide-react";
+import { Button, Card, Empty, ErrorNote, FileDropzone, Input, PageHeader } from "@/components/ui";
 import { api, uploadFiles } from "@/lib/api";
 
 export default function BrandModelsPage() {
@@ -40,8 +41,8 @@ export default function BrandModelsPage() {
     <>
       <PageHeader title="Brand models" subtitle="A consistent face for your brand across every shoot." />
       <div className="grid gap-8 lg:grid-cols-[360px_1fr]">
-        <Card className="h-fit p-6">
-          <h2 className="font-medium">New brand model</h2>
+        <Card className="h-fit p-5 sm:p-[30px]">
+          <h2 className="text-[20px] font-semibold text-sp-primary">New brand model</h2>
           <form
             ref={formRef}
             className="mt-4 space-y-4"
@@ -57,18 +58,9 @@ export default function BrandModelsPage() {
               <Input name="build" label="Build" placeholder="athletic" />
               <Input name="look" label="Look" placeholder="natural makeup" />
             </div>
-            <label className="block">
-              <span className="mb-1.5 block text-sm font-medium">Reference photos (optional)</span>
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                multiple
-                onChange={(e) => setFiles(Array.from(e.target.files ?? []).slice(0, 6))}
-                className="block w-full text-sm text-ink-soft file:mr-3 file:rounded-md file:border-0 file:bg-paper file:px-3 file:py-2 file:text-sm"
-              />
-            </label>
+            <FileDropzone label="Reference photos (optional)" accept="image/jpeg,image/png,image/webp" multiple max={6} files={files} onFiles={setFiles} />
             {files.length > 0 && (
-              <div className="space-y-2 rounded-lg bg-paper p-3 text-sm">
+              <div className="space-y-2 rounded-[14px] border border-sp-border bg-white p-3 text-sm text-sp-primary">
                 <label className="flex gap-2">
                   <input type="checkbox" checked={realPerson} onChange={(e) => setRealPerson(e.target.checked)} />
                   These photos show a real person
@@ -88,18 +80,18 @@ export default function BrandModelsPage() {
           </form>
         </Card>
         <div>
-          {models.data?.length === 0 && <Empty title="No brand models yet">Shoots will use a different adult model each time.</Empty>}
+          {models.data?.length === 0 && <Empty icon={User} title="No brand models yet">Shoots will use a different adult model each time.</Empty>}
           <div className="grid gap-4 sm:grid-cols-2">
             {models.data?.map((m) => (
-              <Card key={m.id} className="visual-card p-4">
+              <Card key={m.id} className="p-4">
                 <div className="flex gap-2">
                   {m.reference_urls.slice(0, 3).map((u) => (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img key={u} src={u} alt="" className="h-20 w-16 rounded visual-frosted object-cover" />
+                    <img key={u} src={u} alt="" className="h-20 w-16 rounded-[10px] bg-sp-inset object-cover" />
                   ))}
                 </div>
-                <p className="mt-3 font-medium">{m.name}</p>
-                <p className="mt-1 text-xs text-ink-soft">
+                <p className="mt-3 font-semibold text-sp-primary">{m.name}</p>
+                <p className="mt-1 text-xs text-sp-secondary">
                   {Object.entries(m.attributes).map(([k, v]) => `${k.replace("_", " ")}: ${v}`).join(" · ") || "No attributes"}
                 </p>
               </Card>

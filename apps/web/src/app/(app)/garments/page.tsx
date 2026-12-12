@@ -3,7 +3,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRef, useState } from "react";
-import { Badge, Button, Card, Empty, ErrorNote, Input, PageHeader, Select, statusTone } from "@/components/ui";
+import { Shirt } from "lucide-react";
+import { Badge, Button, Card, Empty, ErrorNote, FileDropzone, Input, PageHeader, Select, statusTone } from "@/components/ui";
 import { api, uploadFiles } from "@/lib/api";
 
 const CATEGORIES = ["top", "shirt", "tshirt", "dress", "jacket", "coat", "trousers", "jeans", "skirt", "knitwear", "other"];
@@ -35,10 +36,10 @@ export default function ApparelsPage() {
 
   return (
     <>
-      <PageHeader title="Apparels" subtitle="Upload a product once, then shoot it in any preset." />
+      <PageHeader title="Apparel" subtitle="Upload a product once, then shoot it in any preset." />
       <div className="grid gap-8 lg:grid-cols-[360px_1fr]">
-        <Card className="h-fit p-6">
-          <h2 className="font-medium">Add a Apparel</h2>
+        <Card className="h-fit p-5 sm:p-[30px]">
+          <h2 className="text-[20px] font-semibold text-sp-primary">Add apparel</h2>
           <form
             ref={formRef}
             className="mt-4 space-y-4"
@@ -55,22 +56,17 @@ export default function ApparelsPage() {
                 </option>
               ))}
             </Select>
-            <label className="block">
-              <span className="mb-1.5 block text-sm font-medium">Photos</span>
-              <input
-                type="file"
-                accept={ACCEPT}
-                multiple
-                onChange={(e) => setFiles(Array.from(e.target.files ?? []).slice(0, 5))}
-                className="block w-full text-sm text-ink-soft file:mr-3 file:rounded-md file:border-0 file:bg-paper file:px-3 file:py-2 file:text-sm file:font-medium file:text-ink"
-              />
-              <span className="mt-1.5 block text-xs text-ink-mute">
-                Front shot first, then back and close-ups of logos or prints. Plain background, even light, ideally
-                768 px or more on the short side (400 px minimum).
-              </span>
-            </label>
+            <FileDropzone
+              label="Photos"
+              accept={ACCEPT}
+              multiple
+              max={5}
+              files={files}
+              onFiles={setFiles}
+              hint="Front shot first, then back and close-ups of logos or prints. Plain background, even light, ideally 768 px or more on the short side (400 px minimum)."
+            />
             {files.length > 0 && (
-              <p className="text-xs text-ink-soft">
+              <p className="text-xs text-sp-secondary">
                 {files.length} file(s){create.isPending && ` · uploaded ${progress}/${files.length}`}
               </p>
             )}
@@ -82,19 +78,19 @@ export default function ApparelsPage() {
         </Card>
 
         <div>
-          {Apparels.data?.length === 0 && <Empty title="No Apparels yet">Upload your first product on the left.</Empty>}
+          {Apparels.data?.length === 0 && <Empty icon={Shirt} title="No apparel yet">Upload your first product on the left.</Empty>}
           <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
             {Apparels.data?.map((g) => (
               <Link key={g.id} href={`/garments/${g.id}`}>
-                <Card className="overflow-hidden transition hover:border-ink-mute">
-                  <div className="aspect-[3/4] visual-card">
+                <Card className="overflow-hidden p-3 transition hover:border-sp-secondary">
+                  <div className="aspect-[3/4] overflow-hidden rounded-[14px] bg-sp-inset">
                     {(g.clean_url ?? g.image_url) && (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img src={g.clean_url ?? g.image_url ?? ""} alt={g.name} className="h-full w-full object-cover" />
                     )}
                   </div>
-                  <div className="space-y-2 p-3">
-                    <p className="truncate text-sm font-medium">{g.name}</p>
+                  <div className="space-y-2 px-1 pb-1 pt-3">
+                    <p className="truncate text-sm font-semibold text-sp-primary">{g.name}</p>
                     <div className="flex flex-wrap gap-1.5">
                       <Badge tone={statusTone(g.status)}>{g.status}</Badge>
                       {g.status === "ready" && (
