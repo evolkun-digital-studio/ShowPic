@@ -76,21 +76,21 @@ export default function ApparelDetail({ params }: { params: Promise<{ id: string
           )
         }
       />
-      <div className="grid gap-8 lg:grid-cols-[1fr_1.2fr]">
+      <div className="grid gap-6 sm:gap-8 lg:grid-cols-[1fr_1.2fr]">
         <Card className="overflow-hidden">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           {(g.clean_url ?? g.image_url) && <img src={g.clean_url ?? g.image_url ?? ""} alt={g.name} className="w-full" />}
         </Card>
 
         <div className="space-y-6">
-          <Card className="p-6">
+          <Card className="p-4 sm:p-6">
             <div className="flex items-center gap-2">
               <h2 className="font-medium">Input check</h2>
               <Badge tone={statusTone(g.status)}>{g.status}</Badge>
             </div>
             {g.status === "analysing" && <p className="mt-3 text-sm text-ink-soft">Reading the Apparel…</p>}
             {issues.length > 0 && (
-              <ul className="mt-3 space-y-1 text-sm text-red-700">
+              <ul className="mt-3 space-y-1 break-words text-sm text-red-700">
                 {issues.map((i) => (
                   <li key={i}>• {ISSUE_TEXT[i] ?? i}</li>
                 ))}
@@ -118,7 +118,7 @@ export default function ApparelDetail({ params }: { params: Promise<{ id: string
               </div>
             )}
             {g.Apparel_json.colours && (
-              <div className="mt-4 flex items-center gap-3">
+              <div className="mt-4 flex flex-wrap items-center gap-3">
                 <span className="text-sm text-ink-soft">Colours we read:</span>
                 {g.Apparel_json.colours.map((col) => (
                   <span key={col.hex} className="flex items-center gap-1.5 text-xs text-ink-soft">
@@ -131,7 +131,7 @@ export default function ApparelDetail({ params }: { params: Promise<{ id: string
           </Card>
 
           {g.status === "ready" && (
-            <Card className="p-6">
+            <Card className="p-4 sm:p-6">
               <div className="flex items-center gap-2">
                 <h2 className="font-medium">Confirm the details</h2>
                 {g.confirmed && <Badge tone="good">confirmed</Badge>}
@@ -164,13 +164,13 @@ export default function ApparelDetail({ params }: { params: Promise<{ id: string
                         type="button"
                         key={m}
                         onClick={() => setMustKeep(mustKeep.filter((x) => x !== m))}
-                        className="rounded-full bg-paper px-3 py-1 text-xs text-ink hover:bg-red-50 hover:text-red-700"
+                        className="inline-flex min-h-[44px] max-w-full items-center break-words rounded-full bg-paper px-3 py-1 text-left text-xs text-ink hover:bg-red-50 hover:text-red-700 lg:inline-block lg:min-h-0"
                       >
                         {m} ×
                       </button>
                     ))}
                   </div>
-                  <div className="flex gap-2">
+                  <div className="flex gap-2 [&>label]:min-w-0 [&>label]:flex-1 lg:[&>label]:flex-initial">
                     <Input
                       value={draft}
                       onChange={(e) => setDraft(e.target.value)}

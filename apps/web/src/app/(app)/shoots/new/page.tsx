@@ -59,7 +59,7 @@ const SURPRISE_SKIP = ["any", "hijab", "turban"];
 const pick = <T,>(xs: T[]): T => xs[Math.floor(Math.random() * xs.length)];
 
 const chip = (on: boolean) =>
-  `rounded-full border px-3 py-1 text-xs transition disabled:cursor-not-allowed disabled:opacity-50 ${
+  `inline-flex min-h-[44px] items-center rounded-full border px-3 py-1 text-xs transition disabled:cursor-not-allowed disabled:opacity-50 lg:block lg:min-h-0 ${
     on ? "border-ink bg-ink text-white" : "border-line bg-white text-ink-soft hover:border-ink-mute"
   }`;
 
@@ -102,11 +102,11 @@ function LookSection({
     <div className="space-y-5">
       <div className="flex items-center justify-between">
         <span className="text-sm font-medium">Look</span>
-        <div className="flex gap-3">
-          <button type="button" onClick={() => { setLook(DEFAULT_LOOK); setSurprised(new Set()); }} className="text-xs text-ink-mute hover:text-ink">
+        <div className="flex items-center gap-3">
+          <button type="button" onClick={() => { setLook(DEFAULT_LOOK); setSurprised(new Set()); }} className="min-h-[44px] px-1 text-xs text-ink-mute hover:text-ink lg:min-h-0 lg:px-0">
             Reset
           </button>
-          <button type="button" onClick={surprise} className="rounded-full border border-line px-3 py-1 text-xs hover:border-ink">
+          <button type="button" onClick={surprise} className="min-h-[44px] rounded-full border border-line px-3 py-1 text-xs hover:border-ink lg:min-h-0">
             Surprise me
           </button>
         </div>
@@ -160,7 +160,7 @@ function LookSection({
                 type="button"
                 disabled={brandModelChosen}
                 onClick={() => update({ skin_tone: o.value })}
-                className={`${chip(look.skin_tone === o.value)} inline-flex items-center gap-1.5`}
+                className={`${chip(look.skin_tone === o.value)} gap-1.5 lg:inline-flex lg:items-center`}
               >
                 {o.swatch && (
                   <span className="h-3 w-3 rounded-full border border-black/10" style={{ backgroundColor: o.swatch }} aria-hidden />
@@ -193,7 +193,7 @@ function LookSection({
           </div>
         </div>
 
-        <label className={`flex items-center gap-2 text-sm ${brandModelChosen ? "opacity-50" : ""}`}>
+        <label className={`flex min-h-[44px] flex-wrap items-center gap-x-2 text-sm lg:min-h-0 lg:flex-nowrap lg:gap-2 ${brandModelChosen ? "opacity-50" : ""}`}>
           <input
             type="checkbox"
             checked={look.vary_model}
@@ -282,9 +282,11 @@ function ReferenceBox({
               type="button"
               aria-label="Remove"
               onClick={() => onRemove(it.id)}
-              className="absolute right-0.5 top-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-black/60 text-xs leading-none text-white hover:bg-black"
+              className="group absolute right-0 top-0 flex h-11 w-11 items-start justify-end p-0.5 lg:right-0.5 lg:top-0.5 lg:h-5 lg:w-5 lg:p-0"
             >
-              ×
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-black/60 text-xs leading-none text-white group-hover:bg-black">
+                ×
+              </span>
             </button>
           </div>
         ))}
@@ -407,7 +409,7 @@ function ReferencesSection({
                       ["same_person", "This exact person (needs their consent)"],
                     ] as const
                   ).map(([value, label]) => (
-                    <label key={value} className="flex items-center gap-2">
+                    <label key={value} className="flex min-h-[44px] items-center gap-2 lg:min-h-0">
                       <input
                         type="radio"
                         name="model-ref-mode"
@@ -433,7 +435,7 @@ function ReferencesSection({
                   {modelMode === "same_person" && consent && modelKeys.length > 0 && (
                     <div className="pt-1">
                       {saveName === null ? (
-                        <button type="button" onClick={() => setSaveName("")} className="text-ink underline hover:no-underline">
+                        <button type="button" onClick={() => setSaveName("")} className="min-h-[44px] text-ink underline hover:no-underline lg:min-h-0">
                           Save as brand model
                         </button>
                       ) : (
@@ -442,13 +444,13 @@ function ReferencesSection({
                             value={saveName}
                             onChange={(e) => setSaveName(e.target.value.slice(0, 200))}
                             placeholder="Model name"
-                            className="min-w-0 flex-1 rounded-md border border-line px-2 py-1 text-xs focus:border-ink focus:outline-none"
+                            className="min-h-[44px] min-w-0 flex-1 rounded-md border border-line px-2 py-1 text-base focus:border-ink focus:outline-none sm:text-xs lg:min-h-0"
                           />
                           <button
                             type="button"
                             disabled={!saveName.trim() || saveModel.isPending}
                             onClick={() => saveModel.mutate(saveName.trim())}
-                            className="rounded-md bg-ink px-2 py-1 text-white disabled:opacity-50"
+                            className="min-h-[44px] rounded-md bg-ink px-3 py-1 text-white disabled:opacity-50 lg:min-h-0 lg:px-2"
                           >
                             Save
                           </button>
@@ -470,9 +472,9 @@ function ReferencesSection({
           value={note}
           onChange={(e) => setNote(e.target.value.slice(0, MAX_NOTE))}
           placeholder="e.g. same vibe but in daylight"
-          className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink placeholder:text-ink-mute focus:border-ink focus:outline-none"
+          className="min-h-[44px] w-full rounded-lg border border-line bg-white px-3 py-2 text-base text-ink placeholder:text-ink-mute focus:border-ink focus:outline-none sm:text-sm lg:min-h-0"
         />
-        <span className="mt-1 flex justify-between text-xs text-ink-mute">
+        <span className="mt-1 flex justify-between gap-3 text-xs text-ink-mute">
           <span>References add input images, so each image may cost slightly more.</span>
           <span>
             {note.length}/{MAX_NOTE}
@@ -556,8 +558,8 @@ function NewShootForm() {
   return (
     <>
       <PageHeader title="New shoot" subtitle="Credits are held now and only charged for images you keep." />
-      <div className="grid gap-8 lg:grid-cols-[1fr_320px]">
-        <Card className="space-y-6 p-6">
+      <div className="grid gap-6 sm:gap-8 lg:grid-cols-[1fr_320px]">
+        <Card className="space-y-6 p-4 sm:p-6">
           <Select label="Apparel" value={Apparel?.id ?? ""} onChange={(e) => setApparelId(e.target.value)}>
             {ready.length === 0 && <option value="">No ready Apparels, upload one first</option>}
             {ready.map((g) => (
@@ -618,9 +620,9 @@ function NewShootForm() {
                   onChange={(e) => setCustomPrompt(e.target.value.slice(0, MAX_PROMPT))}
                   rows={4}
                   placeholder="Who is the model, where are they, what are they doing, what is the light like?"
-                  className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink placeholder:text-ink-mute focus:border-ink focus:outline-none"
+                  className="w-full rounded-lg border border-line bg-white px-3 py-2 text-base text-ink placeholder:text-ink-mute focus:border-ink focus:outline-none sm:text-sm"
                 />
-                <div className="mt-1 flex justify-between text-xs text-ink-mute">
+                <div className="mt-1 flex justify-between gap-3 text-xs text-ink-mute">
                   <span>Don&apos;t describe the Apparel, it comes from your photo. Adults only.</span>
                   <span>
                     {customPrompt.length}/{MAX_PROMPT}
@@ -632,7 +634,7 @@ function NewShootForm() {
                       key={ex}
                       type="button"
                       onClick={() => setCustomPrompt(ex)}
-                      className="rounded-full bg-paper px-3 py-1 text-left text-xs text-ink-soft hover:text-ink"
+                      className="min-h-[44px] rounded-full bg-paper px-3 py-1 text-left text-xs text-ink-soft hover:text-ink lg:min-h-0"
                     >
                       {ex.length > 60 ? ex.slice(0, 60) + "…" : ex}
                     </button>
@@ -699,7 +701,7 @@ function NewShootForm() {
           )}
         </Card>
 
-        <Card className="h-fit space-y-4 p-6">
+        <Card className="h-fit space-y-4 p-4 sm:p-6">
           <h2 className="font-medium">Summary</h2>
           <dl className="space-y-2 text-sm">
             <div className="flex justify-between gap-3">

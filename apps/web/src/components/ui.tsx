@@ -18,7 +18,7 @@ export function Button({
   return (
     <button
       className={cx(
-        "inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition",
+        "inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition lg:min-h-0",
         "disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent",
         styles,
         className,
@@ -38,7 +38,7 @@ export function Input({ label, hint, className, ...props }: InputHTMLAttributes<
       {label && <span className="mb-1.5 block text-sm font-medium text-ink">{label}</span>}
       <input
         className={cx(
-          "w-full rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink placeholder:text-ink-mute",
+          "min-h-[44px] w-full rounded-lg border border-line bg-white px-3 py-2 text-base text-ink placeholder:text-ink-mute sm:text-sm lg:min-h-0",
           "focus:border-ink focus:outline-none",
           className,
         )}
@@ -54,7 +54,7 @@ export function Select({ label, children, ...props }: SelectHTMLAttributes<HTMLS
     <label className="block">
       {label && <span className="mb-1.5 block text-sm font-medium text-ink">{label}</span>}
       <select
-        className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink focus:border-ink focus:outline-none"
+        className="min-h-[44px] w-full rounded-lg border border-line bg-white px-3 py-2 text-base text-ink focus:border-ink focus:outline-none sm:text-sm lg:min-h-0"
         {...props}
       >
         {children}
@@ -97,12 +97,17 @@ export function Spinner() {
 
 export function PageHeader({ title, subtitle, action }: { title: string; subtitle?: string; action?: ReactNode }) {
   return (
-    <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
-      <div>
-        <h1 className="font-display text-3xl text-ink">{title}</h1>
+    <div className="mb-6 flex flex-wrap items-end justify-between gap-4 sm:mb-8">
+      <div className="min-w-0">
+        <h1 className="break-words font-display text-2xl text-ink sm:text-3xl">{title}</h1>
         {subtitle && <p className="mt-1 text-sm text-ink-soft">{subtitle}</p>}
       </div>
-      {action}
+      {/* Phones: the action row takes the full width and each button in it does too. */}
+      {action && (
+        <div className="flex w-full flex-wrap gap-2 sm:w-auto [&>*]:w-full sm:[&>*]:w-auto [&_button]:w-full sm:[&_button]:w-auto">
+          {action}
+        </div>
+      )}
     </div>
   );
 }
@@ -110,12 +115,12 @@ export function PageHeader({ title, subtitle, action }: { title: string; subtitl
 export function ErrorNote({ error }: { error: unknown }) {
   if (!error) return null;
   const msg = error instanceof Error ? error.message : String(error);
-  return <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{msg}</p>;
+  return <p className="break-words rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{msg}</p>;
 }
 
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
   return (
-    <div className="rounded-xl border border-dashed border-line bg-white px-6 py-14 text-center">
+    <div className="rounded-xl border border-dashed border-line bg-white px-4 py-10 text-center sm:px-6 sm:py-14">
       <p className="font-medium text-ink">{title}</p>
       {children && <div className="mt-2 text-sm text-ink-soft">{children}</div>}
     </div>

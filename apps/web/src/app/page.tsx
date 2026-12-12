@@ -44,8 +44,8 @@ function ExampleRow({ panel }: { panel: ExamplePanel }) {
         <h3 className="text-[20px] font-semibold">{panel.title}</h3>
         <p className="mt-2 text-[14px] text-sp-text2">{panel.text}</p>
         <div className="mt-4 hidden gap-2 md:mt-auto md:flex md:pt-4">
-          <button type="button" aria-label={`Previous ${panel.title} examples`} onClick={() => scroll(-1)} className="rounded-full"><IconCircle icon={ArrowLeft} size={40} /></button>
-          <button type="button" aria-label={`Next ${panel.title} examples`} onClick={() => scroll(1)} className="rounded-full"><IconCircle icon={ArrowRight} size={40} /></button>
+          <button type="button" aria-label={`Previous ${panel.title} examples`} onClick={() => scroll(-1)} className="rounded-full p-0.5 lg:p-0"><IconCircle icon={ArrowLeft} size={40} /></button>
+          <button type="button" aria-label={`Next ${panel.title} examples`} onClick={() => scroll(1)} className="rounded-full p-0.5 lg:p-0"><IconCircle icon={ArrowRight} size={40} /></button>
         </div>
       </div>
       <div ref={ref} className="sp-scroll flex min-w-0 flex-1 snap-x gap-3 overflow-x-auto">
@@ -78,9 +78,9 @@ export default function HomePage() {
           <Card>
             <div className="flex gap-2"><IconCircle icon={Shirt} /><IconCircle icon={Camera} /></div>
             <div className="flex items-center gap-3">
-              <SiteImg slot="home-quick-garment" alt="Garment packshot" fit="contain" className="w-[90px] shrink-0 !bg-sp-apparel" sizes="90px" />
+              <SiteImg slot="home-quick-garment" alt="Garment packshot" fit="contain" className="w-[90px] min-w-0 !bg-sp-apparel lg:shrink-0" sizes="90px" />
               <ArrowRight size={18} className="shrink-0 text-sp-text3" aria-hidden />
-              <SiteImg slot="home-quick-result" alt="On-model result" className="w-[120px] shrink-0" sizes="120px" />
+              <SiteImg slot="home-quick-result" alt="On-model result" className="w-[120px] min-w-0 lg:shrink-0" sizes="120px" />
             </div>
             <h2 className="text-[20px] font-semibold">Quick Shoot</h2>
             <p className="text-[14px] text-sp-text2">Upload one garment, pick a model, get a full on-model shoot.</p>

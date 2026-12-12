@@ -42,7 +42,7 @@ function References({ shoot }: { shoot: Shoot }) {
   const refs = shoot.references ?? [];
   if (shoot.prompt_mode !== "reference" || !refs.length) return null;
   return (
-    <div className="-mt-2 mb-6 flex flex-wrap gap-6">
+    <div className="-mt-2 mb-6 flex flex-wrap gap-4 sm:gap-6">
       {REF_GROUPS.map(([role, title]) => {
         const mine = refs.filter((r) => r.role === role);
         if (!mine.length) return null;
@@ -70,7 +70,7 @@ function References({ shoot }: { shoot: Shoot }) {
         );
       })}
       {shoot.custom_prompt && (
-        <p className="self-end text-sm text-ink-soft">
+        <p className="min-w-0 self-end break-words text-sm text-ink-soft">
           <span className="font-medium text-ink">Note: </span>
           {shoot.custom_prompt}
         </p>
@@ -138,9 +138,17 @@ export default function ShootPage({ params }: { params: Promise<{ id: string }> 
         title={s.preset_name ?? "Shoot"}
         subtitle={`${new Date(s.created_at).toLocaleString()} · ${MODE_SUBTITLE[s.prompt_mode] ?? s.prompt_mode} · ${kept} of ${s.num_images} kept`}
         action={
-          <div className="flex items-center gap-3">
-            <Badge tone={statusTone(s.status)}>{s.status}</Badge>
-            {busy(s) && <span className="text-xs text-ink-mute">{live ? "live" : "refreshing every 3 s"}</span>}
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            {/* Phones: status on its own line; from sm these join the button row (display: contents) */}
+            <div className="flex flex-wrap items-center gap-3 sm:contents">
+              <Badge tone={statusTone(s.status)}>{s.status}</Badge>
+              {busy(s) && <span className="text-xs text-ink-mute">{live ? "live" : "refreshing every 3 s"}</span>}
+              {s.finalized && (
+                <span className="flex sm:order-last">
+                  <Badge>finalised</Badge>
+                </span>
+              )}
+            </div>
             {kept > 0 && (
               <Button variant="secondary" loading={zip.isPending} onClick={() => zip.mutate()}>
                 Download all kept ({kept})
@@ -151,7 +159,6 @@ export default function ShootPage({ params }: { params: Promise<{ id: string }> 
                 Finish and return {Math.max(0, s.num_images - kept) * perImage} unused credits
               </Button>
             )}
-            {s.finalized && <Badge>finalised</Badge>}
           </div>
         }
       />
@@ -164,14 +171,14 @@ export default function ShootPage({ params }: { params: Promise<{ id: string }> 
       )}
       <References shoot={s} />
       {s.prompt_mode === "custom" && s.custom_prompt && (
-        <p className="mb-6 rounded-lg border border-line bg-white px-4 py-3 text-sm text-ink-soft">
+        <p className="mb-6 break-words rounded-lg border border-line bg-white px-4 py-3 text-sm text-ink-soft">
           <span className="font-medium text-ink">Your prompt: </span>
           {s.custom_prompt}
         </p>
       )}
       {s.error && <ErrorNote error={new Error(s.error)} />}
       <ErrorNote error={finalize.error || zip.error} />
-      <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 min-[400px]:grid-cols-2 sm:gap-5 lg:grid-cols-4">
         {s.outputs.map((o) => (
           <OutputCard key={o.id} shoot={s} output={o} onChange={refresh} />
         ))}
@@ -235,26 +242,26 @@ function OutputCard({ shoot, output: o, onChange }: { shoot: Shoot; output: Outp
                 key={r.value}
                 onClick={() => redo.mutate(r.value)}
                 disabled={redo.isPending}
-                className="block w-full rounded px-2 py-1 text-left text-xs text-ink-soft hover:bg-paper hover:text-ink"
+                className="block min-h-[44px] w-full rounded px-2 py-2 text-left text-sm text-ink-soft hover:bg-paper hover:text-ink lg:min-h-0 lg:py-1 lg:text-xs"
               >
                 {r.label}
               </button>
             ))}
-            <button onClick={() => setAskReason(false)} className="text-xs text-ink-mute underline">
+            <button onClick={() => setAskReason(false)} className="min-h-[44px] px-2 text-sm text-ink-mute underline lg:min-h-0 lg:px-0 lg:text-xs">
               cancel
             </button>
           </div>
         ) : (
           canAct && (
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               {o.status !== "failed" && (
-                <Button className="flex-1 px-2" loading={keep.isPending} onClick={() => keep.mutate()}>
+                <Button className="min-w-[4.5rem] flex-1 px-2" loading={keep.isPending} onClick={() => keep.mutate()}>
                   Keep
                 </Button>
               )}
               <Button
                 variant="secondary"
-                className="flex-1 px-2"
+                className="min-w-[4.5rem] flex-1 whitespace-nowrap px-2"
                 disabled={o.redos_left === 0}
                 title={o.redos_left === 0 ? "No free redos left" : `${o.redos_left} free redos left`}
                 onClick={() => setAskReason(true)}

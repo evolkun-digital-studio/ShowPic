@@ -110,9 +110,9 @@ function Look() {
   return (
     <div className="mx-auto max-w-[1320px] px-4 py-4 sm:px-8 sm:py-8">
       <div className="mb-6 flex flex-wrap items-end gap-4">
-        <div className="mr-auto">
+        <div className="mr-auto min-w-0">
           <p className="text-[12px] font-semibold tracking-wider text-sp-text3">STEP 3 · THE LOOK</p>
-          <h1 className="mt-1 text-[24px] font-normal sm:text-[30px]"><span className="text-sp-text">{data.apparel.name} on {data.modelName}</span> <span className="text-sp-text3">· {current.scene}</span></h1>
+          <h1 className="mt-1 break-words text-[24px] font-normal sm:text-[30px]"><span className="text-sp-text">{data.apparel.name} on {data.modelName}</span> <span className="text-sp-text3">· {current.scene}</span></h1>
         </div>
         <div role="group" aria-label="View" className="flex w-full rounded-full border border-white bg-sp-card p-1 sm:w-auto">
           {(["Apparel", "On model", "Compare"] as View[]).map((v) => (
@@ -136,7 +136,7 @@ function Look() {
             </div>
           ) : (
             <div className="mx-auto max-h-[760px] max-w-[608px]">
-              {view === "Apparel" ? <ApparelStage big /> : <Img src={current.url} alt="On model" ratio="4/5" sizes="700px" />}
+              {view === "Apparel" ? <ApparelStage big /> : <Img src={current.url} alt="On model" ratio="4/5" sizes="(max-width: 640px) 100vw, 608px" />}
             </div>
           )}
         </div>
@@ -150,10 +150,10 @@ function Look() {
               <p className="truncate text-[15px] font-bold">{data.apparel.name}</p>
               <p className="text-[12px] text-sp-text2">{data.apparel.category || "Apparel"} · SKU {data.apparel.sku}</p>
             </div>
-            <Link href="/shoot" className="text-[13px] font-semibold text-sp-text underline-offset-4 hover:underline">Change apparel</Link>
+            <Link href="/shoot" className="inline-flex min-h-[44px] items-center text-[13px] font-semibold text-sp-text underline-offset-4 hover:underline lg:inline lg:min-h-0">Change apparel</Link>
           </Card>
 
-          <Card className="!p-6">
+          <Card className="!p-5 sm:!p-6">
             {([["Pose", POSES, pose, setPose], ["Camera angle", ANGLES, angle, setAngle], ["Scene", SCENES.filter((s) => s !== "Runway"), scene, setScene]] as const).map(([label, opts, val, set]) => (
               <div key={label}>
                 <p className="mb-2 text-[12px] font-semibold text-sp-text2">{label}</p>
@@ -169,12 +169,12 @@ function Look() {
             </button>
           </Card>
 
-          <div className="grid grid-cols-4 gap-1 card-glow rounded-[24px] p-2 sm:p-4">
+          <div className="grid grid-cols-4 gap-1 card-glow rounded-[24px] p-2 sm:p-4 [&>*]:min-w-0">
             <button type="button" onClick={download} disabled={downloading} className="flex min-h-[44px] flex-col items-center gap-2 rounded-2xl p-2 hover:bg-sp-inset disabled:opacity-60">
               <span className="inline-flex h-[52px] w-[52px] items-center justify-center rounded-full bg-white on-white text-[#0B0B0D]">
                 {downloading ? <Loader2 size={22} color="#0B0B0D" className="animate-spin" aria-hidden /> : <Download size={22} color="#0B0B0D" aria-hidden />}
               </span>
-              <span className="text-[12.5px] text-sp-text3">Download</span>
+              <span className="text-center text-[12.5px] text-sp-text3">Download</span>
             </button>
             <ActionTile icon={Share2} label="Share" onClick={share} />
             <ActionTile

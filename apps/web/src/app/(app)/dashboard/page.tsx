@@ -33,8 +33,8 @@ export default function Dashboard() {
           const kept = s.outputs.filter((o) => o.kept).length;
           return (
             <Link key={s.id} href={`/shoots/${s.id}`}>
-              <Card className="flex gap-4 p-4 transition hover:border-ink-mute">
-                <div className="grid w-40 shrink-0 grid-cols-2 gap-1">
+              <Card className="flex gap-3 p-3 transition hover:border-ink-mute sm:gap-4 sm:p-4">
+                <div className="grid w-28 shrink-0 grid-cols-2 gap-1 sm:w-40">
                   {s.outputs.slice(0, 4).map((o) => (
                     <div key={o.id} className="aspect-[2/3] overflow-hidden rounded visual-card">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -43,7 +43,7 @@ export default function Dashboard() {
                   ))}
                 </div>
                 <div className="min-w-0 space-y-2">
-                  <p className="font-medium">{s.preset_name}</p>
+                  <p className="break-words font-medium">{s.preset_name}</p>
                   <div className="flex flex-wrap gap-1.5">
                     <Badge tone={statusTone(s.status)}>{s.status}</Badge>
                     {s.finalized && <Badge>finalised</Badge>}

@@ -39,8 +39,8 @@ export default function BrandModelsPage() {
   return (
     <>
       <PageHeader title="Brand models" subtitle="A consistent face for your brand across every shoot." />
-      <div className="grid gap-8 lg:grid-cols-[360px_1fr]">
-        <Card className="h-fit p-6">
+      <div className="grid gap-6 sm:gap-8 lg:grid-cols-[360px_1fr]">
+        <Card className="h-fit p-4 sm:p-6">
           <h2 className="font-medium">New brand model</h2>
           <form
             ref={formRef}
@@ -64,17 +64,17 @@ export default function BrandModelsPage() {
                 accept="image/jpeg,image/png,image/webp"
                 multiple
                 onChange={(e) => setFiles(Array.from(e.target.files ?? []).slice(0, 6))}
-                className="block w-full text-sm text-ink-soft file:mr-3 file:rounded-md file:border-0 file:bg-paper file:px-3 file:py-2 file:text-sm"
+                className="block w-full text-sm text-ink-soft file:mr-3 file:rounded-md file:border-0 file:bg-paper file:min-h-[44px] file:px-3 file:py-2 file:text-sm lg:file:min-h-0"
               />
             </label>
             {files.length > 0 && (
               <div className="space-y-2 rounded-lg bg-paper p-3 text-sm">
-                <label className="flex gap-2">
+                <label className="flex min-h-[44px] items-center gap-2 lg:min-h-0 lg:items-stretch">
                   <input type="checkbox" checked={realPerson} onChange={(e) => setRealPerson(e.target.checked)} />
                   These photos show a real person
                 </label>
                 {realPerson && (
-                  <label className="flex gap-2 text-amber-800">
+                  <label className="flex min-h-[44px] items-center gap-2 text-amber-800 lg:min-h-0 lg:items-stretch">
                     <input type="checkbox" name="consent" required />
                     I have their written consent to use their likeness
                   </label>
@@ -98,8 +98,8 @@ export default function BrandModelsPage() {
                     <img key={u} src={u} alt="" className="h-20 w-16 rounded visual-frosted object-cover" />
                   ))}
                 </div>
-                <p className="mt-3 font-medium">{m.name}</p>
-                <p className="mt-1 text-xs text-ink-soft">
+                <p className="mt-3 break-words font-medium">{m.name}</p>
+                <p className="mt-1 break-words text-xs text-ink-soft">
                   {Object.entries(m.attributes).map(([k, v]) => `${k.replace("_", " ")}: ${v}`).join(" · ") || "No attributes"}
                 </p>
               </Card>

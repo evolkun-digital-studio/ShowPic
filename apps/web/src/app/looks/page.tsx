@@ -36,8 +36,8 @@ export default function MyLooksPage() {
                   <Img src={l.url} alt={l.title} sizes="260px" />
                 </Link>
                 <div className="flex items-start gap-2 px-1 pb-1">
-                  <p className="min-w-0 flex-1 text-[14px] font-semibold">{l.title}</p>
-                  <button type="button" onClick={() => remove(l)} aria-label={`Remove ${l.title}`} className="rounded-full">
+                  <p className="min-w-0 flex-1 break-words text-[14px] font-semibold">{l.title}</p>
+                  <button type="button" onClick={() => remove(l)} aria-label={`Remove ${l.title}`} className="-m-1 rounded-full p-1">
                     <IconCircle icon={Trash2} size={36} />
                   </button>
                 </div>

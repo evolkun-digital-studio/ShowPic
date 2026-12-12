@@ -33,12 +33,12 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center px-6">
+    <div className="flex min-h-dvh items-center justify-center px-4 py-8 sm:px-6 sm:py-0">
       <div className="w-full max-w-sm">
-        <Link href="/" className="font-display text-2xl">
+        <Link href="/" className="inline-flex min-h-[44px] items-center font-display text-2xl sm:inline sm:min-h-0">
           Studio
         </Link>
-        <h1 className="mt-8 text-xl font-medium">{mode === "signup" ? "Create your brand workspace" : "Welcome back"}</h1>
+        <h1 className="mt-6 text-xl font-medium sm:mt-8">{mode === "signup" ? "Create your brand workspace" : "Welcome back"}</h1>
         <form onSubmit={onSubmit} className="mt-6 space-y-4">
           {mode === "signup" && (
             <>
@@ -63,9 +63,9 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
         </form>
         <p className="mt-6 text-sm text-ink-soft">
           {mode === "signup" ? (
-            <>Already have an account? <Link href="/login" className="text-ink underline">Sign in</Link></>
+            <>Already have an account? <Link href="/login" className="inline-block min-w-[44px] py-3 text-center text-ink underline sm:min-w-0 sm:py-0">Sign in</Link></>
           ) : (
-            <>New here? <Link href="/signup" className="text-ink underline">Create an account</Link></>
+            <>New here? <Link href="/signup" className="inline-block min-w-[44px] py-3 text-center text-ink underline sm:min-w-0 sm:py-0">Create an account</Link></>
           )}
         </p>
       </div>

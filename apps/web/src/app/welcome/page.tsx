@@ -6,8 +6,8 @@ import { homepageImages as images } from "@/config/homepage-images";
 
 // Shared horizontal shell — full-width backgrounds, aligned inner content.
 const SHELL = "px-4 sm:px-6 md:px-8 lg:px-10 xl:px-16";
-const BTN = "inline-flex h-9 items-center rounded-full bg-[#171717] px-4 text-[13px] font-medium text-white transition hover:bg-black/80";
-const BTN2 = "inline-flex h-9 items-center rounded-full border border-[var(--site-border)] bg-white px-4 text-[13px] font-medium text-[#171717] transition hover:border-[#171717]";
+const BTN = "inline-flex h-11 items-center rounded-full bg-[#171717] px-4 text-[13px] font-medium text-white transition hover:bg-black/80 sm:h-9";
+const BTN2 = "inline-flex h-11 items-center rounded-full border border-[var(--site-border)] bg-white px-4 text-[13px] font-medium text-[#171717] transition hover:border-[#171717] sm:h-9";
 
 const [denim, jersey, sweat, track, leather, chore, band, y2k] = ApparelS;
 
@@ -104,7 +104,7 @@ function DemoEditorial() {
             {["Studio", "Interior", "Street", "Coast"].map((s, i) => (
               <div key={s} className="text-center">
                 <StudioImage image={images.scenes[i]} className={`aspect-square w-full rounded-md ${i === 2 ? "ring-2 ring-[#171717] ring-offset-1" : ""}`} />
-                <span className="mt-1 block text-[10px] text-[#686868]">{s}</span>
+                <span className="mt-1 block truncate text-[10px] text-[#686868]">{s}</span>
               </div>
             ))}
           </div>
@@ -171,11 +171,11 @@ const FEATURES = [
 
 export default function Landing() {
   return (
-    <div className="scroll-smooth bg-[#F8FAFC] text-[#171717] antialiased [font-family:Inter,'Helvetica_Neue',Helvetica,Arial,sans-serif]">
+    <div className="scroll-smooth bg-[#F8FAFC] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] text-[#171717] antialiased [font-family:Inter,'Helvetica_Neue',Helvetica,Arial,sans-serif]">
       {/* Nav */}
-      <header className={`sticky top-0 z-30 border-b border-[var(--site-border)] bg-[#F8FAFC]/95 backdrop-blur ${SHELL}`}>
-        <nav className="flex h-16 items-center justify-between gap-6">
-          <Link href="/" className="flex items-center gap-2 text-[17px] font-medium tracking-tight">
+      <header className={`sticky top-0 z-30 border-b border-[var(--site-border)] bg-[#F8FAFC]/95 pt-[env(safe-area-inset-top)] backdrop-blur ${SHELL}`}>
+        <nav className="flex h-16 items-center justify-between gap-3 sm:gap-6">
+          <Link href="/" className="flex min-h-[44px] items-center gap-2 text-[17px] font-medium tracking-tight sm:min-h-0">
             <img src="/icon.svg" alt="" className="h-6 w-6" />
             Studio
           </Link>
@@ -186,7 +186,7 @@ export default function Landing() {
             <Link href="/credits" className="hover:text-[#171717]">Pricing</Link>
           </div>
           <div className="flex items-center gap-2">
-            <Link href="/login" className="px-3 text-[13px] text-[#686868] hover:text-[#171717]">Log in</Link>
+            <Link href="/login" className="inline-flex min-h-[44px] items-center px-3 text-[13px] text-[#686868] hover:text-[#171717] sm:inline sm:min-h-0">Log in</Link>
             <Link href="/signup" className={BTN}>Get started</Link>
           </div>
         </nav>
@@ -247,7 +247,7 @@ export default function Landing() {
       {/* CTA */}
       <section className={`${SHELL} py-16 text-center lg:py-24`}>
         <h2 className="text-[30px] font-normal tracking-[-0.02em] sm:text-[40px]">Shoot your collection. Without a single shoot.</h2>
-        <div className="mt-6 flex justify-center gap-2">
+        <div className="mt-6 flex flex-wrap justify-center gap-2">
           <Link href="/signup" className={BTN}>Get started</Link>
           <Link href="/shoots/new" className={BTN2}>Explore studio</Link>
         </div>
@@ -264,7 +264,7 @@ export default function Landing() {
             <Link href="/brand-models" className={`${BTN} mt-6`}>Explore AI models</Link>
           </div>
           <Reveal>
-            <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
+            <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
               {Array.from({ length: 18 }, (_, i) => (
                 <StudioImage key={i} image={images.gallery[i]} className="aspect-[3/4] w-full rounded-md transition duration-300 hover:scale-[1.03]" />
               ))}
@@ -334,8 +334,8 @@ export default function Landing() {
       <footer className={`${SHELL} bg-[var(--site-section)] flex flex-wrap items-center justify-between gap-4 border-t border-[var(--site-border)] py-8 text-[12px] text-[#686868]`}>
         <span>© {new Date().getFullYear()} Studio — AI fashion photography</span>
         <div className="flex gap-5">
-          <Link href="/login" className="hover:text-[#171717]">Log in</Link>
-          <Link href="/signup" className="hover:text-[#171717]">Get started</Link>
+          <Link href="/login" className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center hover:text-[#171717] sm:inline sm:min-h-0 sm:min-w-0">Log in</Link>
+          <Link href="/signup" className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center hover:text-[#171717] sm:inline sm:min-h-0 sm:min-w-0">Get started</Link>
         </div>
       </footer>
     </div>

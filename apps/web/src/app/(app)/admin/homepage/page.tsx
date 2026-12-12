@@ -23,7 +23,7 @@ function FileInput({ disabled, onFile }: { disabled: boolean; onFile: (f: File) 
   return (
     <label className="block text-sm">
       Choose image
-      <input type="file" accept="image/jpeg,image/png,image/webp" disabled={disabled} className="mt-2 block w-full text-xs"
+      <input type="file" accept="image/jpeg,image/png,image/webp" disabled={disabled} className="mt-2 block w-full text-xs file:min-h-[44px] lg:file:min-h-0"
         onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) onFile(file); event.currentTarget.value = ""; }} />
     </label>
   );
@@ -85,7 +85,7 @@ export default function HomepageAdmin() {
     return acc;
   }, {});
 
-  return <div className="space-y-10">
+  return <div className="space-y-8 sm:space-y-10">
     <div>
       <h1 className="text-2xl font-medium">Site images</h1>
       <p className="mt-2 text-sm text-ink-soft">Upload JPEG, PNG or WebP images. Each slot shows its example image until you upload one; reset returns it to the example. Match the suggested shape so nothing is cropped awkwardly.</p>
@@ -109,7 +109,7 @@ export default function HomepageAdmin() {
                   {/* eslint-disable-next-line @next/next/no-img-element -- admin preview of arbitrary uploads */}
                   <img src={v ? siteImageUrl(slot, v) : def.fallback} alt={def.label} style={{ aspectRatio: def.ratio }} className="w-full rounded-lg bg-slate-100 object-cover" />
                   <FileInput disabled={!!busy} onFile={(f) => void uploadStudio(slot, f)} />
-                  {v && <button type="button" disabled={!!busy} onClick={() => void resetStudio(slot)} className="text-xs text-ink-soft underline">Reset to example</button>}
+                  {v && <button type="button" disabled={!!busy} onClick={() => void resetStudio(slot)} className="min-h-[44px] text-xs text-ink-soft underline lg:min-h-0">Reset to example</button>}
                   {busy === slot && <p className="text-sm">Saving…</p>}
                 </div>
               );

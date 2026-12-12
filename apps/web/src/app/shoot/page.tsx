@@ -168,10 +168,10 @@ function Workspace() {
         </Step>
 
         <Step n={2} title="AI model">
-          {models.isLoading && <div className="grid grid-cols-4 gap-2">{Array.from({ length: 8 }, (_, i) => <div key={i} className="aspect-[3/4] animate-pulse rounded-lg bg-sp-inset" />)}</div>}
+          {models.isLoading && <div className="grid grid-cols-3 gap-2 min-[400px]:grid-cols-4">{Array.from({ length: 8 }, (_, i) => <div key={i} className="aspect-[3/4] animate-pulse rounded-lg bg-sp-inset" />)}</div>}
           {models.isError && <ErrorBox message="Could not load models." onRetry={() => models.refetch()} />}
           {models.data && (
-            <div className="grid grid-cols-4 gap-2" role="group" aria-label="AI model">
+            <div className="grid grid-cols-3 gap-2 min-[400px]:grid-cols-4" role="group" aria-label="AI model">
               {models.data.slice(0, 8).map((m) => (
                 <button
                   key={m.id}
@@ -179,9 +179,9 @@ function Workspace() {
                   aria-pressed={m.id === modelId}
                   aria-label={`Model ${m.name}`}
                   onClick={() => setModelId(m.id)}
-                  className={cx("overflow-hidden rounded-lg border-2", m.id === modelId ? "border-white" : "border-transparent")}
+                  className={cx("min-w-0 overflow-hidden rounded-lg border-2", m.id === modelId ? "border-white" : "border-transparent")}
                 >
-                  <Img src={m.thumbnailUrl} alt="" sizes="80px" className="!rounded-md" />
+                  <Img src={m.thumbnailUrl} alt="" sizes="(max-width: 399px) 30vw, 80px" className="!rounded-md" />
                 </button>
               ))}
             </div>
@@ -200,7 +200,7 @@ function Workspace() {
             id="shots"
             value={shots}
             onChange={(e) => setShots(Number(e.target.value))}
-            className="mt-2 min-h-[44px] w-full rounded-full border border-sp-control bg-sp-inset px-4 text-sm text-sp-text"
+            className="mt-2 min-h-[44px] w-full rounded-full border border-sp-control bg-sp-inset px-4 text-base text-sp-text sm:text-sm"
           >
             {SHOT_COUNTS.map((n) => <option key={n} value={n}>{n}</option>)}
           </select>
@@ -251,8 +251,8 @@ function Workspace() {
           <div>
             <div className="mb-4 flex flex-wrap items-center gap-3">
               <h2 className="mr-auto text-xl font-bold">Your shoot · {results.images.length} shots</h2>
-              <button type="button" onClick={generate} disabled={!apparel || !model} className={btnSecondary}>Regenerate</button>
-              <Link href={`/looks/${results.id}`} className={btnPrimary}>Open the look <ArrowRight size={16} aria-hidden /></Link>
+              <button type="button" onClick={generate} disabled={!apparel || !model} className={cx(btnSecondary, "flex-1 sm:flex-none")}>Regenerate</button>
+              <Link href={`/looks/${results.id}`} className={cx(btnPrimary, "flex-1 whitespace-nowrap sm:flex-none")}>Open the look <ArrowRight size={16} aria-hidden /></Link>
             </div>
             {results.images.length === 0 ? (
               <p className="text-sm text-sp-text2">No images passed quality checks. Try regenerating.</p>

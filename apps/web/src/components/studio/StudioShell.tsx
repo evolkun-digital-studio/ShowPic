@@ -4,11 +4,12 @@ import { useQuery } from "@tanstack/react-query";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Bookmark, Camera, Check, Home, Menu, Settings, Shirt, User, Workflow, X, type LucideIcon } from "lucide-react";
 import { getCredits, getSiteImages, siteImageUrl } from "@/lib/studio-api";
 import { SITE_IMAGES, type SiteImageId } from "@/config/site-images";
 import { api, tokenStore } from "@/lib/api";
+import { useDrawer } from "@/components/useDrawer";
 
 export function cx(...c: (string | false | null | undefined)[]) {
   return c.filter(Boolean).join(" ");
@@ -165,28 +166,24 @@ function Sidebar() {
 /** Mobile navigation: menu button + slide-in drawer, on every studio page. */
 function MobileNav() {
   const [open, setOpen] = useState(false);
+  const close = useCallback(() => setOpen(false), []);
+  const button = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLElement>(null);
   const path = usePathname();
   useEffect(() => setOpen(false), [path]);
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("keydown", onKey);
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => { document.removeEventListener("keydown", onKey); document.body.style.overflow = prev; };
-  }, [open]);
+  useDrawer(open, close, panel, button);
   return (
     <>
-      <button type="button" aria-label="Open menu" aria-expanded={open} onClick={() => setOpen(true)} className="rounded-full md:hidden">
+      <button ref={button} type="button" aria-label="Open menu" aria-expanded={open} aria-controls="studio-menu" onClick={() => setOpen(true)} className="-m-0.5 rounded-full p-0.5 md:hidden">
         <IconCircle icon={Menu} size={40} />
       </button>
       {open && (
-        <div className="fixed inset-0 z-50 md:hidden" role="dialog" aria-modal="true" aria-label="Menu">
-          <button type="button" aria-label="Close menu" tabIndex={-1} onClick={() => setOpen(false)} className="absolute inset-0 bg-black/60" />
-          <nav aria-label="Main" className="absolute inset-y-0 left-0 flex w-[min(300px,85vw)] flex-col gap-4 overflow-y-auto bg-sp-bg p-4">
+        <div id="studio-menu" className="fixed inset-0 z-50 md:hidden" role="dialog" aria-modal="true" aria-label="Menu">
+          <button type="button" aria-label="Close menu" tabIndex={-1} onClick={close} className="absolute inset-0 bg-black/60" />
+          <nav ref={panel} aria-label="Main" className="absolute inset-y-0 left-0 flex w-[min(300px,85vw)] flex-col gap-4 overflow-y-auto bg-sp-bg p-4 pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] pt-[max(1rem,env(safe-area-inset-top))]">
             <div className="flex items-center justify-between">
               <span className="text-[22px] font-bold tracking-[2px]">ShowPic</span>
-              <button type="button" aria-label="Close menu" autoFocus onClick={() => setOpen(false)} className="rounded-full">
+              <button type="button" aria-label="Close menu" onClick={close} className="-m-0.5 rounded-full p-0.5">
                 <IconCircle icon={X} size={40} />
               </button>
             </div>
@@ -207,17 +204,17 @@ export function StudioShell({ children, sidebar, breadcrumb }: {
   const me = useQuery({ queryKey: ["studio-me"], queryFn: () => (tokenStore.get() ? api.me() : null), retry: false });
   const name = me.data?.name || me.data?.email || "";
   return (
-    <div className="sp min-h-screen overflow-x-clip font-jakarta">
-      <header className="flex min-h-16 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:gap-x-6 sm:px-6">
+    <div className="sp min-h-dvh overflow-x-clip pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] font-jakarta">
+      <header className="flex min-h-16 flex-wrap items-center gap-x-3 gap-y-2 px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:gap-x-6 sm:px-6">
         <MobileNav />
-        <Link href="/" className="text-[20px] font-bold tracking-[2px] text-sp-text sm:text-[22px]">ShowPic</Link>
+        <Link href="/" className="inline-flex min-h-[44px] items-center text-[20px] font-bold tracking-[2px] text-sp-text sm:inline sm:min-h-0 sm:text-[22px]">ShowPic</Link>
         {breadcrumb && (
           <nav aria-label="Breadcrumb" className="order-last w-full text-[13px] text-sp-text3 sm:order-none sm:w-auto">
             <ol className="flex flex-wrap items-center gap-2">
               {breadcrumb.map((b, i) => (
                 <li key={b.label} className="flex items-center gap-2">
                   {i > 0 && <span aria-hidden>/</span>}
-                  {b.href ? <Link href={b.href} className="hover:text-sp-text">{b.label}</Link> : <span aria-current="page" className="text-sp-text">{b.label}</span>}
+                  {b.href ? <Link href={b.href} className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center hover:text-sp-text sm:inline sm:min-h-0 sm:min-w-0">{b.label}</Link> : <span aria-current="page" className="text-sp-text">{b.label}</span>}
                 </li>
               ))}
             </ol>
@@ -228,7 +225,7 @@ export function StudioShell({ children, sidebar, breadcrumb }: {
           <Link href={me.data ? "/credits" : "/login"} className="hidden min-h-[40px] items-center rounded-full bg-white px-5 text-[13px] font-semibold on-white text-[#0B0B0D] sm:inline-flex">
             Get credits
           </Link>
-          <Link href={me.data ? "/settings" : "/login"} aria-label={me.data ? `Account settings: ${name}` : "Sign in"} className="rounded-full">
+          <Link href={me.data ? "/settings" : "/login"} aria-label={me.data ? `Account settings: ${name}` : "Sign in"} className="-m-0.5 rounded-full p-0.5 sm:m-0 sm:p-0">
             <IconCircle icon={User} size={40} />
           </Link>
         </div>

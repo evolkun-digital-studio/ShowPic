@@ -36,8 +36,8 @@ export default function ApparelsPage() {
   return (
     <>
       <PageHeader title="Apparels" subtitle="Upload a product once, then shoot it in any preset." />
-      <div className="grid gap-8 lg:grid-cols-[360px_1fr]">
-        <Card className="h-fit p-6">
+      <div className="grid gap-6 sm:gap-8 lg:grid-cols-[360px_1fr]">
+        <Card className="h-fit p-4 sm:p-6">
           <h2 className="font-medium">Add a Apparel</h2>
           <form
             ref={formRef}
@@ -62,7 +62,7 @@ export default function ApparelsPage() {
                 accept={ACCEPT}
                 multiple
                 onChange={(e) => setFiles(Array.from(e.target.files ?? []).slice(0, 5))}
-                className="block w-full text-sm text-ink-soft file:mr-3 file:rounded-md file:border-0 file:bg-paper file:px-3 file:py-2 file:text-sm file:font-medium file:text-ink"
+                className="block w-full text-sm text-ink-soft file:mr-3 file:rounded-md file:border-0 file:bg-paper file:min-h-[44px] file:px-3 file:py-2 file:text-sm file:font-medium file:text-ink lg:file:min-h-0"
               />
               <span className="mt-1.5 block text-xs text-ink-mute">
                 Front shot first, then back and close-ups of logos or prints. Plain background, even light, ideally
@@ -83,14 +83,14 @@ export default function ApparelsPage() {
 
         <div>
           {Apparels.data?.length === 0 && <Empty title="No Apparels yet">Upload your first product on the left.</Empty>}
-          <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3">
             {Apparels.data?.map((g) => (
               <Link key={g.id} href={`/garments/${g.id}`}>
                 <Card className="overflow-hidden transition hover:border-ink-mute">
                   <div className="aspect-[3/4] visual-card">
                     {(g.clean_url ?? g.image_url) && (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={g.clean_url ?? g.image_url ?? ""} alt={g.name} className="h-full w-full object-cover" />
+                      <img src={g.clean_url ?? g.image_url ?? ""} alt={g.name} loading="lazy" className="h-full w-full object-cover" />
                     )}
                   </div>
                   <div className="space-y-2 p-3">
