@@ -85,6 +85,8 @@ class OutputOut(BaseModel):
     kept: bool
     redo_count: int
     redos_left: int
+    # The highest QA-scoring finished image in the shoot: surfaced as the "best shot" so brands review it first
+    recommended: bool = False
 
 
 class ShootOut(BaseModel):
@@ -122,13 +124,27 @@ def output_out(o: Output) -> OutputOut:
     )
 
 
+def _mark_recommended(rows: list[Output]) -> list[OutputOut]:
+    """Map outputs to OutputOut and flag the single highest-scoring finished image as the best shot.
+    Shown in shot order (by position); the flag lets the UI badge/sort the strongest image to review first."""
+    best_id = None
+    best_score = -1.0
+    for o in rows:
+        if o.status in ("ready", "needs_review") and o.qa_score is not None and float(o.qa_score) > best_score:
+            best_score, best_id = float(o.qa_score), o.id
+    outs = []
+    for o in rows:
+        oo = output_out(o)
+        oo.recommended = o.id == best_id
+        outs.append(oo)
+    return outs
+
+
 async def shoot_out(db: AsyncSession, s: Shoot, with_outputs: bool = True) -> ShootOut:
     outs = []
     if with_outputs:
-        outs = [
-            output_out(o)
-            for o in (await db.scalars(select(Output).where(Output.shoot_id == s.id).order_by(Output.position))).all()
-        ]
+        rows = (await db.scalars(select(Output).where(Output.shoot_id == s.id).order_by(Output.position))).all()
+        outs = _mark_recommended(list(rows))
     return ShootOut(
         id=s.id,
         status=s.status,

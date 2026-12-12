@@ -87,6 +87,7 @@ export type Output = {
   kept: boolean;
   redo_count: number;
   redos_left: number;
+  recommended: boolean;
 };
 
 export type Shoot = {
