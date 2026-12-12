@@ -1,4 +1,5 @@
 from functools import lru_cache
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -60,6 +61,11 @@ class Settings(BaseSettings):
     qa_review_threshold: float = 0.65
 
     heartbeat_timeout_minutes: int = 10
+
+    # Metadata cleaner (services/metadata-cleaner): kept images are downloaded only as its metadata-free copy
+    metadata_cleaner_url: str = "http://localhost:5000"
+    cleaner_token: str = ""
+    ai_label: Literal["iptc", "none"] = "iptc"  # iptc = tag downloads as AI-generated (IPTC DigitalSourceType)
 
     @property
     def cors_origin_list(self) -> list[str]:

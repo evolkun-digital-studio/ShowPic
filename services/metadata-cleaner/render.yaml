@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: metadata-cleaner
+    env: docker
+    region: ohio
+    plan: free
+    healthCheckPath: /

@@ -95,7 +95,15 @@ function fromLive(s: Shoot, apparel: { name: string; url: string | null; categor
     shots: s.num_images,
     images: s.outputs
       .filter((o) => o.image_url && (o.status === "ready" || o.status === "needs_review"))
-      .map((o, i) => ({ id: o.id, url: o.image_url!, pose: POSES[i % 4], angle: ANGLES[i % 4], scene })),
+      .map((o, i) => ({
+        id: o.id,
+        url: o.image_url!,
+        pose: POSES[i % 4],
+        angle: ANGLES[i % 4],
+        scene,
+        position: o.position,
+        downloadUrl: o.download_url, // null until kept: raw generated files are never downloadable
+      })),
     apparel: { ...apparel, sku: s.Apparel_id.slice(0, 8).toUpperCase() },
     modelName: "AI model",
     scene,

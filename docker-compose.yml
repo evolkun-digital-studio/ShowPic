@@ -14,6 +14,7 @@ x-backend: &backend
     BROKER_URL: redis://redis:6379/1
     S3_ENDPOINT_INTERNAL: http://minio:9000
     S3_ENDPOINT_PUBLIC: http://localhost:9000
+    METADATA_CLEANER_URL: http://metadata-cleaner:5000
   depends_on:
     db: { condition: service_healthy }
     redis: { condition: service_healthy }
@@ -55,6 +56,19 @@ services:
     ports: ["9000:9000", "9001:9001"]
     volumes: [miniodata:/data]
 
+  # Removes metadata from kept images before download (ExifTool). Internal only: no host port.
+  metadata-cleaner:
+    build: ./services/metadata-cleaner
+    environment:
+      CLEANER_TOKEN: ${CLEANER_TOKEN}
+    expose: ["5000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json,urllib.request;assert json.load(urllib.request.urlopen('http://localhost:5000/healthz'))['exiftool']"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
   # Runs migrations, seeds presets, creates the storage bucket + CORS, then exits
   migrate:
     <<: *backend
@@ -68,6 +82,7 @@ services:
     volumes: ["./backend/app:/app/app"]
     depends_on:
       migrate: { condition: service_completed_successfully }
+      metadata-cleaner: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/healthz')"]
       interval: 10s
@@ -81,6 +96,7 @@ services:
     volumes: ["./backend/app:/app/app"]
     depends_on:
       migrate: { condition: service_completed_successfully }
+      metadata-cleaner: { condition: service_healthy }
 
   beat:
     <<: *backend

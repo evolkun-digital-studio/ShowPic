@@ -52,6 +52,15 @@ def database():
     yield
 
 
+@pytest.fixture(autouse=True)
+def _no_real_metadata_cleaner(monkeypatch):
+    """Keeping an image enqueues the clean task (inline in tests); never call a real cleaner service from tests.
+    tests/test_cleaning.py overrides this per test."""
+    from app.modules.shoots import cleaning
+
+    monkeypatch.setattr(cleaning, "clean_image", lambda data, filename: data)
+
+
 @pytest.fixture
 async def client():
     from app.main import app
