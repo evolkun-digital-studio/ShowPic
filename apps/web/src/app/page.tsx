@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { useRef } from "react";
-import { ArrowLeft, ArrowRight, Camera, CloudUpload, Download, Shirt, Upload, Workflow } from "lucide-react";
-import { ActionTile, Card, IconCircle, SiteImg, StudioShell, TwoTone, btnPrimary, cx } from "@/components/studio/StudioShell";
+import { ArrowLeft, ArrowRight, Camera, CloudUpload, Download } from "lucide-react";
+import { ActionTile, Card, IconCircle, SiteImg, StudioShell, TwoTone, cx } from "@/components/studio/StudioShell";
 import { EXAMPLES, HOME_IMAGES, RECOMMENDED_TOOLS, type ExamplePanel } from "@/config/studio";
 
 const STEPS = [
@@ -67,6 +67,11 @@ function ExampleRow({ panel }: { panel: ExamplePanel }) {
   );
 }
 
+// Light feature cards (Quick Shoot / Studio Canvas): same radius, padding and layout as <Card>, without the dark hover glow.
+const lightCard = "flex flex-col gap-4 rounded-[24px] border border-[#E3E7EA] bg-[#F5F7F8] p-5 sm:p-[30px]";
+const lightCardBtn =
+  "mt-auto inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-[#0F1113] px-6 py-3.5 text-sm font-semibold !text-[#FFFFFF] transition hover:bg-[#1F2328] active:bg-[#000000] focus-visible:!outline focus-visible:!outline-2 focus-visible:!outline-offset-2 focus-visible:!outline-[#0F1113]";
+
 export default function HomePage() {
   const imageTools = RECOMMENDED_TOOLS.filter((t) => t.image);
   const tileTools = RECOMMENDED_TOOLS.filter((t) => t.icon);
@@ -75,24 +80,22 @@ export default function HomePage() {
       <div className="mx-auto flex max-w-[1120px] flex-col gap-8 px-4 py-4 sm:gap-11 sm:px-8 sm:py-6">
         <div className="grid gap-[18px] [grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr))]">
           <FeatureCard />
-          <Card>
-            <div className="flex gap-2"><IconCircle icon={Shirt} /><IconCircle icon={Camera} /></div>
+          <div className={lightCard}>
             <div className="flex items-center gap-3">
               <SiteImg slot="home-quick-garment" alt="Garment packshot" fit="contain" className="w-[90px] shrink-0 !bg-sp-apparel" sizes="90px" />
-              <ArrowRight size={18} className="shrink-0 text-sp-text3" aria-hidden />
+              <ArrowRight size={18} className="shrink-0 text-[#8A929C]" aria-hidden />
               <SiteImg slot="home-quick-result" alt="On-model result" className="w-[120px] shrink-0" sizes="120px" />
             </div>
-            <h2 className="text-[20px] font-semibold">Quick Shoot</h2>
-            <p className="text-[14px] text-sp-text2">Upload one garment, pick a model, get a full on-model shoot.</p>
-            <Link href="/shoot" className={cx(btnPrimary, "mt-auto w-full")}>Start shooting</Link>
-          </Card>
-          <Card>
-            <div className="flex gap-2"><IconCircle icon={Workflow} /><IconCircle icon={Upload} /></div>
+            <h2 className="text-[20px] font-semibold text-[#0F1113]">Quick Shoot</h2>
+            <p className="text-[14px] text-[#5B6470]">Upload one garment, pick a model, get a full on-model shoot.</p>
+            <Link href="/shoot" className={lightCardBtn}>Start shooting</Link>
+          </div>
+          <div className={lightCard}>
             <SiteImg slot="home-canvas" alt="Collection preview" sizes="360px" />
-            <h2 className="text-[20px] font-semibold">Studio Canvas</h2>
-            <p className="text-[14px] text-sp-text2">Shoot a whole collection: many garments, models and scenes.</p>
-            <Link href="/shoots/new" className={cx(btnPrimary, "mt-auto w-full")}>New canvas</Link>
-          </Card>
+            <h2 className="text-[20px] font-semibold text-[#0F1113]">Studio Canvas</h2>
+            <p className="text-[14px] text-[#5B6470]">Shoot a whole collection: many garments, models and scenes.</p>
+            <Link href="/shoots/new" className={lightCardBtn}>New canvas</Link>
+          </div>
         </div>
 
         <section>

@@ -4,19 +4,41 @@ Phase-1 web app from the system design (v1.0, with the accuracy and reliability 
 Next.js front end, FastAPI back end, PostgreSQL + pgvector, Redis, Celery workers, S3-compatible storage.
 Everything runs in Docker.
 
-## Run it
+## Start the servers (frontend + backend)
+
+Everything — the **backend** (FastAPI API, Celery worker, Celery beat) and the **frontend** (Next.js web
+app) — runs with one command via Docker Compose. You only need Docker Desktop; Node and Python are **not**
+required on your machine because each service runs in its own container.
 
 ```bash
-cp .env.example .env          # leave OPENAI_API_KEY empty to use the free mock provider
-docker compose up --build
+cp .env.example .env          # first time only; leave OPENAI_API_KEY empty to use the free mock provider
+docker compose up --build     # add -d to run detached (in the background)
 ```
 
-| What | URL |
-|---|---|
-| Web app | http://localhost:3000 |
-| API docs (Swagger) | http://localhost:8000/docs |
-| Storage console (images) | http://localhost:9001 (minioadmin / minioadmin) |
-| Postgres | localhost:5432 (studio / studio) |
+The first run builds the images and can take a few minutes. On later runs drop `--build` for a faster start:
+
+```bash
+docker compose up             # start again
+docker compose up -d          # start in the background
+docker compose down           # stop everything (add -v to also wipe the database + storage)
+docker compose logs -f        # follow logs (or: docker compose logs -f api web worker)
+```
+
+Compose brings up the services in order: `db` → `redis` → `minio` → `migrate` (runs migrations, seeds
+presets, creates the storage bucket, then exits) → `api` → `worker` + `beat` → `web`. The web container
+waits until the API is healthy, so `http://localhost:3000` is ready once startup finishes.
+
+| What | URL / address | Login |
+|---|---|---|
+| **Frontend** — Web app | http://localhost:3000 | — |
+| **Backend** — API docs (Swagger) | http://localhost:8000/docs | — |
+| Backend — health check | http://localhost:8000/healthz | — |
+| Storage console (images) | http://localhost:9001 | minioadmin / minioadmin |
+| Postgres | localhost:5433 | studio / studio |
+| Redis | localhost:6380 | — |
+
+The browser only needs port **3000**: the Next.js server proxies `/api/*` to the API container, so the
+frontend and backend share one origin. Ports 8000/9000/9001/5433/6380 are published for local debugging only.
 
 Sign up, upload a Apparel photo, confirm its details, start a shoot, then keep or redo images.
 New accounts get 20 credits; the Credits page has an "Add 50 test credits" button in development.
@@ -29,6 +51,22 @@ Images are stored in the configured S3-compatible bucket under `site/homepage/he
 
 To use real image generation, put your key in `.env` (`OPENAI_API_KEY=...`) and restart `api` and `worker`.
 Model names, size and quality are set in `.env`; verify prices in `backend/app/ai/providers/openai_provider.py`.
+
+### Optional: run the frontend locally with hot reload
+
+The `api`/`worker`/`beat` containers already mount `backend/app`, so **backend** code changes reload
+automatically (uvicorn `--reload`). To iterate on the **frontend** with Next.js hot reload instead of
+rebuilding the `web` image, run it on your host against the dockerized backend:
+
+```bash
+docker compose up -d                               # backend + infra (you can leave out `web`)
+cd apps/web
+npm install
+API_INTERNAL_URL=http://localhost:8000 npm run dev # Next.js dev server on http://localhost:3000
+```
+
+`API_INTERNAL_URL` points the Next.js `/api` rewrite at the API published on your host (port 8000). On
+Windows PowerShell set it first: `$env:API_INTERNAL_URL="http://localhost:8000"; npm run dev`.
 
 ## What runs where
 

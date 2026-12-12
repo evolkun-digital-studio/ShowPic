@@ -44,6 +44,10 @@ class Settings(BaseSettings):
     image_quality: str = "high"
     provider_timeout_seconds: int = 300
 
+    # Fixed workspace that owns the curated house models (created by migration 0005). Its uploads live under
+    # ws/<this id>/... like any workspace, so storage keys and the brand_models FK stay valid.
+    system_workspace_id: str = "00000000-0000-0000-0000-000000000001"
+
     signup_free_credits: int = 20
     max_free_redos_per_output: int = 2
     max_images_per_shoot: int = 8
