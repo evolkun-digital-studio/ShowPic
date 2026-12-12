@@ -229,15 +229,27 @@ CAMERA = {
     ),
 }
 
-POSE_VARIATIONS = [
-    "Pose: relaxed standing, weight on one leg, arms loose.",
-    "Pose: natural three-quarter turn, one hand lightly in a pocket.",
-    "Pose: candid mid-step, looking slightly off camera.",
-    "Pose: standing straight facing camera, soft natural smile.",
-    "Pose: adjusting the collar or sleeve, looking down slightly.",
-    "Pose: leaning slightly, shoulders relaxed, neutral expression.",
-    "Pose: walking toward camera, natural arm swing.",
-    "Pose: side three-quarter view showing the garment's side and back seams.",
+# Ordered catalogue shot list: each entry is one framing + camera angle + pose. The order is the catalogue
+# priority, so a shoot of N images takes the first N - a 4-image shoot becomes hero / three-quarter / back /
+# detail, a real product set rather than four random poses. build_prompt picks SHOTS[position].
+SHOTS = [
+    "SHOT: hero full-length catalogue frame. Camera straight-on at chest height, the whole body head to toe in "
+    "frame, model facing camera with weight on one leg and arms relaxed. The garment sharp, centred and the "
+    "clear subject.",
+    "SHOT: three-quarter view. Camera slightly above eye level, model turned about 45 degrees with one hand "
+    "loosely in a pocket, showing the garment's front and side together.",
+    "SHOT: full-length back view. Camera straight-on at chest height, model facing away, showing the back "
+    "seams, yoke and any back print or detail.",
+    "SHOT: waist-up detail crop. Camera at chest height, model adjusting a cuff or collar; fabric texture, "
+    "stitching, buttons and any logo clearly visible.",
+    "SHOT: candid walking frame. Camera slightly low, model mid-step toward camera with a natural arm swing, "
+    "the garment caught in gentle motion.",
+    "SHOT: side profile. Camera at eye level, model standing straight, showing the garment's silhouette, "
+    "length and fit from the side.",
+    "SHOT: relaxed three-quarter back. Camera at eye level, model glancing over one shoulder, showing the "
+    "side and back of the garment together.",
+    "SHOT: clean straight-on full-length. Camera at eye level, model standing tall with a soft natural "
+    "expression, symmetrical framing, the garment presented flat to camera.",
 ]
 
 
@@ -402,7 +414,7 @@ def _reference_prompt(
         styling,
         # the note is a styling/scene tweak only; FIDELITY_RULES below still win
         f"Brand note: {note} (this never changes the product)" if note else "",
-        "" if flat or "pose" in roles else POSE_VARIATIONS[position % len(POSE_VARIATIONS)],
+        "" if flat or "pose" in roles else SHOTS[position % len(SHOTS)],
         FIDELITY_RULES,
         *_garment_facts(garment),
         "" if flat else REALISM_RULES,
@@ -433,7 +445,7 @@ def build_prompt(
 
     kind = preset.get("kind", "studio")
     flat = kind == "flatlay"
-    pose = POSE_VARIATIONS[position % len(POSE_VARIATIONS)] if not flat else ""
+    pose = SHOTS[position % len(SHOTS)] if not flat else ""
     lk = _resolve_look(look, position)
     head = [_input_images_line(labels)] if len(labels) > 1 else []  # only worth saying with brand model photos
 

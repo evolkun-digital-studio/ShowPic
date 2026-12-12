@@ -61,7 +61,7 @@ def shoot_row(shoot_id: str):
 
 
 def has_pose_variation(prompt: str) -> bool:
-    return any(v in prompt for v in prompts.POSE_VARIATIONS)
+    return any(v in prompt for v in prompts.SHOTS)
 
 
 async def test_reference_mode_order_prompt_and_redo(client, provider_spy):

@@ -114,3 +114,71 @@ MinIO Inc. removed `minio/minio` and `minio/mc` from Docker Hub in October 2025.
 (`backend/app/scripts/setup_storage.py`), so `mc` is not needed. Any S3-compatible server works: change the
 `minio` service image and the `S3_*` settings.
 # ShowPic
+
+## Starting the app on Windows
+
+First, open Docker Desktop and wait until the Docker engine is running. Then run these commands in PowerShell:
+
+```powershell
+cd C:\evol\ShowPic
+
+# Only needed when .env does not exist
+Copy-Item .env.example .env
+
+docker compose up --build
+```
+
+Open the services at:
+
+- Web app: http://localhost:3000
+- API documentation: http://localhost:8000/docs
+- MinIO console: http://localhost:9001
+
+Press `Ctrl+C` to stop the foreground process. To run the stack in the background instead:
+
+```powershell
+docker compose up --build -d
+```
+
+Stop the background stack with:
+
+```powershell
+docker compose down
+```
+
+## Frontend sometimes shows old code
+
+The Docker frontend is a compiled production build. The frontend source directory is not mounted into the running
+container, so editing a frontend file does not update that container automatically.
+
+After changing frontend code, rebuild and recreate the web container:
+
+```powershell
+docker compose up -d --build --force-recreate web
+```
+
+If the old frontend still appears, force a clean frontend build:
+
+```powershell
+docker compose build --no-cache web
+docker compose up -d --force-recreate web
+```
+
+Then hard-refresh the browser with `Ctrl+Shift+R`. This project does not install a service worker, so an old Docker
+image or container is the most likely cause of stale frontend code.
+
+For faster frontend development with hot reload, start only the backend services in Docker:
+
+```powershell
+docker compose up -d db redis minio migrate api worker beat
+```
+
+Then run Next.js directly:
+
+```powershell
+cd C:\evol\ShowPic\apps\web
+npm install
+npm run dev
+```
+
+Do not start the Docker `web` service at the same time, because both processes use port `3000`.
