@@ -5,8 +5,8 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, CloudUpload, Loader2, Plus } from "lucide-react";
-import { ErrorBox, IconCircle, Img, Pill, SiteImg, StudioShell, btnPrimary, btnSecondary, cx } from "@/components/studio/StudioShell";
+import { ArrowRight, CloudUpload, Loader2, Plus } from "lucide-react";
+import { ErrorBox, IconBadge, Img, Pill, SiteImg, StudioShell, btnPrimary, btnSecondary, cardCls, cx } from "@/components/studio/StudioShell";
 import {
   ACCEPTED_TYPES, CATEGORIES, CREDITS_PER_SHOT, MAX_UPLOAD_MB, SCENES, SHOT_COUNTS, TOOLS,
 } from "@/config/studio";
@@ -16,8 +16,8 @@ import type { ApparelCategory, Scene, ToolId, UploadedApparel } from "@/lib/type
 function Step({ n, title, children }: { n: number; title: string; children: React.ReactNode }) {
   return (
     <section className="pb-2">
-      <h3 className="mb-3 flex items-center gap-2 text-[15px] font-bold">
-        <span className="flex h-[22px] w-[22px] items-center justify-center rounded-full bg-white text-[12px] font-bold on-white text-[#0B0B0D]">{n}</span>
+      <h3 className="mb-3 flex items-center gap-2 text-[15px] font-bold text-sp-primary">
+        <span className="btn-dark flex h-[22px] w-[22px] items-center justify-center rounded-full text-[12px] font-bold">{n}</span>
         {title}
       </h3>
       {children}
@@ -53,6 +53,13 @@ function Workspace() {
     enabled: !!shootId,
     refetchInterval: (q) => (q.state.data && ["done", "failed"].includes(q.state.data.status) ? false : 1500),
   });
+
+  const toolRow = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const row = toolRow.current;
+    const active = row?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (row && active && row.scrollWidth > row.clientWidth) row.scrollLeft = active.getBoundingClientRect().left - row.getBoundingClientRect().left + row.scrollLeft - 4;
+  }, [tool.id]);
 
   const setTool = (id: ToolId) => {
     const sp = new URLSearchParams(params.toString());
@@ -108,13 +115,11 @@ function Workspace() {
   }, [starting, shootId]);
 
   return (
-    <div className="flex flex-wrap">
+    <div className="grid grid-cols-1 items-start gap-4 p-4 md:px-8 lg:grid-cols-[340px_minmax(0,1fr)] lg:gap-6 xl:grid-cols-[240px_340px_minmax(0,1fr)]">
       {/* Tool list */}
-      <nav aria-label="Tools" className="w-full px-4 pt-2 md:w-[210px] md:p-4">
-        <Link href="/" className="mb-3 flex min-h-[44px] items-center gap-2 rounded-full px-3 text-sm text-sp-text2 hover:text-sp-text">
-          <ArrowLeft size={16} aria-hidden /> Home
-        </Link>
-        <div className="sp-scroll -mx-4 flex gap-1 overflow-x-auto px-4 md:mx-0 md:flex-col md:overflow-visible md:px-0">
+      <nav aria-label="Tools" className="card-glow no-glow min-w-0 rounded-[24px] p-2 lg:col-span-2 xl:col-span-1 xl:p-3">
+        {/* Below xl: one swipeable row (active tool scrolled into view). xl: vertical list like the sidebar. */}
+        <div ref={toolRow} className="sp-scroll flex snap-x gap-1 overflow-x-auto xl:flex-col xl:overflow-visible">
           {TOOLS.map((t) => (
             <button
               key={t.id}
@@ -122,10 +127,11 @@ function Workspace() {
               aria-pressed={t.id === tool.id}
               onClick={() => setTool(t.id)}
               className={cx(
-                "min-h-[44px] shrink-0 whitespace-nowrap rounded-full px-4 text-left text-sm font-medium",
-                t.id === tool.id ? "bg-sp-card text-white" : "text-sp-text2 hover:text-sp-text",
+                "badge-host flex min-h-[44px] shrink-0 snap-start items-center gap-3 whitespace-nowrap rounded-full py-1 pl-1 pr-4 text-left text-sm font-medium transition-colors duration-150",
+                t.id === tool.id ? "bg-sp-sidebar-active text-sp-primary" : "text-sp-secondary hover:bg-sp-sidebar-hover hover:text-sp-primary",
               )}
             >
+              <IconBadge icon={t.icon} size={34} />
               {t.label}
             </button>
           ))}
@@ -133,8 +139,8 @@ function Workspace() {
       </nav>
 
       {/* Settings */}
-      <div className="m-4 flex w-[calc(100%-2rem)] flex-col gap-5 self-start card-glow rounded-[24px] px-4 py-5 sm:px-6 sm:py-[26px] md:w-[340px]">
-        <h2 className="text-xl font-bold">{tool.label}</h2>
+      <div className="card-glow no-glow flex min-w-0 flex-col gap-5 rounded-[24px] px-4 pt-5 sm:px-6 sm:pt-[26px] max-md:pb-0 md:pb-[26px]">
+        <h2 className="text-[20px] font-semibold text-sp-primary">{tool.label}</h2>
 
         <Step n={1} title="Apparel">
           <button
@@ -144,24 +150,24 @@ function Workspace() {
             onDragLeave={() => setDragging(false)}
             onDrop={(e) => { e.preventDefault(); setDragging(false); const f = e.dataTransfer.files[0]; if (f) handleFile(f); }}
             className={cx(
-              "relative flex h-[150px] w-full items-center justify-center overflow-hidden rounded-[14px] border border-dashed bg-sp-inset text-[13px] text-sp-text2",
-              dragging ? "border-white" : "border-[#4A4D55]",
+              "dropzone relative flex h-[150px] w-full items-center justify-center overflow-hidden rounded-[14px] text-[13px]",
             )}
+            data-dragging={dragging}
           >
             {preview ? (
               <>
                 <Image src={preview} alt="Uploaded apparel" fill sizes="300px" className="bg-sp-apparel object-contain" />
-                <span className="absolute bottom-2 right-2 rounded-full bg-sp-bg/80 px-2 py-0.5 text-[11px] text-sp-text">
+                <span className="absolute bottom-2 right-2 rounded-full bg-[#0F1113]/80 px-2 py-0.5 text-[11px] text-white">
                   {uploading ? "Uploading…" : "Replace"}
                 </span>
               </>
             ) : (
-              <span className="flex flex-col items-center gap-2 px-4"><IconCircle icon={CloudUpload} /> Upload garment (flat-lay, hanger, packshot)</span>
+              <span className="flex flex-col items-center gap-2 px-4"><IconBadge icon={CloudUpload} size={40} /> Upload garment (flat-lay, hanger, packshot)</span>
             )}
           </button>
           <input ref={fileRef} type="file" accept={ACCEPTED_TYPES.join(",")} className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f); e.target.value = ""; }} />
           {uploadError && <div className="mt-2"><ErrorBox message={uploadError} onRetry={lastFile.current ? () => handleFile(lastFile.current!) : undefined} /></div>}
-          <p className="mb-2 mt-4 text-[12px] font-semibold text-sp-text3">Category</p>
+          <p className="mb-2 mt-4 text-[12px] font-semibold text-sp-primary">Category</p>
           <div className="flex flex-wrap gap-2" role="group" aria-label="Category">
             {CATEGORIES.map((c) => <Pill key={c} active={c === category} onClick={() => setCategory(c)}>{c}</Pill>)}
           </div>
@@ -179,14 +185,14 @@ function Workspace() {
                   aria-pressed={m.id === modelId}
                   aria-label={`Model ${m.name}`}
                   onClick={() => setModelId(m.id)}
-                  className={cx("min-w-0 overflow-hidden rounded-lg border-2", m.id === modelId ? "border-white" : "border-transparent")}
+                  className={cx("overflow-hidden rounded-[14px] ring-offset-2 ring-offset-[var(--card-bg)] transition", m.id === modelId ? "ring-2 ring-[var(--text-primary)]" : "hover:ring-1 hover:ring-[var(--card-border)]")}
                 >
-                  <Img src={m.thumbnailUrl} alt="" sizes="(max-width: 399px) 30vw, 80px" className="!rounded-md" />
+                  <Img src={m.thumbnailUrl} alt="" sizes="80px" />
                 </button>
               ))}
             </div>
           )}
-          <Link href="/models" className="mt-3 inline-flex min-h-[44px] items-center gap-1 text-[13px] font-semibold text-sp-text">
+          <Link href="/models" className="mt-3 inline-flex min-h-[44px] items-center gap-1 text-[13px] font-semibold text-sp-primary underline-offset-4 hover:underline">
             <Plus size={14} aria-hidden /> Upload your own model photo
           </Link>
         </Step>
@@ -195,41 +201,44 @@ function Workspace() {
           <div className="flex flex-wrap gap-2" role="group" aria-label="Scene">
             {SCENES.map((s) => <Pill key={s} active={s === scene} onClick={() => setScene(s)}>{s}</Pill>)}
           </div>
-          <label className="mt-4 block text-[12px] font-semibold text-sp-text3" htmlFor="shots">Number of shots</label>
+          <label className="mt-4 block text-[12px] font-semibold text-sp-primary" htmlFor="shots">Number of shots</label>
           <select
             id="shots"
             value={shots}
             onChange={(e) => setShots(Number(e.target.value))}
-            className="mt-2 min-h-[44px] w-full rounded-full border border-sp-control bg-sp-inset px-4 text-base text-sp-text sm:text-sm"
+            className="mt-2 min-h-[44px] w-full rounded-full border border-sp-border bg-white px-4 text-sm text-sp-primary"
           >
             {SHOT_COUNTS.map((n) => <option key={n} value={n}>{n}</option>)}
           </select>
         </Step>
 
         {genError && <ErrorBox message={genError} onRetry={generate} />}
+        {/* Mobile: the button sticks to the bottom of the screen while the form is on screen. */}
+        <div className="max-md:sticky max-md:bottom-0 max-md:-mx-4 max-md:rounded-b-[24px] max-md:bg-gradient-to-t max-md:from-[var(--card-bg)] max-md:from-70% max-md:to-transparent max-md:px-4 max-md:pb-[max(1rem,env(safe-area-inset-bottom))] max-md:pt-4">
         <button type="button" disabled={!apparel || !model || generating || uploading} onClick={generate} className={cx(btnPrimary, "w-full")}>
           {generating && <Loader2 size={16} className="animate-spin" aria-hidden />}
           {generating ? "Generating…" : `Generate shoot · ${shots * CREDITS_PER_SHOT} credits`}
         </button>
+        </div>
       </div>
 
       {/* Preview */}
-      <section ref={previewRef} aria-live="polite" className="min-w-0 flex-1 basis-full scroll-mt-4 px-4 pb-8 pt-2 sm:p-8 md:basis-[320px]">
+      <section ref={previewRef} aria-live="polite" className={cx(cardCls, "no-glow min-w-0 scroll-mt-20 max-md:!p-4")}>
         {!shootId && !starting && (
           <div className="flex flex-col items-center py-6 text-center">
-            <h2 className="text-[24px] font-bold sm:text-[30px]">{tool.label}</h2>
+            <h2 className="text-[24px] font-semibold text-sp-primary sm:text-[30px]">{tool.label}</h2>
             <p className="mt-2 max-w-md text-sm text-sp-text2">Upload your apparel, pick an AI model and scene, and get a full on-model photoshoot.</p>
-            <div className="mt-6 flex items-center justify-center gap-2 sm:mt-8 sm:gap-4">
+            <div className="mt-6 flex w-full items-center justify-center gap-2 sm:mt-8 sm:gap-4">
               {([["Apparel", "shoot-demo-apparel"], ["Model", "shoot-demo-model"]] as const).map(([label, slot]) => (
-                <figure key={label} className="w-[30%] max-w-[190px] sm:w-[150px] lg:w-[190px]">
+                <figure key={label} className="min-w-0 max-w-[190px] flex-1">
                   <SiteImg slot={slot} alt={label} fit={label === "Apparel" ? "contain" : "cover"} className={cx(label === "Apparel" && "!bg-sp-apparel")} />
-                  <figcaption className="mt-2 text-[12px] text-sp-text3">{label}</figcaption>
+                  <figcaption className="mt-2 text-[12px] text-sp-secondary">{label}</figcaption>
                 </figure>
               ))}
-              <ArrowRight className="shrink-0 text-white" aria-hidden />
-              <figure className="w-[30%] max-w-[190px] sm:w-[150px] lg:w-[190px]">
-                <SiteImg slot="shoot-demo-result" alt="Result" className="outline outline-2 outline-white" />
-                <figcaption className="mt-2 text-[12px] text-sp-text3">Result</figcaption>
+              <ArrowRight size={18} className="shrink-0 text-sp-secondary" aria-hidden />
+              <figure className="min-w-0 max-w-[190px] flex-1">
+                <SiteImg slot="shoot-demo-result" alt="Result" className="outline outline-2 outline-[var(--text-primary)]" />
+                <figcaption className="mt-2 text-[12px] text-sp-secondary">Result</figcaption>
               </figure>
             </div>
           </div>

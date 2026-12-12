@@ -4,12 +4,12 @@ import { useQuery } from "@tanstack/react-query";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Bookmark, Camera, Check, Home, Menu, Settings, Shirt, User, Workflow, X, type LucideIcon } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Bookmark, Camera, Check, Home, LogOut, Menu, Plus, Settings, Shirt, User, Workflow, X, type LucideIcon } from "lucide-react";
 import { getCredits, getSiteImages, siteImageUrl } from "@/lib/studio-api";
 import { SITE_IMAGES, type SiteImageId } from "@/config/site-images";
 import { api, tokenStore } from "@/lib/api";
-import { useDrawer } from "@/components/useDrawer";
+import { useLogout } from "@/lib/auth";
 
 export function cx(...c: (string | false | null | undefined)[]) {
   return c.filter(Boolean).join(" ");
@@ -39,28 +39,40 @@ export function SiteImg({ slot, alt, ratio, ...rest }: { slot: SiteImageId; alt:
 }
 
 /** White circle with a dark stroke icon. Decorative unless wrapped in a labelled button/link. */
-export function IconCircle({ icon: Icon, size = 36, iconSize }: { icon: LucideIcon; size?: number; iconSize?: number }) {
+export function IconCircle({ icon: Icon, size = 36, iconSize, badge }: { icon: LucideIcon; size?: number; iconSize?: number; badge?: boolean }) {
   return (
-    <span className="inline-flex shrink-0 items-center justify-center rounded-full bg-white on-white text-[#0B0B0D]" style={{ width: size, height: size }}>
-      <Icon size={iconSize ?? Math.round(size * 0.45)} strokeWidth={2} color="#0B0B0D" aria-hidden />
+    <span className={cx("icon-circle", badge && "icon-badge", "inline-flex shrink-0 items-center justify-center rounded-full bg-white on-white text-[#0B0B0D]")} style={{ width: size, height: size }}>
+      <Icon size={iconSize ?? Math.round(size * 0.45)} strokeWidth={2} color="currentColor" aria-hidden />
     </span>
   );
 }
 
+/** Sidebar-style badge (light grey circle, dark icon; white when active/hovered). Icon stays at the sidebar's 0.45 ratio, stroke 2. */
+export function IconBadge({ icon, size = 34 }: { icon: LucideIcon; size?: number }) {
+  return <IconCircle icon={icon} size={size} badge />;
+}
+
 /** Phone-style tile: 52px icon circle with a label under it. */
-export function ActionTile({ icon, label, href, onClick }: { icon: LucideIcon; label: string; href?: string; onClick?: () => void }) {
-  const inner = (
+export function ActionTile({ icon, label, href, onClick, badge }: { icon: LucideIcon; label: string; href?: string; onClick?: () => void; badge?: boolean }) {
+  const inner = badge ? (
+    <>
+      <IconBadge icon={icon} size={52} />
+      <span className="text-center text-[12.5px] !text-sp-sidebar-text transition-colors duration-150 group-hover:!text-[#0F1113]">{label}</span>
+    </>
+  ) : (
     <>
       <IconCircle icon={icon} size={52} iconSize={22} />
       <span className="text-center text-[12.5px] text-sp-text3">{label}</span>
     </>
   );
-  const cls = "flex min-h-[44px] flex-col items-center gap-2 rounded-2xl p-2 hover:bg-sp-inset";
+  const cls = badge
+    ? "badge-host group flex min-h-[44px] flex-col items-center gap-2 rounded-[22px] p-2 transition-colors duration-150 hover:bg-[var(--tile-hover-bg)]"
+    : "flex min-h-[44px] flex-col items-center gap-2 rounded-2xl p-2 hover:bg-sp-inset";
   return href ? <Link href={href} className={cls}>{inner}</Link> : <button type="button" onClick={onClick} className={cls}>{inner}</button>;
 }
 
 export function Card({ children, className }: { children: React.ReactNode; className?: string }) {
-  return <div className={cx("flex flex-col gap-4 card-glow rounded-[24px] p-5 sm:p-[30px]", className)}>{children}</div>;
+  return <div className={cx(cardCls, className)}>{children}</div>;
 }
 
 export function CheckList({ label, items }: { label: string; items: string[] }) {
@@ -81,12 +93,30 @@ export function CheckList({ label, items }: { label: string; items: string[] }) 
   );
 }
 
+/** Shared light surface: same radius, padding, border and hover glow as the Home cards. */
+export const cardCls = "flex flex-col gap-4 card-glow rounded-[24px] p-5 sm:p-[30px]";
+
 /** Two-tone light heading: first part in text, second in text-3. */
 export function TwoTone({ a, b, as: Tag = "h2", className }: { a: string; b: string; as?: "h1" | "h2"; className?: string }) {
   return (
     <Tag className={cx("text-[24px] font-normal", className)}>
-      <span className="text-sp-text">{a}</span> <span className="text-sp-text3">{b}</span>
+      <span className="text-sp-onpage">{a}</span> <span className="text-sp-onpage2">{b}</span>
     </Tag>
+  );
+}
+
+export const SectionHeading = TwoTone;
+
+/** Page title + optional muted subtitle, styled like the Home section headings. */
+export function PageTitle({ title, subtitle, action }: { title: string; subtitle?: string; action?: React.ReactNode }) {
+  return (
+    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+      <div>
+        <h1 className="text-[30px] font-normal text-sp-onpage">{title}</h1>
+        {subtitle && <p className="mt-1 text-[14px] text-sp-onpage2">{subtitle}</p>}
+      </div>
+      {action}
+    </div>
   );
 }
 
@@ -98,7 +128,7 @@ export function Pill({ active, onClick, children }: { active?: boolean; onClick?
       onClick={onClick}
       className={cx(
         "min-h-[44px] rounded-full border px-4 text-[13px] font-medium transition",
-        active ? "border-white bg-white on-white text-[#0B0B0D]" : "border-sp-control text-sp-text2 hover:text-sp-text",
+        active ? "btn-dark border-transparent" : "border-sp-border bg-white text-sp-primary hover:border-sp-secondary",
       )}
     >
       {children}
@@ -107,13 +137,18 @@ export function Pill({ active, onClick, children }: { active?: boolean; onClick?
 }
 
 export const btnPrimary =
-  "inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-white px-6 py-3.5 text-sm font-semibold on-white text-[#0B0B0D] transition hover:bg-[#E6E8EC] disabled:cursor-not-allowed disabled:opacity-40";
+  "btn-dark inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full px-6 py-3.5 text-sm font-semibold transition";
 export const btnSecondary =
-  "inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full border border-sp-control px-6 text-sm font-semibold text-sp-text transition hover:border-sp-text3";
+  "inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full border border-sp-border bg-white px-6 text-sm font-semibold text-sp-primary transition hover:border-sp-secondary disabled:cursor-not-allowed disabled:opacity-40";
+export const PillToggle = Pill;
+
+export function PrimaryButton({ className, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  return <button {...props} className={cx(btnPrimary, className)} />;
+}
 
 export function ErrorBox({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
-    <div role="alert" className="flex flex-wrap items-center gap-3 rounded-2xl bg-red-950/50 px-4 py-3 text-sm text-red-200">
+    <div role="alert" className="flex flex-wrap items-center gap-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
       <span className="flex-1">{message}</span>
       {onRetry && <button type="button" onClick={onRetry} className={btnSecondary}>Retry</button>}
     </div>
@@ -122,9 +157,9 @@ export function ErrorBox({ message, onRetry }: { message: string; onRetry?: () =
 
 const NAV: { label: string; href: string; icon: LucideIcon; match: (p: string) => boolean }[] = [
   { label: "Home", href: "/", icon: Home, match: (p) => p === "/" },
-  { label: "Apparel", href: "/apparel", icon: Shirt, match: (p) => p.startsWith("/apparel") },
-  { label: "AI models", href: "/models", icon: User, match: (p) => p.startsWith("/models") },
-  { label: "Model shoot", href: "/shoot", icon: Camera, match: (p) => p.startsWith("/shoot") },
+  { label: "Apparel", href: "/apparel", icon: Shirt, match: (p) => p.startsWith("/apparel") || p.startsWith("/garments") },
+  { label: "AI models", href: "/models", icon: User, match: (p) => p.startsWith("/models") || p.startsWith("/brand-models") },
+  { label: "Model shoot", href: "/shoot", icon: Camera, match: (p) => p === "/shoot" || p.startsWith("/shoot/") || p.startsWith("/dashboard") || (p.startsWith("/shoots/") && !p.startsWith("/shoots/new")) },
   { label: "My looks", href: "/looks", icon: Bookmark, match: (p) => p.startsWith("/looks") },
   { label: "Studio canvas", href: "/shoots/new", icon: Workflow, match: (p) => p.startsWith("/shoots/new") },
 ];
@@ -134,9 +169,9 @@ function NavItem({ href, active, icon, children }: { href: string; active?: bool
     <Link
       href={href}
       aria-current={active ? "page" : undefined}
-      className={cx("flex min-h-[44px] items-center gap-3 rounded-full py-1 pl-1 pr-4 text-sm font-medium", active ? "bg-sp-card text-sp-text" : "text-sp-text2 hover:text-sp-text")}
+      className={cx("flex min-h-[44px] w-full items-center gap-3 rounded-full py-1 pl-1 pr-4 text-sm font-medium transition-colors", active ? "bg-sp-sidebar-active !text-sp-sidebar-active-text" : "text-sp-sidebar-text hover:bg-sp-sidebar-hover hover:!text-sp-sidebar-active-text")}
     >
-      <IconCircle icon={icon} size={34} />
+      <IconBadge icon={icon} size={34} />
       {children}
     </Link>
   );
@@ -145,57 +180,112 @@ function NavItem({ href, active, icon, children }: { href: string; active?: bool
 function NavList() {
   const path = usePathname();
   return (
-      <div className="flex flex-col gap-1">
+      <div className="sidebar-nav flex flex-1 flex-col gap-1">
         {NAV.map((n) => <NavItem key={n.label} href={n.href} icon={n.icon} active={n.match(path)}>{n.label}</NavItem>)}
-        <div className="mt-4">
+        <div className="mt-auto border-t border-sp-sidebar-divider pt-3">
           <NavItem href="/settings" icon={Settings} active={path.startsWith("/settings")}>Settings</NavItem>
         </div>
       </div>
   );
 }
 
-/** Desktop sidebar (md and up). */
+/** Desktop sidebar (md and up): floating dark panel, sticky, full height minus 16px margins. */
 function Sidebar() {
   return (
-    <nav aria-label="Main" className="hidden w-60 shrink-0 p-4 md:block">
+    <nav
+      aria-label="Main"
+      className="sticky top-4 my-4 ml-4 mr-8 hidden h-[calc(100vh-32px)] w-60 shrink-0 flex-col overflow-y-auto rounded-[24px] bg-sp-sidebar p-3 [box-shadow:var(--sidebar-shadow)] md:flex"
+    >
+      <Link href="/" className="block px-3 pb-6 pt-3 text-[22px] font-bold tracking-[2px] !text-sp-sidebar-active-text">ShowPic</Link>
       <NavList />
     </nav>
   );
 }
 
-/** Mobile navigation: menu button + slide-in drawer, on every studio page. */
-function MobileNav() {
+/** Profile button with a small menu (Settings, Sign out). */
+function ProfileMenu({ signedIn, name }: { signedIn: boolean; name: string }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const logout = useLogout();
+  const path = usePathname();
+  useEffect(() => setOpen(false), [path]);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey); };
+  }, [open]);
+  if (!signedIn) {
+    return <Link href="/login" aria-label="Sign in" className="flex h-11 w-11 items-center justify-center rounded-full"><IconCircle icon={User} size={40} /></Link>;
+  }
+  const item = "flex min-h-[44px] w-full items-center gap-3 rounded-full py-1 pl-1 pr-4 text-left text-sm font-medium text-sp-sidebar-text transition-colors hover:bg-sp-sidebar-hover hover:!text-sp-primary";
+  return (
+    <div ref={ref} className="relative">
+      <button type="button" aria-label={`Account menu: ${name}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex h-11 w-11 items-center justify-center rounded-full">
+        <IconCircle icon={User} size={40} />
+      </button>
+      {open && (
+        <div role="menu" className="sp-panel absolute right-0 top-[calc(100%+8px)] z-40 w-56 rounded-[20px] border border-sp-border bg-sp-card p-2 [box-shadow:var(--sidebar-shadow)]">
+          {name && <p className="truncate px-3 pb-2 pt-1 text-[12px] text-sp-secondary">{name}</p>}
+          <Link role="menuitem" href="/settings" className={item}><IconBadge icon={Settings} size={34} /> Settings</Link>
+          <button role="menuitem" type="button" onClick={logout} className={item}><IconBadge icon={LogOut} size={34} /> Sign out</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Mobile navigation: menu button + slide-in drawer (the sidebar panel), below md. */
+function MobileNav({ signedIn }: { signedIn: boolean }) {
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
   const path = usePathname();
+  const logout = useLogout();
   useEffect(() => setOpen(false), [path]);
   useDrawer(open, close, panel, button);
   return (
     <>
-      <button ref={button} type="button" aria-label="Open menu" aria-expanded={open} aria-controls="studio-menu" onClick={() => setOpen(true)} className="-m-0.5 rounded-full p-0.5 md:hidden">
-        <IconCircle icon={Menu} size={40} />
+      <button type="button" aria-label="Open menu" aria-expanded={open} onClick={() => setOpen(true)} className="flex h-11 w-11 items-center justify-center rounded-full md:hidden">
+        <IconBadge icon={Menu} size={40} />
       </button>
-      {open && (
-        <div id="studio-menu" className="fixed inset-0 z-50 md:hidden" role="dialog" aria-modal="true" aria-label="Menu">
-          <button type="button" aria-label="Close menu" tabIndex={-1} onClick={close} className="absolute inset-0 bg-black/60" />
-          <nav ref={panel} aria-label="Main" className="absolute inset-y-0 left-0 flex w-[min(300px,85vw)] flex-col gap-4 overflow-y-auto bg-sp-bg p-4 pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] pt-[max(1rem,env(safe-area-inset-top))]">
-            <div className="flex items-center justify-between">
-              <span className="text-[22px] font-bold tracking-[2px]">ShowPic</span>
-              <button type="button" aria-label="Close menu" onClick={close} className="-m-0.5 rounded-full p-0.5">
-                <IconCircle icon={X} size={40} />
+      <div className={cx("fixed inset-0 z-50 md:hidden", !open && "pointer-events-none")} role="dialog" aria-modal="true" aria-label="Menu" aria-hidden={!open} inert={!open || undefined}>
+        <button type="button" aria-label="Close menu" tabIndex={-1} onClick={() => setOpen(false)}
+          className={cx("absolute inset-0 bg-[rgba(11,42,58,0.35)] transition-opacity duration-200", open ? "opacity-100" : "opacity-0")} />
+        <nav
+          aria-label="Main"
+          // Tapping any link closes the drawer, even the current page's.
+          onClick={(e) => { if ((e.target as HTMLElement).closest("a")) setOpen(false); }}
+          className={cx(
+            "absolute inset-y-0 left-0 flex w-[80vw] max-w-[300px] flex-col gap-4 overflow-y-auto rounded-r-[24px] bg-sp-sidebar p-4 [box-shadow:var(--sidebar-shadow)] transition-transform duration-200 ease-out",
+            "pb-[max(1rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))]",
+            open ? "translate-x-0" : "-translate-x-full",
+          )}
+        >
+          <div className="flex items-center justify-between">
+            <span className="pl-2 text-[22px] font-bold tracking-[2px] text-sp-sidebar-active-text">ShowPic</span>
+            <button type="button" aria-label="Close menu" onClick={() => setOpen(false)} className="flex h-11 w-11 items-center justify-center rounded-full">
+              <IconBadge icon={X} size={40} />
+            </button>
+          </div>
+          <NavList />
+          {signedIn && (
+            <div className="sidebar-nav">
+              <button type="button" onClick={logout} className="flex min-h-[44px] w-full items-center gap-3 rounded-full py-1 pl-1 pr-4 text-left text-sm font-medium text-sp-sidebar-text transition-colors hover:bg-sp-sidebar-hover hover:!text-sp-primary">
+                <IconBadge icon={LogOut} size={34} /> Sign out
               </button>
             </div>
-            <NavList />
-          </nav>
-        </div>
-      )}
+          )}
+        </nav>
+      </div>
     </>
   );
 }
 
-export function StudioShell({ children, sidebar, breadcrumb }: {
+export function StudioShell({ children, sidebar = true, breadcrumb }: {
   children: React.ReactNode;
   sidebar?: boolean;
   breadcrumb?: { label: string; href?: string }[];
@@ -203,36 +293,57 @@ export function StudioShell({ children, sidebar, breadcrumb }: {
   const credits = useQuery({ queryKey: ["studio-credits"], queryFn: getCredits, refetchInterval: 15_000 });
   const me = useQuery({ queryKey: ["studio-me"], queryFn: () => (tokenStore.get() ? api.me() : null), retry: false });
   const name = me.data?.name || me.data?.email || "";
+  const [scrolled, setScrolled] = useState(false);
+  useEffect(() => {
+    const on = () => setScrolled(window.scrollY > 4);
+    on();
+    window.addEventListener("scroll", on, { passive: true });
+    return () => window.removeEventListener("scroll", on);
+  }, []);
   return (
-    <div className="sp min-h-dvh overflow-x-clip pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] font-jakarta">
-      <header className="flex min-h-16 flex-wrap items-center gap-x-3 gap-y-2 px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:gap-x-6 sm:px-6">
-        <MobileNav />
-        <Link href="/" className="inline-flex min-h-[44px] items-center text-[20px] font-bold tracking-[2px] text-sp-text sm:inline sm:min-h-0 sm:text-[22px]">ShowPic</Link>
+    <div className="sp flex min-h-screen overflow-x-clip font-jakarta">
+      {sidebar && <Sidebar />}
+      <div className="flex min-w-0 flex-1 flex-col">
+      <header
+        className={cx(
+          // Mobile: sticky 56px app bar that frosts once the page scrolls under it. md+: the original static header.
+          "sticky top-0 z-30 flex h-14 items-center gap-x-2 px-4 pt-[env(safe-area-inset-top)] transition-[background-color,backdrop-filter] duration-200 [box-sizing:content-box]",
+          "md:static md:h-auto md:min-h-16 md:flex-wrap md:gap-x-6 md:gap-y-2 md:bg-transparent md:px-6 md:py-3 md:pt-3 md:backdrop-blur-none",
+          scrolled && "max-md:bg-[rgba(160,224,239,0.85)] max-md:backdrop-blur-[12px]",
+        )}
+      >
+        <MobileNav signedIn={!!me.data} />
+        <Link href="/" className={cx("text-[20px] font-bold tracking-[2px] text-sp-onpage md:text-[22px]", sidebar && "md:hidden")}>ShowPic</Link>
+        <div className="ml-auto flex items-center gap-2 md:gap-3">
+          {/* Mobile: compact chip; its "+" replaces the Get credits button. */}
+          <span className="flex h-10 items-center rounded-full bg-[#0F1113] pl-3.5 text-[13px] font-semibold text-[#E8EAED] md:hidden">
+            {credits.data ?? 0}
+            <Link href={me.data ? "/credits" : "/login"} aria-label="Get credits" className="ml-1 flex h-11 w-10 items-center justify-center rounded-full">
+              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white text-[#0B0B0D]"><Plus size={14} strokeWidth={2.5} aria-hidden /></span>
+            </Link>
+          </span>
+          <span className="hidden whitespace-nowrap rounded-full bg-[#0F1113] px-4 py-2.5 text-[13px] text-[#E8EAED] md:inline">{credits.data ?? 0} credits</span>
+          <Link href={me.data ? "/credits" : "/login"} className="hidden min-h-[40px] items-center rounded-full bg-white px-5 text-[13px] font-semibold on-white text-[#0B0B0D] md:inline-flex">
+            Get credits
+          </Link>
+          <ProfileMenu signedIn={!!me.data} name={name} />
+        </div>
+      </header>
+      <main className="min-w-0 flex-1 pb-[env(safe-area-inset-bottom)]">
         {breadcrumb && (
-          <nav aria-label="Breadcrumb" className="order-last w-full text-[13px] text-sp-text3 sm:order-none sm:w-auto">
+          <nav aria-label="Breadcrumb" className="px-4 pt-2 text-[13px] text-sp-onpage2 sm:px-8">
             <ol className="flex flex-wrap items-center gap-2">
               {breadcrumb.map((b, i) => (
                 <li key={b.label} className="flex items-center gap-2">
                   {i > 0 && <span aria-hidden>/</span>}
-                  {b.href ? <Link href={b.href} className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center hover:text-sp-text sm:inline sm:min-h-0 sm:min-w-0">{b.label}</Link> : <span aria-current="page" className="text-sp-text">{b.label}</span>}
+                  {b.href ? <Link href={b.href} className="hover:text-sp-onpage hover:underline">{b.label}</Link> : <span aria-current="page" className="text-sp-onpage">{b.label}</span>}
                 </li>
               ))}
             </ol>
           </nav>
         )}
-        <div className="ml-auto flex items-center gap-2 sm:gap-3">
-          <span className="whitespace-nowrap rounded-full bg-sp-card px-3 py-2.5 text-[13px] text-sp-text2 sm:px-4">{credits.data ?? 0} credits</span>
-          <Link href={me.data ? "/credits" : "/login"} className="hidden min-h-[40px] items-center rounded-full bg-white px-5 text-[13px] font-semibold on-white text-[#0B0B0D] sm:inline-flex">
-            Get credits
-          </Link>
-          <Link href={me.data ? "/settings" : "/login"} aria-label={me.data ? `Account settings: ${name}` : "Sign in"} className="-m-0.5 rounded-full p-0.5 sm:m-0 sm:p-0">
-            <IconCircle icon={User} size={40} />
-          </Link>
-        </div>
-      </header>
-      <div className="flex flex-col md:flex-row">
-        {sidebar && <Sidebar />}
-        <main className="min-w-0 flex-1">{children}</main>
+        {children}
+      </main>
       </div>
     </div>
   );
