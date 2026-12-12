@@ -1,5 +1,6 @@
 """Auth: bcrypt passwords + short-lived JWTs. Swap issue/verify for Supabase JWKS verification in production."""
 
+import asyncio
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -24,6 +25,20 @@ def hash_password(password: str) -> str:
 
 def verify_password(password: str, hashed: str) -> bool:
     return bcrypt.checkpw(password.encode(), hashed.encode())
+
+
+# Checked against when the email is unknown, so a login takes the same time whether or not the account exists
+_DUMMY_HASH = hash_password("timing-equaliser-not-a-real-password")
+
+
+async def hash_password_async(password: str) -> str:
+    """bcrypt is deliberately slow (~0.2 s of CPU): run it off the event loop so other requests keep flowing."""
+    return await asyncio.to_thread(hash_password, password)
+
+
+async def verify_password_async(password: str, hashed: str | None) -> bool:
+    ok = await asyncio.to_thread(verify_password, password, hashed or _DUMMY_HASH)
+    return ok and hashed is not None
 
 
 def create_token(user_id: uuid.UUID, workspace_id: uuid.UUID) -> str:

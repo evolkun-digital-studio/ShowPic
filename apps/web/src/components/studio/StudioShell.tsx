@@ -4,12 +4,13 @@ import { useQuery } from "@tanstack/react-query";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Bookmark, Camera, Check, Home, LogOut, Menu, Plus, Settings, Shirt, User, Workflow, X, type LucideIcon } from "lucide-react";
 import { getCredits, getSiteImages, siteImageUrl } from "@/lib/studio-api";
 import { SITE_IMAGES, type SiteImageId } from "@/config/site-images";
 import { api, tokenStore } from "@/lib/api";
 import { useLogout } from "@/lib/auth";
+import { useDrawer } from "@/components/useDrawer";
 
 export function cx(...c: (string | false | null | undefined)[]) {
   return c.filter(Boolean).join(" ");

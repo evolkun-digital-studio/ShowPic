@@ -96,6 +96,8 @@ class OutputOut(BaseModel):
     redos_left: int
     # The highest QA-scoring finished image in the shoot: surfaced as the "best shot" so brands review it first
     recommended: bool = False
+    clean_status: str = "none"
+    download_url: str | None = None
 
 
 class ShootOut(BaseModel):
@@ -156,11 +158,17 @@ def _mark_recommended(rows: list[Output]) -> list[OutputOut]:
     return outs
 
 
-async def shoot_out(db: AsyncSession, s: Shoot, with_outputs: bool = True) -> ShootOut:
+async def shoot_out(
+    db: AsyncSession, s: Shoot, with_outputs: bool = True, outputs: list[Output] | None = None
+) -> ShootOut:
+    """`outputs` (already ordered by position) skips the per-shoot query when the caller loaded them in bulk."""
     outs = []
     if with_outputs:
-        rows = (await db.scalars(select(Output).where(Output.shoot_id == s.id).order_by(Output.position))).all()
-        outs = _mark_recommended(list(rows))
+        if outputs is None:
+            outputs = list(
+                (await db.scalars(select(Output).where(Output.shoot_id == s.id).order_by(Output.position))).all()
+            )
+        outs = _mark_recommended(outputs)
     return ShootOut(
         id=s.id,
         status=s.status,
@@ -279,7 +287,19 @@ async def _moderate_references(refs: list[dict]) -> None:
 def _enqueue_shoot(shoot: Shoot) -> None:
     from app.workers.tasks import run_shoot
 
-    run_shoot.apply_async(args=[str(shoot.id)], queue=shoot.priority)
+    try:
+        run_shoot.apply_async(args=[str(shoot.id)], queue=shoot.priority)
+    except Exception:  # broker hiccup: the shoot and its hold are committed; maintenance.sweep re-enqueues it
+        log.warning("could not enqueue shoot %s", shoot.id, exc_info=True)
+
+
+def _enqueue_redo(output_id: uuid.UUID) -> None:
+    from app.workers.tasks import regenerate_output
+
+    try:
+        regenerate_output.apply_async(args=[str(output_id)], queue="realtime")
+    except Exception:  # broker hiccup: the redo is committed; maintenance.sweep re-enqueues it
+        log.warning("could not enqueue redo for %s", output_id, exc_info=True)
 
 
 @router.get("/look-options")
@@ -399,13 +419,21 @@ async def list_shoots(
     user: CurrentUser = Depends(current_user),
     db: AsyncSession = Depends(get_db),
     before: datetime | None = Query(default=None),
-    limit: int = Query(default=20, le=100),
+    limit: int = Query(default=20, ge=1, le=100),
 ):
     q = select(Shoot).where(Shoot.workspace_id == user.workspace_id)
     if before:
         q = q.where(Shoot.created_at < before)
     rows = (await db.scalars(q.order_by(Shoot.created_at.desc()).limit(limit))).all()
-    return [await shoot_out(db, s) for s in rows]
+    # one query for every shoot's outputs instead of one per shoot
+    by_shoot: dict[uuid.UUID, list[Output]] = {s.id: [] for s in rows}
+    if rows:
+        outputs = await db.scalars(
+            select(Output).where(Output.shoot_id.in_(by_shoot)).order_by(Output.shoot_id, Output.position)
+        )
+        for o in outputs:
+            by_shoot[o.shoot_id].append(o)
+    return [await shoot_out(db, s, outputs=by_shoot[s.id]) for s in rows]
 
 
 @router.get("/shoots/{shoot_id}", response_model=ShootOut)
@@ -617,9 +645,7 @@ async def redo_output(
     ]
     out.status = "pending"
     await db.commit()
-    from app.workers.tasks import regenerate_output
-
-    regenerate_output.apply_async(args=[str(out.id)], queue="realtime")
+    _enqueue_redo(out.id)
     return output_out(out)
 
 

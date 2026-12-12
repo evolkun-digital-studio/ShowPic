@@ -1,6 +1,7 @@
 from functools import lru_cache
 from typing import Literal
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -70,6 +71,17 @@ class Settings(BaseSettings):
     metadata_cleaner_url: str = "http://localhost:5000"
     cleaner_token: str = ""
     ai_label: Literal["iptc", "none"] = "iptc"  # iptc = tag downloads as AI-generated (IPTC DigitalSourceType)
+
+    @model_validator(mode="after")
+    def _require_real_secret(self) -> "Settings":
+        """Outside local/test, a guessable JWT secret lets anyone mint a token for any user: refuse to start."""
+        weak = {"dev-secret-change-me", "change-me-to-a-long-random-string"}
+        if self.environment not in ("local", "test") and (self.jwt_secret in weak or len(self.jwt_secret) < 32):
+            raise ValueError(
+                f"JWT_SECRET must be a random string of at least 32 characters when ENVIRONMENT={self.environment} "
+                '(generate one with: python -c "import secrets; print(secrets.token_urlsafe(48))")'
+            )
+        return self
 
     @property
     def cors_origin_list(self) -> list[str]:

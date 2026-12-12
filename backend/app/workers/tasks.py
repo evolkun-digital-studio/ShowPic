@@ -128,8 +128,29 @@ def sweep():
                            WHERE status='generating' AND updated_at < :cutoff"""),
             {"cutoff": cutoff},
         )
+        # Lost jobs (broker hiccup on enqueue, worker killed before ack): nothing would ever pick these up again.
+        # Re-enqueueing is safe because claim_shoot/claim_output are atomic, so a duplicate task just returns.
+        lost_shoots = db.execute(
+            select(Shoot.id, Shoot.priority).where(Shoot.status == "queued", Shoot.updated_at < cutoff)
+        ).all()
+        lost_redos = db.scalars(
+            select(Output.id)
+            .join(Shoot, Shoot.id == Output.shoot_id)
+            .where(
+                Output.status == "pending",
+                Output.updated_at < cutoff,
+                Shoot.status.in_(("done", "failed")),  # queued/processing shoots generate their own pending images
+                Shoot.finalized_at.is_(None),
+            )
+        ).all()
     for sid in stuck:
         pipeline.fail_shoot(sid, "timed out (no worker heartbeat)")
+    for sid, priority in lost_shoots:
+        log.warning("re-enqueueing shoot %s (queued with no worker pickup)", sid)
+        run_shoot.apply_async(args=[str(sid)], queue=priority)
+    for oid in lost_redos:
+        log.warning("re-enqueueing redo for output %s (pending with no worker pickup)", oid)
+        regenerate_output.apply_async(args=[str(oid)], queue="realtime")
     for oid in cleaning.stuck_outputs():
         enqueue_clean(oid)
     return len(stuck)
