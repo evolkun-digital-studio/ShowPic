@@ -77,6 +77,8 @@ class BrandModel(Base):
     attributes: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
     # Required when references show a real person: record of their consent
     consent_confirmed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Curated house models owned by the system workspace and visible to every workspace (read-only to brands)
+    is_house: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     created_at: Mapped[datetime] = created_at_col()
 

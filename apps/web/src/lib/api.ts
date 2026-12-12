@@ -87,10 +87,7 @@ export type Output = {
   kept: boolean;
   redo_count: number;
   redos_left: number;
-  /** Metadata-free copy of a kept image. Downloads only ever serve this copy. */
-  clean_status: CleanStatus;
-  /** Kept images only: authenticated URL that streams the metadata-free copy. */
-  download_url: string | null;
+  recommended: boolean;
 };
 
 export type CleanStatus = "none" | "cleaning" | "clean" | "failed";

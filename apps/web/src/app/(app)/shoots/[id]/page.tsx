@@ -217,6 +217,11 @@ function OutputCard({ shoot, output: o, onChange }: { shoot: Shoot; output: Outp
           </div>
         )}
         {o.kept && <span className="absolute left-2 top-2 rounded-full bg-ink px-2 py-0.5 text-xs text-white">Kept</span>}
+        {o.recommended && !o.kept && (
+          <span className="absolute right-2 top-2 rounded-full bg-amber-500 px-2 py-0.5 text-xs font-medium text-white">
+            ★ Best shot
+          </span>
+        )}
       </div>
       <div className="space-y-3 p-3">
         <div className="flex flex-wrap items-center gap-1.5">

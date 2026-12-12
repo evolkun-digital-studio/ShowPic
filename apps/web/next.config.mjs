@@ -1,7 +1,9 @@
 // Same-origin API: the browser calls /api/..., and the Next.js server forwards it to the FastAPI container.
 // Only port 3000 needs to be reachable, so the app works through tunnels, port forwarding and on other devices.
 // With output "standalone" rewrites are resolved at BUILD time: pass API_INTERNAL_URL as a build arg.
-const API_INTERNAL_URL = process.env.API_INTERNAL_URL || "http://api:8000";
+// Host-run Next.js talks to the API through Docker's published port. The web image
+// overrides this with http://api:8000 at build time (see Dockerfile/Compose).
+const API_INTERNAL_URL = process.env.API_INTERNAL_URL || "http://localhost:8000";
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {

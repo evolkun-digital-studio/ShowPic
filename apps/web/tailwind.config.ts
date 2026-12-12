@@ -1,9 +1,9 @@
-import path from "path";
 import type { Config } from "tailwindcss";
 
 export default {
-  // Absolute so the class scan works whatever directory the dev server starts in.
-  content: [path.join(__dirname, "src/**/*.{ts,tsx}")],
+  // Resolved relative to this file so the class scan works whatever directory the dev server
+  // starts in. (No __dirname: Node loads this .ts file as an ES module, where it is undefined.)
+  content: { relative: true, files: ["./src/**/*.{ts,tsx}"] },
   theme: {
     extend: {
       colors: {
