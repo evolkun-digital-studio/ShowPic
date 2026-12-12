@@ -9,7 +9,7 @@ import pytest
 from app.core.config import settings
 from app.core.errors import AppError
 from app.core.filetokens import make_file_token, read_file_token
-from tests.conftest import api_path, garment_photo, get_url, put_url, signup, upload
+from tests.conftest import api_path, Apparel_photo, get_url, put_url, signup, upload
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -98,7 +98,7 @@ async def test_put_wrong_content_type_is_415(client):
 
 async def test_get_returns_exact_uploaded_bytes(client):
     h = await signup(client, f"files-{uuid.uuid4().hex[:6]}@example.com")
-    data = garment_photo()
+    data = Apparel_photo()
     key = await upload(client, h, data)
 
     from app.core import storage
@@ -110,11 +110,11 @@ async def test_get_returns_exact_uploaded_bytes(client):
     assert r.headers["cache-control"] == "private, max-age=600"
 
 
-async def test_garment_image_urls_are_served(client):
+async def test_Apparel_image_urls_are_served(client):
     h = await signup(client, f"files-{uuid.uuid4().hex[:6]}@example.com")
-    key = await upload(client, h, garment_photo())
-    r = await client.post("/v1/garments", headers=h, json={"name": "proxy", "category": "shirt", "source_keys": [key]})
-    g = (await client.get(f"/v1/garments/{r.json()['id']}", headers=h)).json()
+    key = await upload(client, h, Apparel_photo())
+    r = await client.post("/v1/Apparels", headers=h, json={"name": "proxy", "category": "shirt", "source_keys": [key]})
+    g = (await client.get(f"/v1/Apparels/{r.json()['id']}", headers=h)).json()
     for url in (g["image_url"], g["clean_url"]):
         assert url.startswith(settings.public_api_base)
         img = await get_url(client, url)

@@ -1,15 +1,18 @@
 import type { Metadata } from "next";
+import { Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 import { Providers } from "./providers";
 
+const jakarta = Plus_Jakarta_Sans({ subsets: ["latin"], weight: ["400", "500", "600", "700", "800"], variable: "--font-jakarta" });
+
 export const metadata: Metadata = {
   title: "Studio — AI fashion photoshoots",
-  description: "On-model product photos from a single garment shot, with every colour and detail kept.",
+  description: "On-model product photos from a single Apparel shot, with every colour and detail kept.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" className={jakarta.variable}>
       <body className="min-h-screen font-sans">
         <Providers>{children}</Providers>
       </body>

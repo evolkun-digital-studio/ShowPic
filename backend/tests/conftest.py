@@ -60,7 +60,7 @@ async def client():
         yield c
 
 
-def garment_photo(colour=(20, 40, 120), size=(1200, 1600)) -> bytes:
+def Apparel_photo(colour=(20, 40, 120), size=(1200, 1600)) -> bytes:
     """A navy 'shirt' with a white stripe and some texture on a light background."""
     img = Image.new("RGB", size, (240, 240, 238))
     d = ImageDraw.Draw(img)

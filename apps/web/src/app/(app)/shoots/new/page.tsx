@@ -267,7 +267,7 @@ function ReferenceBox({
       <p className="mt-0.5 text-xs text-ink-soft">{disabled && disabledNote ? disabledNote : help}</p>
       <div className="mt-3 flex flex-wrap gap-2">
         {items.map((it) => (
-          <div key={it.id} className="relative h-20 w-16 overflow-hidden rounded-md border border-line bg-paper" title={it.error}>
+          <div key={it.id} className="relative h-20 w-16 overflow-hidden rounded-md border border-line visual-card" title={it.error}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={it.preview} alt="" className={`h-full w-full object-cover ${it.status === "done" ? "" : "opacity-50"}`} />
             {it.status === "uploading" && (
@@ -487,14 +487,14 @@ function NewShootForm() {
   const router = useRouter();
   const qc = useQueryClient();
   const params = useSearchParams();
-  const garments = useQuery({ queryKey: ["garments"], queryFn: api.garments });
+  const Apparels = useQuery({ queryKey: ["Apparels"], queryFn: api.Apparels });
   const presets = useQuery({ queryKey: ["presets"], queryFn: api.presets });
   const models = useQuery({ queryKey: ["brand-models"], queryFn: api.brandModels });
   const credits = useQuery({ queryKey: ["credits"], queryFn: api.credits });
   const lookOptions = useQuery({ queryKey: ["look-options"], queryFn: api.lookOptions, staleTime: Infinity });
 
-  const ready = useMemo(() => garments.data?.filter((g) => g.status === "ready") ?? [], [garments.data]);
-  const [garmentId, setGarmentId] = useState(params.get("garment") ?? "");
+  const ready = useMemo(() => Apparels.data?.filter((g) => g.status === "ready") ?? [], [Apparels.data]);
+  const [ApparelId, setApparelId] = useState(params.get("Apparel") ?? "");
   const [presetId, setPresetId] = useState("");
   const [modelId, setModelId] = useState("");
   const [count, setCount] = useState(4);
@@ -508,7 +508,7 @@ function NewShootForm() {
   // One key per form session: a double-click or a retried request can never create two shoots
   const [idemKey] = useState(newIdempotencyKey);
 
-  const garment = ready.find((g) => g.id === (garmentId || ready[0]?.id));
+  const Apparel = ready.find((g) => g.id === (ApparelId || ready[0]?.id));
   const preset = presets.data?.find((p) => p.id === (presetId || presets.data?.[0]?.id));
   const cost = (preset?.credits_per_image ?? 1) * count;
   const isFlatlay = preset?.kind === "flatlay";
@@ -530,7 +530,7 @@ function NewShootForm() {
     mutationFn: () =>
       api.createShoot(
         {
-          garment_id: garment!.id,
+          Apparel_id: Apparel!.id,
           preset_id: preset!.id,
           brand_model_id: isRef && hasModelRefs ? null : modelId || null,
           num_images: count,
@@ -558,17 +558,17 @@ function NewShootForm() {
       <PageHeader title="New shoot" subtitle="Credits are held now and only charged for images you keep." />
       <div className="grid gap-8 lg:grid-cols-[1fr_320px]">
         <Card className="space-y-6 p-6">
-          <Select label="Garment" value={garment?.id ?? ""} onChange={(e) => setGarmentId(e.target.value)}>
-            {ready.length === 0 && <option value="">No ready garments, upload one first</option>}
+          <Select label="Apparel" value={Apparel?.id ?? ""} onChange={(e) => setApparelId(e.target.value)}>
+            {ready.length === 0 && <option value="">No ready Apparels, upload one first</option>}
             {ready.map((g) => (
               <option key={g.id} value={g.id}>
                 {g.name} {g.confirmed ? "" : "(details not confirmed)"}
               </option>
             ))}
           </Select>
-          {garment && !garment.confirmed && (
+          {Apparel && !Apparel.confirmed && (
             <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
-              Confirm this garment&apos;s colours and must-keep details first for the most accurate results.
+              Confirm this Apparel&apos;s colours and must-keep details first for the most accurate results.
             </p>
           )}
 
@@ -621,7 +621,7 @@ function NewShootForm() {
                   className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink placeholder:text-ink-mute focus:border-ink focus:outline-none"
                 />
                 <div className="mt-1 flex justify-between text-xs text-ink-mute">
-                  <span>Don&apos;t describe the garment, it comes from your photo. Adults only.</span>
+                  <span>Don&apos;t describe the Apparel, it comes from your photo. Adults only.</span>
                   <span>
                     {customPrompt.length}/{MAX_PROMPT}
                   </span>
@@ -639,7 +639,7 @@ function NewShootForm() {
                   ))}
                 </div>
                 <p className="mt-2 text-xs text-ink-mute">
-                  The preset still sets the image shape and credit price. Your text replaces its scene. Garment
+                  The preset still sets the image shape and credit price. Your text replaces its scene. Apparel
                   accuracy rules are still applied.
                 </p>
               </div>
@@ -731,7 +731,7 @@ function NewShootForm() {
             className="w-full"
             loading={create.isPending}
             disabled={
-              !garment ||
+              !Apparel ||
               !preset ||
               !modeOk ||
               (credits.data !== undefined && credits.data.balance < cost)

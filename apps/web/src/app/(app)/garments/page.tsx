@@ -9,11 +9,11 @@ import { api, uploadFiles } from "@/lib/api";
 const CATEGORIES = ["top", "shirt", "tshirt", "dress", "jacket", "coat", "trousers", "jeans", "skirt", "knitwear", "other"];
 const ACCEPT = "image/jpeg,image/png,image/webp";
 
-export default function GarmentsPage() {
+export default function ApparelsPage() {
   const qc = useQueryClient();
-  const garments = useQuery({
-    queryKey: ["garments"],
-    queryFn: api.garments,
+  const Apparels = useQuery({
+    queryKey: ["Apparels"],
+    queryFn: api.Apparels,
     refetchInterval: (q) => (q.state.data?.some((g) => g.status === "analysing") ? 2000 : false),
   });
   const [files, setFiles] = useState<File[]>([]);
@@ -23,22 +23,22 @@ export default function GarmentsPage() {
   const create = useMutation({
     mutationFn: async (f: FormData) => {
       const keys = await uploadFiles(files, setProgress);
-      return api.createGarment({ name: String(f.get("name")), category: String(f.get("category")), source_keys: keys });
+      return api.createApparel({ name: String(f.get("name")), category: String(f.get("category")), source_keys: keys });
     },
     onSuccess: () => {
       setFiles([]);
       setProgress(0);
       formRef.current?.reset();
-      qc.invalidateQueries({ queryKey: ["garments"] });
+      qc.invalidateQueries({ queryKey: ["Apparels"] });
     },
   });
 
   return (
     <>
-      <PageHeader title="Garments" subtitle="Upload a product once, then shoot it in any preset." />
+      <PageHeader title="Apparels" subtitle="Upload a product once, then shoot it in any preset." />
       <div className="grid gap-8 lg:grid-cols-[360px_1fr]">
         <Card className="h-fit p-6">
-          <h2 className="font-medium">Add a garment</h2>
+          <h2 className="font-medium">Add a Apparel</h2>
           <form
             ref={formRef}
             className="mt-4 space-y-4"
@@ -82,12 +82,12 @@ export default function GarmentsPage() {
         </Card>
 
         <div>
-          {garments.data?.length === 0 && <Empty title="No garments yet">Upload your first product on the left.</Empty>}
+          {Apparels.data?.length === 0 && <Empty title="No Apparels yet">Upload your first product on the left.</Empty>}
           <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
-            {garments.data?.map((g) => (
+            {Apparels.data?.map((g) => (
               <Link key={g.id} href={`/garments/${g.id}`}>
                 <Card className="overflow-hidden transition hover:border-ink-mute">
-                  <div className="aspect-[3/4] bg-paper">
+                  <div className="aspect-[3/4] visual-card">
                     {(g.clean_url ?? g.image_url) && (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img src={g.clean_url ?? g.image_url ?? ""} alt={g.name} className="h-full w-full object-cover" />

@@ -10,7 +10,7 @@ const ISSUE_TEXT: Record<string, string> = {
   too_small: "Image is too small (under 400 px). Upload a larger photo.",
   very_blurry: "Image is too blurry to read details.",
   low_resolution: "Image is smaller than 768 px; fine details like logos may be less accurate.",
-  blurry: "Image looks blurry. Retake with the garment in focus.",
+  blurry: "Image looks blurry. Retake with the Apparel in focus.",
   too_dark: "Image is too dark.",
   too_bright: "Image is overexposed.",
   clipped_exposure: "Large areas are pure black or white; details may be lost.",
@@ -18,25 +18,25 @@ const ISSUE_TEXT: Record<string, string> = {
   unreadable_image: "This file could not be read as an image.",
 };
 
-export default function GarmentDetail({ params }: { params: Promise<{ id: string }> }) {
+export default function ApparelDetail({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const qc = useQueryClient();
-  const garment = useQuery({
-    queryKey: ["garment", id],
-    queryFn: () => api.garment(id),
+  const Apparel = useQuery({
+    queryKey: ["Apparel", id],
+    queryFn: () => api.Apparel(id),
     refetchInterval: (q) => (q.state.data?.status === "analysing" ? 1500 : false),
   });
-  const g = garment.data;
+  const g = Apparel.data;
   const [mustKeep, setMustKeep] = useState<string[]>([]);
   const [draft, setDraft] = useState("");
 
   useEffect(() => {
-    if (g?.garment_json.confirmed?.must_keep) setMustKeep(g.garment_json.confirmed.must_keep);
-  }, [g?.garment_json.confirmed?.must_keep]);
+    if (g?.Apparel_json.confirmed?.must_keep) setMustKeep(g.Apparel_json.confirmed.must_keep);
+  }, [g?.Apparel_json.confirmed?.must_keep]);
 
   const confirm = useMutation({
     mutationFn: (f: FormData) =>
-      api.confirmGarment(id, {
+      api.confirmApparel(id, {
         colour_names: String(f.get("colours") || "").split(",").map((s) => s.trim()).filter(Boolean),
         material: String(f.get("material") || "") || undefined,
         pattern: String(f.get("pattern") || "") || undefined,
@@ -44,22 +44,22 @@ export default function GarmentDetail({ params }: { params: Promise<{ id: string
         notes: String(f.get("notes") || "") || undefined,
       }),
     onSuccess: (data) => {
-      qc.setQueryData(["garment", id], data);
-      qc.invalidateQueries({ queryKey: ["garments"] });
+      qc.setQueryData(["Apparel", id], data);
+      qc.invalidateQueries({ queryKey: ["Apparels"] });
     },
   });
 
   const reanalyse = useMutation({
     mutationFn: () => api.reanalyse(id),
     onSuccess: (data) => {
-      qc.setQueryData(["garment", id], data);
-      qc.invalidateQueries({ queryKey: ["garment", id] });
-      qc.invalidateQueries({ queryKey: ["garments"] });
+      qc.setQueryData(["Apparel", id], data);
+      qc.invalidateQueries({ queryKey: ["Apparel", id] });
+      qc.invalidateQueries({ queryKey: ["Apparels"] });
     },
   });
 
   if (!g) return null;
-  const c = g.garment_json.confirmed ?? {};
+  const c = g.Apparel_json.confirmed ?? {};
   const issues = g.input_quality.issues ?? [];
   const warnings = g.input_quality.warnings ?? [];
 
@@ -70,8 +70,8 @@ export default function GarmentDetail({ params }: { params: Promise<{ id: string
         subtitle={`${g.category} · added ${new Date(g.created_at).toLocaleDateString()}`}
         action={
           g.status === "ready" && (
-            <Link href={`/shoots/new?garment=${g.id}`}>
-              <Button>New shoot with this garment</Button>
+            <Link href={`/shoots/new?Apparel=${g.id}`}>
+              <Button>New shoot with this Apparel</Button>
             </Link>
           )
         }
@@ -88,7 +88,7 @@ export default function GarmentDetail({ params }: { params: Promise<{ id: string
               <h2 className="font-medium">Input check</h2>
               <Badge tone={statusTone(g.status)}>{g.status}</Badge>
             </div>
-            {g.status === "analysing" && <p className="mt-3 text-sm text-ink-soft">Reading the garment…</p>}
+            {g.status === "analysing" && <p className="mt-3 text-sm text-ink-soft">Reading the Apparel…</p>}
             {issues.length > 0 && (
               <ul className="mt-3 space-y-1 text-sm text-red-700">
                 {issues.map((i) => (
@@ -117,10 +117,10 @@ export default function GarmentDetail({ params }: { params: Promise<{ id: string
                 <ErrorNote error={reanalyse.error} />
               </div>
             )}
-            {g.garment_json.colours && (
+            {g.Apparel_json.colours && (
               <div className="mt-4 flex items-center gap-3">
                 <span className="text-sm text-ink-soft">Colours we read:</span>
-                {g.garment_json.colours.map((col) => (
+                {g.Apparel_json.colours.map((col) => (
                   <span key={col.hex} className="flex items-center gap-1.5 text-xs text-ink-soft">
                     <span className="h-5 w-5 rounded-full border border-line" style={{ background: col.hex }} />
                     {col.hex}

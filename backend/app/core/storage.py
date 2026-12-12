@@ -90,3 +90,16 @@ def delete_prefix(prefix: str) -> None:
         objs = [{"Key": o["Key"]} for o in page.get("Contents", [])]
         if objs:
             internal.delete_objects(Bucket=settings.s3_bucket, Delete={"Objects": objs})
+
+
+def list_keys(prefix: str) -> list[tuple[str, float]]:
+    """(key, last-modified timestamp) for every object under prefix."""
+    out: list[tuple[str, float]] = []
+    paginator = internal.get_paginator("list_objects_v2")
+    for page in paginator.paginate(Bucket=settings.s3_bucket, Prefix=prefix):
+        out += [(o["Key"], o["LastModified"].timestamp()) for o in page.get("Contents", [])]
+    return out
+
+
+def delete_key(key: str) -> None:
+    internal.delete_object(Bucket=settings.s3_bucket, Key=key)

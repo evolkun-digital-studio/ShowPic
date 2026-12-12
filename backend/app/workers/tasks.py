@@ -7,7 +7,7 @@ from sqlalchemy import select, text
 from app.ai.providers.base import PermanentProviderError, ProviderError
 from app.core import storage
 from app.core.config import settings
-from app.db.models import Garment, Output, Shoot
+from app.db.models import Apparel, Output, Shoot
 from app.db.session import sync_session
 from app.modules.credits import ledger
 from app.workers import pipeline
@@ -17,10 +17,10 @@ log = logging.getLogger("tasks")
 MAX_RETRIES = 3
 
 
-@app.task(name="garments.analyse", bind=True, max_retries=MAX_RETRIES)
-def analyse_garment(self, garment_id: str):
+@app.task(name="Apparels.analyse", bind=True, max_retries=MAX_RETRIES)
+def analyse_Apparel(self, Apparel_id: str):
     try:
-        pipeline.analyse_garment(uuid.UUID(garment_id))
+        pipeline.analyse_Apparel(uuid.UUID(Apparel_id))
     except ProviderError as exc:
         raise self.retry(exc=exc, countdown=2**self.request.retries * 5) from exc
 
@@ -165,8 +165,8 @@ def cleanup_uploads(days: int = 30):
     """Raw uploads are deleted after 30 days; the re-encoded clean copy stays for redos and audits."""
     cutoff = datetime.now(UTC) - timedelta(days=days)
     with sync_session() as db:
-        garments = db.scalars(select(Garment).where(Garment.created_at < cutoff, Garment.clean_key.is_not(None))).all()
-        for g in garments:
+        Apparels = db.scalars(select(Apparel).where(Apparel.created_at < cutoff, Apparel.clean_key.is_not(None))).all()
+        for g in Apparels:
             raw = [k for k in g.source_keys if not k.endswith("-clean.png")]
             for key in raw:
                 try:

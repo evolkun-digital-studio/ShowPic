@@ -17,7 +17,7 @@ from app.core.config import settings
 from app.core.errors import AppError, not_found
 from app.core.redis import async_redis, rate_limit, shoot_channel
 from app.core.security import CurrentUser, current_user, current_user_sse
-from app.db.models import BrandModel, Garment, Output, Preset, ProviderCall, Shoot
+from app.db.models import BrandModel, Apparel, Output, Preset, ProviderCall, Shoot
 from app.db.session import get_db
 from app.modules.credits import ledger
 
@@ -57,7 +57,7 @@ class ReferenceOut(BaseModel):
 
 
 class ShootIn(BaseModel):
-    garment_id: uuid.UUID
+    Apparel_id: uuid.UUID
     preset_id: uuid.UUID
     brand_model_id: uuid.UUID | None = None
     num_images: int = Field(default=4, ge=1)
@@ -90,7 +90,7 @@ class OutputOut(BaseModel):
 class ShootOut(BaseModel):
     id: uuid.UUID
     status: str
-    garment_id: uuid.UUID
+    Apparel_id: uuid.UUID
     preset_id: uuid.UUID
     preset_name: str | None
     brand_model_id: uuid.UUID | None
@@ -132,7 +132,7 @@ async def shoot_out(db: AsyncSession, s: Shoot, with_outputs: bool = True) -> Sh
     return ShootOut(
         id=s.id,
         status=s.status,
-        garment_id=s.garment_id,
+        Apparel_id=s.Apparel_id,
         preset_id=s.preset_id,
         preset_name=s.preset_snapshot.get("name"),
         brand_model_id=s.brand_model_id,
@@ -274,11 +274,11 @@ async def create_shoot(
         raise AppError("too_many_images", f"Max {settings.max_images_per_shoot} images per shoot")
     await _check_spend_cap(db)
 
-    garment = await db.get(Garment, body.garment_id)
-    if not garment or garment.workspace_id != user.workspace_id:
-        raise not_found("Garment")
-    if garment.status != "ready":
-        raise AppError("garment_not_ready", "Garment is not ready (still analysing or rejected)", 409)
+    apparel = await db.get(Apparel, body.Apparel_id)
+    if not apparel or apparel.workspace_id != user.workspace_id:
+        raise not_found("Apparel")
+    if apparel.status != "ready":
+        raise AppError("Apparel_not_ready", "Apparel is not ready (still analysing or rejected)", 409)
     preset = await db.get(Preset, body.preset_id)
     if not preset or not preset.active:
         raise not_found("Preset")
@@ -310,7 +310,7 @@ async def create_shoot(
     cost = body.num_images * preset.credits_per_image
     shoot = Shoot(
         workspace_id=user.workspace_id,
-        garment_id=garment.id,
+        Apparel_id=apparel.id,
         preset_id=preset.id,
         brand_model_id=body.brand_model_id,
         preset_snapshot={
