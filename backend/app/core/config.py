@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     jwt_secret: str = "dev-secret-change-me"
     jwt_expiry_minutes: int = 60 * 24
     cors_origins: str = "http://localhost:3000"
+    site_admin_user_ids: str = ""  # comma-separated user UUIDs allowed to edit public site content
 
     database_url: str = "postgresql+asyncpg://studio:studio@localhost:5432/studio"
     sync_database_url: str = "postgresql+psycopg://studio:studio@localhost:5432/studio"
@@ -43,13 +44,17 @@ class Settings(BaseSettings):
     image_quality: str = "high"
     provider_timeout_seconds: int = 300
 
+    # Fixed workspace that owns the curated house models (created by migration 0005). Its uploads live under
+    # ws/<this id>/... like any workspace, so storage keys and the brand_models FK stay valid.
+    system_workspace_id: str = "00000000-0000-0000-0000-000000000001"
+
     signup_free_credits: int = 20
     max_free_redos_per_output: int = 2
     max_images_per_shoot: int = 8
     daily_ai_spend_cap_usd: float = 50.0
     shoot_rate_limit_per_minute: int = 10
 
-    # Garment input checks: below *_hard the upload is rejected, below *_warn it is accepted with a warning
+    # Apparel input checks: below *_hard the upload is rejected, below *_warn it is accepted with a warning
     input_min_side_hard: int = 400  # px on the short side
     input_min_side_warn: int = 768
     input_blur_hard: float = 12.0  # variance of Laplacian

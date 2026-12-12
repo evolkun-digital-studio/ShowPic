@@ -3,12 +3,12 @@
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { api, type Me } from "@/lib/api";
+import { API_URL, api, tokenStore, type Me } from "@/lib/api";
 import { useLogout } from "@/lib/auth";
 
 const NAV = [
   { href: "/dashboard", label: "Shoots" },
-  { href: "/garments", label: "Garments" },
+  { href: "/garments", label: "Apparels" },
   { href: "/brand-models", label: "Brand models" },
   { href: "/credits", label: "Credits" },
 ];
@@ -17,9 +17,13 @@ export function AppShell({ me, children }: { me: Me; children: React.ReactNode }
   const path = usePathname();
   const logout = useLogout();
   const credits = useQuery({ queryKey: ["credits"], queryFn: api.credits, refetchInterval: 15_000 });
+  const siteAdmin = useQuery({ queryKey: ["site-admin", me.user_id], queryFn: async () => {
+    const response = await fetch(`${API_URL}/v1/admin/homepage/hero`, { headers: { Authorization: `Bearer ${tokenStore.get() ?? ""}` } });
+    return response.ok;
+  }, retry: false });
   return (
     <div className="min-h-screen">
-      <header className="sticky top-0 z-10 border-b border-line bg-white/90 backdrop-blur">
+      <header className="sticky top-0 z-10 border-b border-line bg-[#F8FAFC]/90 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-6xl items-center gap-6 px-6">
           <Link href="/dashboard" className="font-display text-xl tracking-tight">
             Studio
@@ -36,6 +40,7 @@ export function AppShell({ me, children }: { me: Me; children: React.ReactNode }
                 {n.label}
               </Link>
             ))}
+            {siteAdmin.data && <Link href="/admin/homepage" className="rounded-md px-3 py-1.5 text-sm text-ink-soft hover:text-ink">Homepage</Link>}
           </nav>
           <div className="ml-auto flex items-center gap-4 text-sm">
             <Link href="/credits" className="rounded-full bg-accent-soft px-3 py-1 font-medium text-accent">

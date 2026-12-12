@@ -1,5 +1,6 @@
 node_modules/
 .next/
+.next-dev/
 .env
 __pycache__/
 *.pyc
@@ -8,3 +9,4 @@ __pycache__/
 .ruff_cache/
 apps/web/tsconfig.tsbuildinfo
 apps/web/.next-dev/
+.env*.local

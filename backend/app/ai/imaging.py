@@ -1,7 +1,7 @@
-"""Deterministic image analysis used for input checks, garment reading and QA.
+"""Deterministic image analysis used for input checks, Apparel reading and QA.
 
 These are dependency-light baselines (Pillow + numpy). They are deliberately simple and swappable:
-replace garment_mask() with a segmentation model and signature() with a learned embedding (DINOv2/CLIP)
+replace Apparel_mask() with a segmentation model and signature() with a learned embedding (DINOv2/CLIP)
 when you have GPU budget. Everything downstream only depends on these function signatures.
 """
 
@@ -84,7 +84,7 @@ def input_quality(img: Image.Image) -> dict:
     }
 
 
-def garment_mask(img: Image.Image) -> np.ndarray:
+def Apparel_mask(img: Image.Image) -> np.ndarray:
     """Baseline segmentation: pixels that differ from the border (background) colour.
     Works for product shots on plain backgrounds; swap for a segmentation model for lifestyle outputs."""
     arr = np.asarray(img.resize((256, int(256 * img.height / img.width))), dtype=np.float32)
@@ -100,7 +100,7 @@ def garment_mask(img: Image.Image) -> np.ndarray:
 
 
 def _masked_pixels(img: Image.Image, mask: np.ndarray | None = None) -> np.ndarray:
-    mask = garment_mask(img) if mask is None else mask
+    mask = Apparel_mask(img) if mask is None else mask
     arr = np.asarray(img.resize((mask.shape[1], mask.shape[0])), dtype=np.float32)
     return arr[mask]
 
@@ -122,7 +122,7 @@ def dominant_colours(img: Image.Image, k: int = 3, mask: np.ndarray | None = Non
 
 
 def signature(img: Image.Image) -> list[float]:
-    """64-dim normalised colour histogram of the garment region (stored in pgvector)."""
+    """64-dim normalised colour histogram of the Apparel region (stored in pgvector)."""
     px = _masked_pixels(img)
     bins = (px // (256 / SIGNATURE_BINS)).astype(int).clip(0, SIGNATURE_BINS - 1)
     idx = bins[:, 0] * SIGNATURE_BINS**2 + bins[:, 1] * SIGNATURE_BINS + bins[:, 2]
@@ -132,8 +132,8 @@ def signature(img: Image.Image) -> list[float]:
 
 
 def ab_signature(img: Image.Image, mask: np.ndarray | None = None) -> list[float]:
-    """64-dim normalised histogram of the garment region on a*b* only (hue/chroma, no lightness), so the same
-    garment under brighter or darker scene light gives a similar signature. Soft (bilinear) binning: neutral
+    """64-dim normalised histogram of the Apparel region on a*b* only (hue/chroma, no lightness), so the same
+    Apparel under brighter or darker scene light gives a similar signature. Soft (bilinear) binning: neutral
     colours sit on the a=0/b=0 bin edge and would otherwise flip between bins."""
     px = _masked_pixels(img, mask)
     hist = np.zeros((AB_BINS, AB_BINS), dtype=np.float64)
@@ -182,7 +182,7 @@ def cosine(a, b) -> float:
     return float(a @ b / denom) if denom else 0.0
 
 
-# ---------------------------------------------------------------- output garment segmentation (worker only)
+# ---------------------------------------------------------------- output Apparel segmentation (worker only)
 # Generated images have real scenes behind the model, so the border-colour baseline above would measure the
 # whole street. rembg's u2net_cloth_seg model separates upper-body, lower-body and full-body clothing.
 # The model file is baked into the image at build time (U2NET_HOME); it is never downloaded at runtime.
@@ -220,9 +220,9 @@ def _cloth_seg_session():
     return _cloth_session
 
 
-def output_garment_mask(img: Image.Image, category: str | None) -> tuple[np.ndarray, str]:
-    """Clothing mask of a GENERATED image for the garment's category, at the same 256-px width as
-    garment_mask(). Returns (mask, source) where source is "cloth_seg" or "fallback".
+def output_Apparel_mask(img: Image.Image, category: str | None) -> tuple[np.ndarray, str]:
+    """Clothing mask of a GENERATED image for the Apparel's category, at the same 256-px width as
+    Apparel_mask(). Returns (mask, source) where source is "cloth_seg" or "fallback".
     Plain sync code: called from the Celery worker only."""
     region = CATEGORY_REGION.get(category or "other", "upper")
     try:
@@ -233,4 +233,4 @@ def output_garment_mask(img: Image.Image, category: str | None) -> tuple[np.ndar
             return mask, "cloth_seg"
     except Exception:  # model missing or broken: never fail QA because of it
         log.exception("cloth segmentation failed; using the baseline mask")
-    return garment_mask(img), "fallback"
+    return Apparel_mask(img), "fallback"

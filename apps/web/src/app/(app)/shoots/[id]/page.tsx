@@ -183,7 +183,7 @@ function OutputCard({ shoot, output: o, onChange }: { shoot: Shoot; output: Outp
 
   return (
     <Card className={`overflow-hidden ${o.kept ? "ring-2 ring-ink" : ""}`}>
-      <div className="relative aspect-[2/3] bg-paper">
+      <div className="relative aspect-[2/3] visual-card">
         {o.image_url && !generating && (
           <a href={o.image_url} target="_blank" rel="noreferrer">
             {/* eslint-disable-next-line @next/next/no-img-element */}

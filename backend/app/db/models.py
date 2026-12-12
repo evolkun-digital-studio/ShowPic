@@ -77,6 +77,8 @@ class BrandModel(Base):
     attributes: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
     # Required when references show a real person: record of their consent
     consent_confirmed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Curated house models owned by the system workspace and visible to every workspace (read-only to brands)
+    is_house: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     created_at: Mapped[datetime] = created_at_col()
 
@@ -96,7 +98,7 @@ class Preset(Base):
     created_at: Mapped[datetime] = created_at_col()
 
 
-class Garment(Base):
+class Apparel(Base):
     __tablename__ = "garments"
     __table_args__ = (
         Index("ix_garments_ws_created", "workspace_id", "created_at"),
@@ -114,7 +116,7 @@ class Garment(Base):
     # source_keys: front first, then back / detail shots
     source_keys: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
     clean_key: Mapped[str | None] = mapped_column(String(500))
-    garment_json: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    Apparel_json: Mapped[dict] = mapped_column("garment_json", JSONB, default=dict, nullable=False)
     # The brand confirms what we read; confirmed attributes become must-keep constraints
     confirmed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     status: Mapped[str] = mapped_column(
@@ -134,7 +136,7 @@ class Shoot(Base):
     )
     id: Mapped[uuid.UUID] = uuid_pk()
     workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
-    garment_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("garments.id", ondelete="CASCADE"), nullable=False)
+    Apparel_id: Mapped[uuid.UUID] = mapped_column("garment_id", ForeignKey("garments.id", ondelete="CASCADE"), nullable=False)
     brand_model_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("brand_models.id", ondelete="SET NULL"))
     preset_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("presets.id"), nullable=False)
     # Snapshot of the preset at creation, so later preset edits never change a running shoot

@@ -91,11 +91,11 @@ export default function BrandModelsPage() {
           {models.data?.length === 0 && <Empty title="No brand models yet">Shoots will use a different adult model each time.</Empty>}
           <div className="grid gap-4 sm:grid-cols-2">
             {models.data?.map((m) => (
-              <Card key={m.id} className="p-4">
+              <Card key={m.id} className="visual-card p-4">
                 <div className="flex gap-2">
                   {m.reference_urls.slice(0, 3).map((u) => (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img key={u} src={u} alt="" className="h-20 w-16 rounded object-cover" />
+                    <img key={u} src={u} alt="" className="h-20 w-16 rounded visual-frosted object-cover" />
                   ))}
                 </div>
                 <p className="mt-3 font-medium">{m.name}</p>

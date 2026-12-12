@@ -4,25 +4,69 @@ Phase-1 web app from the system design (v1.0, with the accuracy and reliability 
 Next.js front end, FastAPI back end, PostgreSQL + pgvector, Redis, Celery workers, S3-compatible storage.
 Everything runs in Docker.
 
-## Run it
+## Start the servers (frontend + backend)
+
+Everything — the **backend** (FastAPI API, Celery worker, Celery beat) and the **frontend** (Next.js web
+app) — runs with one command via Docker Compose. You only need Docker Desktop; Node and Python are **not**
+required on your machine because each service runs in its own container.
 
 ```bash
-cp .env.example .env          # leave OPENAI_API_KEY empty to use the free mock provider
-docker compose up --build
+cp .env.example .env          # first time only; leave OPENAI_API_KEY empty to use the free mock provider
+docker compose up --build     # add -d to run detached (in the background)
 ```
 
-| What | URL |
-|---|---|
-| Web app | http://localhost:3000 |
-| API docs (Swagger) | http://localhost:8000/docs |
-| Storage console (images) | http://localhost:9001 (minioadmin / minioadmin) |
-| Postgres | localhost:5432 (studio / studio) |
+The first run builds the images and can take a few minutes. On later runs drop `--build` for a faster start:
 
-Sign up, upload a garment photo, confirm its details, start a shoot, then keep or redo images.
+```bash
+docker compose up             # start again
+docker compose up -d          # start in the background
+docker compose down           # stop everything (add -v to also wipe the database + storage)
+docker compose logs -f        # follow logs (or: docker compose logs -f api web worker)
+```
+
+Compose brings up the services in order: `db` → `redis` → `minio` → `migrate` (runs migrations, seeds
+presets, creates the storage bucket, then exits) → `api` → `worker` + `beat` → `web`. The web container
+waits until the API is healthy, so `http://localhost:3000` is ready once startup finishes.
+
+| What | URL / address | Login |
+|---|---|---|
+| **Frontend** — Web app | http://localhost:3000 | — |
+| **Backend** — API docs (Swagger) | http://localhost:8000/docs | — |
+| Backend — health check | http://localhost:8000/healthz | — |
+| Storage console (images) | http://localhost:9001 | minioadmin / minioadmin |
+| Postgres | localhost:5433 | studio / studio |
+| Redis | localhost:6380 | — |
+
+The browser only needs port **3000**: the Next.js server proxies `/api/*` to the API container, so the
+frontend and backend share one origin. Ports 8000/9000/9001/5433/6380 are published for local debugging only.
+
+Sign up, upload a Apparel photo, confirm its details, start a shoot, then keep or redo images.
 New accounts get 20 credits; the Credits page has an "Add 50 test credits" button in development.
+
+### Homepage hero images
+
+Sign in and find your user ID in the authenticated `GET /api/v1/auth/me` response (or the `/v1/auth/me` API endpoint). Add it to `SITE_ADMIN_USER_IDS` in `.env` (comma-separated for multiple administrators) and restart the API. Visit `/admin/homepage` while signed in to upload or replace the apparel, AI model and final result photos. Only the configured account IDs can make changes; workspace admin roles do not grant site-wide access. JPEG, PNG and WebP images are supported, up to `MAX_UPLOAD_BYTES` (20 MB by default). Until you upload an image, the bundled example remains visible.
+
+Images are stored in the configured S3-compatible bucket under `site/homepage/hero/` and served by the API, so the bucket need not be public. Configure the backend S3 endpoint, bucket and credentials for Cloudflare R2 in production. The local Compose file overrides the endpoints to use MinIO; use production deployment settings without those overrides for R2. No storage credentials are exposed to the browser.
 
 To use real image generation, put your key in `.env` (`OPENAI_API_KEY=...`) and restart `api` and `worker`.
 Model names, size and quality are set in `.env`; verify prices in `backend/app/ai/providers/openai_provider.py`.
+
+### Optional: run the frontend locally with hot reload
+
+The `api`/`worker`/`beat` containers already mount `backend/app`, so **backend** code changes reload
+automatically (uvicorn `--reload`). To iterate on the **frontend** with Next.js hot reload instead of
+rebuilding the `web` image, run it on your host against the dockerized backend:
+
+```bash
+docker compose up -d                               # backend + infra (you can leave out `web`)
+cd apps/web
+npm install
+API_INTERNAL_URL=http://localhost:8000 npm run dev # Next.js dev server on http://localhost:3000
+```
+
+`API_INTERNAL_URL` points the Next.js `/api` rewrite at the API published on your host (port 8000). On
+Windows PowerShell set it first: `$env:API_INTERNAL_URL="http://localhost:8000"; npm run dev`.
 
 ## What runs where
 
@@ -32,7 +76,7 @@ backend/app
   main.py           FastAPI app, CORS, request IDs, /healthz
   core/             config, auth (JWT), errors, Redis (rate limits, pub/sub), S3 storage
   db/               SQLAlchemy 2 models (pgvector columns), async + sync engines
-  modules/          auth, garments+uploads, presets, brand_models, shoots, credits (ledger), admin metrics
+  modules/          auth, Apparels+uploads, presets, brand_models, shoots, credits (ledger), admin metrics
   ai/               model router, providers (mock, OpenAI), prompts, imaging, QA scoring
   workers/          Celery app, tasks, pipeline (claims, checkpoints, sweeper)
   scripts/seed.py   starter presets (upsert, safe on every deploy)
@@ -99,8 +143,8 @@ curl -H "Authorization: Bearer $TOKEN" localhost:8000/v1/admin/metrics       # c
 - **Stripe** checkout, portal and verified webhooks (the ledger already has a `purchase` type).
 - **Supabase Auth**: swap `core/security.py` to verify Supabase JWTs via JWKS; move the web token to httpOnly cookies.
 - **Row-level security** policies: only effective if the API sets per-request JWT claims; see the design review.
-- **Better accuracy models**: segmentation (replace `imaging.garment_mask`), learned embeddings for print/logo/face
-  checks, virtual try-on provider for logo- and print-heavy garments, colour correction inside the garment mask.
+- **Better accuracy models**: segmentation (replace `imaging.Apparel_mask`), learned embeddings for print/logo/face
+  checks, virtual try-on provider for logo- and print-heavy Apparels, colour correction inside the Apparel mask.
 - **Exports** (Shopify sizes, zips), preview images, Batch API route, mobile app (phase 2).
 - **Production storage**: set `S3_ENDPOINT_*`, keys and bucket to Cloudflare R2; images are already served by pre-signed URL.
 
@@ -115,70 +159,8 @@ MinIO Inc. removed `minio/minio` and `minio/mc` from Docker Hub in October 2025.
 `minio` service image and the `S3_*` settings.
 # ShowPic
 
-## Starting the app on Windows
+### Homepage photography
 
-First, open Docker Desktop and wait until the Docker engine is running. Then run these commands in PowerShell:
+Homepage image slots are configured in `apps/web/src/config/homepage-images.ts`. Each slot has its own ID, source, alt text, fallback, aspect ratio, fit and position. Sources may be local paths, public HTTP(S) URLs, or object keys. The default keys follow `homepage/<slot-id>.webp`; the bundled illustrative AI-generated photographs are used until each replacement photograph is available. When a primary image fails to load, the local fallback is shown.
 
-```powershell
-cd C:\evol\ShowPic
-
-# Only needed when .env does not exist
-Copy-Item .env.example .env
-
-docker compose up --build
-```
-
-Open the services at:
-
-- Web app: http://localhost:3000
-- API documentation: http://localhost:8000/docs
-- MinIO console: http://localhost:9001
-
-Press `Ctrl+C` to stop the foreground process. To run the stack in the background instead:
-
-```powershell
-docker compose up --build -d
-```
-
-Stop the background stack with:
-
-```powershell
-docker compose down
-```
-
-## Frontend sometimes shows old code
-
-The Docker frontend is a compiled production build. The frontend source directory is not mounted into the running
-container, so editing a frontend file does not update that container automatically.
-
-After changing frontend code, rebuild and recreate the web container:
-
-```powershell
-docker compose up -d --build --force-recreate web
-```
-
-If the old frontend still appears, force a clean frontend build:
-
-```powershell
-docker compose build --no-cache web
-docker compose up -d --force-recreate web
-```
-
-Then hard-refresh the browser with `Ctrl+Shift+R`. This project does not install a service worker, so an old Docker
-image or container is the most likely cause of stale frontend code.
-
-For faster frontend development with hot reload, start only the backend services in Docker:
-
-```powershell
-docker compose up -d db redis minio migrate api worker beat
-```
-
-Then run Next.js directly:
-
-```powershell
-cd C:\evol\ShowPic\apps\web
-npm install
-npm run dev
-```
-
-Do not start the Docker `web` service at the same time, because both processes use port `3000`.
+For public R2 assets, set `NEXT_PUBLIC_ASSET_BASE_URL` to the public asset domain or path (without credentials) and upload the configured object keys. For Docker Compose, set it in the root `.env` and rebuild the web service with `docker compose up -d --build --no-deps web`. For a local Next.js build, set it in `apps/web/.env.local` before building. Next.js embeds public environment variables at build time, so changing the base URL requires a rebuild. This public homepage asset configuration is independent of the backend's existing private S3-compatible storage and signed URLs for user uploads and generated outputs.

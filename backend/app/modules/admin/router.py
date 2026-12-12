@@ -1,13 +1,114 @@
 """Cost and quality metrics: the numbers the design doc says to measure from week 1."""
 
-from fastapi import APIRouter, Depends
+import io
+import re
+
+from fastapi import APIRouter, Depends, File, UploadFile
+from fastapi.responses import Response
+from PIL import Image, UnidentifiedImageError
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import CurrentUser, require_role
+from app.core.security import current_user
+from app.core.config import settings
+from app.core.errors import AppError
+from app.core import storage
 from app.db.session import get_db
 
 router = APIRouter(prefix="/v1/admin", tags=["admin"])
+public_router = APIRouter(prefix="/v1/homepage", tags=["homepage"])
+HERO_SLOTS = {"apparel", "model", "result"}
+# CMS image slots for the studio screens. Slot names are defined by the front end (src/config/site-images.ts);
+# the API only checks their shape, so new slots need no back-end change.
+SLOT_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+SITE_PREFIX = "site/images/"
+
+
+def site_key(slot: str) -> str:
+    if not SLOT_RE.match(slot):
+        raise AppError("not_found", "Unknown image slot", 404)
+    return f"{SITE_PREFIX}{slot}"
+
+
+async def validated_image(file: UploadFile) -> bytes:
+    if file.content_type not in storage.ALLOWED_TYPES:
+        raise AppError("unsupported_type", "Use a JPEG, PNG or WebP image", 415)
+    data = await file.read(settings.max_upload_bytes + 1)
+    if not data or len(data) > settings.max_upload_bytes:
+        raise AppError("invalid_file", "Image is empty or exceeds the upload limit", 400)
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            if image.format not in {"JPEG", "PNG", "WEBP"} or Image.MIME.get(image.format) != file.content_type:
+                raise ValueError("Image type mismatch")
+            image.verify()
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise AppError("invalid_file", "Please upload a valid image", 400) from exc
+    return data
+
+
+def hero_key(slot: str) -> str:
+    if slot not in HERO_SLOTS:
+        raise AppError("not_found", "Unknown image slot", 404)
+    return f"site/homepage/hero/{slot}"
+
+
+async def site_admin(user: CurrentUser = Depends(current_user)) -> CurrentUser:
+    allowed = {value.strip().lower() for value in settings.site_admin_user_ids.split(",") if value.strip()}
+    if str(user.user_id).lower() not in allowed:
+        raise AppError("forbidden", "Site administrator access required", 403)
+    return user
+
+
+@public_router.get("/hero/{slot}")
+async def hero_image(slot: str):
+    key = hero_key(slot)
+    obj = storage.head(key)
+    if not obj:
+        raise AppError("not_found", "Image not configured", 404)
+    return Response(storage.get_bytes(key), media_type=obj.get("ContentType", "image/webp"), headers={"Cache-Control": "no-store"})
+
+
+@router.get("/homepage/hero")
+async def hero_admin(user: CurrentUser = Depends(site_admin)):
+    return {slot: bool(storage.head(hero_key(slot))) for slot in HERO_SLOTS}
+
+
+@router.put("/homepage/hero/{slot}")
+async def upload_hero(slot: str, file: UploadFile = File(...), user: CurrentUser = Depends(site_admin)):
+    key = hero_key(slot)
+    storage.put_bytes(key, await validated_image(file), file.content_type)
+    return {"ok": True}
+
+
+@public_router.get("/images")
+async def site_images():
+    """Slots that have an uploaded image, with a version for cache-busting: {slot: version}."""
+    return {key[len(SITE_PREFIX):]: int(ts) for key, ts in storage.list_keys(SITE_PREFIX)}
+
+
+@public_router.get("/images/{slot}")
+async def site_image(slot: str):
+    key = site_key(slot)
+    obj = storage.head(key)
+    if not obj:
+        raise AppError("not_found", "Image not configured", 404)
+    # URLs carry ?v=<version>, so a new upload gets a new URL and the old one can be cached.
+    return Response(storage.get_bytes(key), media_type=obj.get("ContentType", "image/webp"), headers={"Cache-Control": "public, max-age=86400"})
+
+
+@router.put("/homepage/images/{slot}")
+async def upload_site_image(slot: str, file: UploadFile = File(...), user: CurrentUser = Depends(site_admin)):
+    key = site_key(slot)
+    storage.put_bytes(key, await validated_image(file), file.content_type)
+    return {"ok": True}
+
+
+@router.delete("/homepage/images/{slot}")
+async def reset_site_image(slot: str, user: CurrentUser = Depends(site_admin)):
+    """Remove the uploaded image so the slot falls back to the bundled example."""
+    storage.delete_key(site_key(slot))
+    return {"ok": True}
 
 
 @router.get("/metrics")
