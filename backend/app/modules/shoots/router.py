@@ -274,10 +274,10 @@ async def create_shoot(
         raise AppError("too_many_images", f"Max {settings.max_images_per_shoot} images per shoot")
     await _check_spend_cap(db)
 
-    Apparel = await db.get(Apparel, body.Apparel_id)
-    if not Apparel or Apparel.workspace_id != user.workspace_id:
+    apparel = await db.get(Apparel, body.Apparel_id)
+    if not apparel or apparel.workspace_id != user.workspace_id:
         raise not_found("Apparel")
-    if Apparel.status != "ready":
+    if apparel.status != "ready":
         raise AppError("Apparel_not_ready", "Apparel is not ready (still analysing or rejected)", 409)
     preset = await db.get(Preset, body.preset_id)
     if not preset or not preset.active:
@@ -310,7 +310,7 @@ async def create_shoot(
     cost = body.num_images * preset.credits_per_image
     shoot = Shoot(
         workspace_id=user.workspace_id,
-        Apparel_id=Apparel.id,
+        Apparel_id=apparel.id,
         preset_id=preset.id,
         brand_model_id=body.brand_model_id,
         preset_snapshot={

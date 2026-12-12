@@ -97,11 +97,11 @@ class Preset(Base):
 
 
 class Apparel(Base):
-    __tablename__ = "Apparels"
+    __tablename__ = "garments"
     __table_args__ = (
-        Index("ix_Apparels_ws_created", "workspace_id", "created_at"),
+        Index("ix_garments_ws_created", "workspace_id", "created_at"),
         Index(
-            "ix_Apparels_signature",
+            "ix_garments_signature",
             "signature",
             postgresql_using="hnsw",
             postgresql_ops={"signature": "vector_cosine_ops"},
@@ -114,7 +114,7 @@ class Apparel(Base):
     # source_keys: front first, then back / detail shots
     source_keys: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
     clean_key: Mapped[str | None] = mapped_column(String(500))
-    Apparel_json: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    Apparel_json: Mapped[dict] = mapped_column("garment_json", JSONB, default=dict, nullable=False)
     # The brand confirms what we read; confirmed attributes become must-keep constraints
     confirmed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     status: Mapped[str] = mapped_column(
@@ -134,7 +134,7 @@ class Shoot(Base):
     )
     id: Mapped[uuid.UUID] = uuid_pk()
     workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
-    Apparel_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("Apparels.id", ondelete="CASCADE"), nullable=False)
+    Apparel_id: Mapped[uuid.UUID] = mapped_column("garment_id", ForeignKey("garments.id", ondelete="CASCADE"), nullable=False)
     brand_model_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("brand_models.id", ondelete="SET NULL"))
     preset_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("presets.id"), nullable=False)
     # Snapshot of the preset at creation, so later preset edits never change a running shoot
