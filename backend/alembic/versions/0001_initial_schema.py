@@ -105,14 +105,14 @@ def upgrade() -> None:
     sa.PrimaryKeyConstraint('id')
     )
     op.create_index('ix_ledger_ws_created', 'credit_ledger', ['workspace_id', 'created_at'], unique=False)
-    op.create_table('Apparels',
+    op.create_table('garments',
     sa.Column('id', sa.UUID(), nullable=False),
     sa.Column('workspace_id', sa.UUID(), nullable=False),
     sa.Column('name', sa.String(length=200), nullable=False),
     sa.Column('category', sa.String(length=50), nullable=False),
     sa.Column('source_keys', postgresql.JSONB(astext_type=sa.Text()), nullable=False),
     sa.Column('clean_key', sa.String(length=500), nullable=True),
-    sa.Column('Apparel_json', postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+    sa.Column('garment_json', postgresql.JSONB(astext_type=sa.Text()), nullable=False),
     sa.Column('confirmed', sa.Boolean(), nullable=False),
     sa.Column('status', sa.String(length=20), nullable=False),
     sa.Column('input_quality', postgresql.JSONB(astext_type=sa.Text()), nullable=False),
@@ -121,7 +121,7 @@ def upgrade() -> None:
     sa.ForeignKeyConstraint(['workspace_id'], ['workspaces.id'], ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id')
     )
-    op.create_index('ix_Apparels_ws_created', 'Apparels', ['workspace_id', 'created_at'], unique=False)
+    op.create_index('ix_garments_ws_created', 'garments', ['workspace_id', 'created_at'], unique=False)
     op.create_table('members',
     sa.Column('id', sa.UUID(), nullable=False),
     sa.Column('workspace_id', sa.UUID(), nullable=False),
@@ -143,7 +143,7 @@ def upgrade() -> None:
     op.create_table('shoots',
     sa.Column('id', sa.UUID(), nullable=False),
     sa.Column('workspace_id', sa.UUID(), nullable=False),
-    sa.Column('Apparel_id', sa.UUID(), nullable=False),
+    sa.Column('garment_id', sa.UUID(), nullable=False),
     sa.Column('brand_model_id', sa.UUID(), nullable=True),
     sa.Column('preset_id', sa.UUID(), nullable=False),
     sa.Column('preset_snapshot', postgresql.JSONB(astext_type=sa.Text()), nullable=False),
@@ -159,7 +159,7 @@ def upgrade() -> None:
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.ForeignKeyConstraint(['brand_model_id'], ['brand_models.id'], ondelete='SET NULL'),
-    sa.ForeignKeyConstraint(['Apparel_id'], ['Apparels.id'], ondelete='CASCADE'),
+    sa.ForeignKeyConstraint(['garment_id'], ['garments.id'], ondelete='CASCADE'),
     sa.ForeignKeyConstraint(['preset_id'], ['presets.id'], ),
     sa.ForeignKeyConstraint(['workspace_id'], ['workspaces.id'], ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id'),
@@ -195,15 +195,15 @@ def upgrade() -> None:
     op.create_index('ix_outputs_shoot', 'outputs', ['shoot_id', 'position'], unique=False)
     # remaining_hold() looks up a shoot's ledger rows
     op.create_index('ix_ledger_ref', 'credit_ledger', ['ref_type', 'ref_id'])
-    # vector similarity search on colour/print signatures (QA, duplicate Apparels, "find similar")
-    op.execute("CREATE INDEX ix_Apparels_signature ON Apparels USING hnsw (signature vector_cosine_ops)")
+    # vector similarity search on colour/print signatures (QA, duplicate garments, "find similar")
+    op.execute("CREATE INDEX ix_garments_signature ON garments USING hnsw (signature vector_cosine_ops)")
     op.execute("CREATE INDEX ix_outputs_signature ON outputs USING hnsw (signature vector_cosine_ops)")
 
 
 def downgrade() -> None:
     op.drop_index('ix_ledger_ref', table_name='credit_ledger')
     op.execute("DROP INDEX IF EXISTS ix_outputs_signature")
-    op.execute("DROP INDEX IF EXISTS ix_Apparels_signature")
+    op.execute("DROP INDEX IF EXISTS ix_garments_signature")
     op.drop_index('ix_outputs_shoot', table_name='outputs')
     op.drop_table('outputs')
     op.drop_index('ix_shoots_ws_created', table_name='shoots')
@@ -211,8 +211,8 @@ def downgrade() -> None:
     op.drop_table('shoots')
     op.drop_table('workspace_balances')
     op.drop_table('members')
-    op.drop_index('ix_Apparels_ws_created', table_name='Apparels')
-    op.drop_table('Apparels')
+    op.drop_index('ix_garments_ws_created', table_name='garments')
+    op.drop_table('garments')
     op.drop_index('ix_ledger_ws_created', table_name='credit_ledger')
     op.drop_table('credit_ledger')
     op.drop_table('brand_models')

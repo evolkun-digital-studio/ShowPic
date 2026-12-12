@@ -85,7 +85,7 @@ export default function ApparelsPage() {
           {Apparels.data?.length === 0 && <Empty title="No Apparels yet">Upload your first product on the left.</Empty>}
           <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
             {Apparels.data?.map((g) => (
-              <Link key={g.id} href={`/Apparels/${g.id}`}>
+              <Link key={g.id} href={`/garments/${g.id}`}>
                 <Card className="overflow-hidden transition hover:border-ink-mute">
                   <div className="aspect-[3/4] visual-card">
                     {(g.clean_url ?? g.image_url) && (

@@ -7,6 +7,7 @@ import { Suspense, useEffect, useState } from "react";
 import { Bookmark, Download, Loader2, Share2, UserRoundPlus } from "lucide-react";
 import { ActionTile, Card, ErrorBox, Img, Pill, StudioShell, btnPrimary, btnSecondary, cx } from "@/components/studio/StudioShell";
 import { ANGLES, POSES, SCENES } from "@/config/studio";
+import { api } from "@/lib/api";
 import { editLook, getShoot, isLookSaved, toggleSavedLook } from "@/lib/studio-api";
 import type { Angle, Pose, Scene } from "@/lib/types";
 
@@ -30,6 +31,7 @@ function Look() {
   const [applyError, setApplyError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [downloading, setDownloading] = useState(false);
 
   const data = shoot.data;
   const current = data?.images.find((i) => i.id === selected) ?? data?.images[0];
@@ -60,6 +62,32 @@ function Look() {
       setApplyError(e instanceof Error ? e.message : "Could not apply the changes.");
     } finally {
       setApplying(false);
+    }
+  }
+
+  /** Real shoots download only the metadata-free copy of a kept image; demo images are plain files. */
+  async function download() {
+    const img = current!;
+    if (img.position === undefined) {
+      const a = document.createElement("a");
+      a.href = img.url;
+      a.download = "";
+      a.click();
+      return;
+    }
+    if (!img.downloadUrl) {
+      setNotice("Keep this image on the shoot page first; downloads are metadata-free copies of kept images.");
+      return;
+    }
+    setDownloading(true);
+    setNotice("Removing metadata...");
+    try {
+      await api.downloadOutput({ download_url: img.downloadUrl, position: img.position });
+      setNotice("Metadata removed - download started.");
+    } catch (e) {
+      setNotice(e instanceof Error ? `${e.message}` : "Cleaning failed - retry.");
+    } finally {
+      setDownloading(false);
     }
   }
 
@@ -142,10 +170,12 @@ function Look() {
           </Card>
 
           <div className="grid grid-cols-4 gap-1 card-glow rounded-[24px] p-2 sm:p-4">
-            <a href={current.url} download className="flex min-h-[44px] flex-col items-center gap-2 rounded-2xl p-2 hover:bg-sp-inset">
-              <span className="inline-flex h-[52px] w-[52px] items-center justify-center rounded-full bg-white on-white text-[#0B0B0D]"><Download size={22} color="#0B0B0D" aria-hidden /></span>
+            <button type="button" onClick={download} disabled={downloading} className="flex min-h-[44px] flex-col items-center gap-2 rounded-2xl p-2 hover:bg-sp-inset disabled:opacity-60">
+              <span className="inline-flex h-[52px] w-[52px] items-center justify-center rounded-full bg-white on-white text-[#0B0B0D]">
+                {downloading ? <Loader2 size={22} color="#0B0B0D" className="animate-spin" aria-hidden /> : <Download size={22} color="#0B0B0D" aria-hidden />}
+              </span>
               <span className="text-[12.5px] text-sp-text3">Download</span>
-            </a>
+            </button>
             <ActionTile icon={Share2} label="Share" onClick={share} />
             <ActionTile
               icon={Bookmark}

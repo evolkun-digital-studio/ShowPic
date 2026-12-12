@@ -87,7 +87,13 @@ export type Output = {
   kept: boolean;
   redo_count: number;
   redos_left: number;
+  /** Metadata-free copy of a kept image. Downloads only ever serve this copy. */
+  clean_status: CleanStatus;
+  /** Kept images only: authenticated URL that streams the metadata-free copy. */
+  download_url: string | null;
 };
+
+export type CleanStatus = "none" | "cleaning" | "clean" | "failed";
 
 export type Shoot = {
   id: string;
@@ -230,8 +236,37 @@ export const api = {
   redo: (shootId: string, outputId: string, reason: RedoReason) =>
     post<Output>(`/v1/shoots/${shootId}/outputs/${outputId}/redo`, { reason }),
   finalize: (shootId: string) => post<Shoot>(`/v1/shoots/${shootId}/finalize`),
+  /** Saves the metadata-free copy of one kept image (the server cleans it first if needed). */
+  downloadOutput: (o: Pick<Output, "download_url" | "position">) => {
+    if (!o.download_url) throw new ApiError(403, "not_kept", "Keep this image to download it");
+    return downloadFile(o.download_url, "GET", `image_${o.position + 1}.png`);
+  },
+  /** Saves a zip of the metadata-free copies of every kept image in the shoot. */
+  downloadKeptZip: (shootId: string) => downloadFile(`${API_URL}/v1/shoots/${shootId}/download-zip`, "POST", "shoot.zip"),
   eventsUrl: (shootId: string) => `${API_URL}/v1/shoots/${shootId}/events?token=${encodeURIComponent(tokenStore.get() ?? "")}`,
 };
+
+/** Authenticated download: fetches with the bearer token, then saves under the server's attachment filename. */
+async function downloadFile(url: string, method: "GET" | "POST", fallbackName: string): Promise<void> {
+  const headers = new Headers();
+  const token = tokenStore.get();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const res = await fetch(url, { method, headers });
+  if (!res.ok) {
+    const err = ((await res.json().catch(() => null)) as ApiErrorBody | null)?.error;
+    if (res.status === 401) tokenStore.clear();
+    throw new ApiError(res.status, err?.code ?? "unknown", err?.message ?? `Download failed (${res.status})`, err?.details);
+  }
+  const name = /filename="?([^";]+)"?/i.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? fallbackName;
+  const href = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = href;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 10_000);
+}
 
 /** Pre-signed direct-to-storage upload. Returns the storage keys to register with the API. */
 export async function uploadFiles(files: File[], onProgress?: (done: number) => void): Promise<string[]> {

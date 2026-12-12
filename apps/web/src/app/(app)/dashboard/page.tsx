@@ -25,7 +25,7 @@ export default function Dashboard() {
       />
       {shoots.data?.length === 0 && (
         <Empty title="No shoots yet">
-          <Link href="/Apparels" className="underline">Upload a Apparel</Link> to start your first shoot.
+          <Link href="/garments" className="underline">Upload a Apparel</Link> to start your first shoot.
         </Empty>
       )}
       <div className="grid gap-4 md:grid-cols-2">

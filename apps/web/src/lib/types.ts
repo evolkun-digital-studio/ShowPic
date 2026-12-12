@@ -24,7 +24,16 @@ export type ShootRequest = {
   tool: ToolId;
 };
 
-export type ShotImage = { id: string; url: string; pose: Pose; angle: Angle; scene: Scene };
+export type ShotImage = {
+  id: string;
+  url: string;
+  pose: Pose;
+  angle: Angle;
+  scene: Scene;
+  /** Real (signed-in) shoots only: position in the shoot, and the metadata-free download URL once the image is kept. */
+  position?: number;
+  downloadUrl?: string | null;
+};
 
 export type ShootStatus = "queued" | "processing" | "done" | "failed";
 

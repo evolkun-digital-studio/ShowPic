@@ -1,5 +1,10 @@
 import asyncio
+import logging
+import os
+import re
+import tempfile
 import uuid
+import zipfile
 from datetime import UTC, datetime
 from typing import Literal
 
@@ -9,10 +14,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
 from app.ai import prompts
 from app.ai.prompts import MAX_CUSTOM_PROMPT, MAX_REFERENCE_NOTE
 from app.core import storage
+from app.core.cleaner import CleanerError
 from app.core.config import settings
 from app.core.errors import AppError, not_found
 from app.core.redis import async_redis, rate_limit, shoot_channel
@@ -20,8 +27,10 @@ from app.core.security import CurrentUser, current_user, current_user_sse
 from app.db.models import BrandModel, Apparel, Output, Preset, ProviderCall, Shoot
 from app.db.session import get_db
 from app.modules.credits import ledger
+from app.modules.shoots import cleaning
 
 router = APIRouter(prefix="/v1", tags=["shoots"])
+log = logging.getLogger("shoots")
 
 RedoReason = Literal["colour", "logo", "print", "fit", "face", "pose", "background", "other"]
 ReferenceRole = Literal["model", "outfit", "pose"]
@@ -85,6 +94,10 @@ class OutputOut(BaseModel):
     kept: bool
     redo_count: int
     redos_left: int
+    # metadata-free copy of a kept image: none | cleaning | clean | failed
+    clean_status: str = "none"
+    # kept images only: authenticated GET that streams the metadata-free copy (never the raw file)
+    download_url: str | None = None
 
 
 class ShootOut(BaseModel):
@@ -107,7 +120,12 @@ class ShootOut(BaseModel):
     outputs: list[OutputOut] = []
 
 
+def _api_url(path: str) -> str:
+    return f"{settings.public_api_base.rstrip('/')}{path}"
+
+
 def output_out(o: Output) -> OutputOut:
+    kept = o.kept_at is not None
     return OutputOut(
         id=o.id,
         position=o.position,
@@ -116,9 +134,11 @@ def output_out(o: Output) -> OutputOut:
         qa_score=float(o.qa_score) if o.qa_score is not None else None,
         qa_details=o.qa_details,
         model=o.model,
-        kept=o.kept_at is not None,
+        kept=kept,
         redo_count=o.redo_count,
         redos_left=max(0, settings.max_free_redos_per_output - o.redo_count),
+        clean_status=o.clean_status or "none",
+        download_url=_api_url(f"/v1/shoots/{o.shoot_id}/outputs/{o.id}/download") if kept else None,
     )
 
 
@@ -274,10 +294,10 @@ async def create_shoot(
         raise AppError("too_many_images", f"Max {settings.max_images_per_shoot} images per shoot")
     await _check_spend_cap(db)
 
-    Apparel = await db.get(Apparel, body.Apparel_id)
-    if not Apparel or Apparel.workspace_id != user.workspace_id:
+    apparel = await db.get(Apparel, body.Apparel_id)
+    if not apparel or apparel.workspace_id != user.workspace_id:
         raise not_found("Apparel")
-    if Apparel.status != "ready":
+    if apparel.status != "ready":
         raise AppError("Apparel_not_ready", "Apparel is not ready (still analysing or rejected)", 409)
     preset = await db.get(Preset, body.preset_id)
     if not preset or not preset.active:
@@ -310,7 +330,7 @@ async def create_shoot(
     cost = body.num_images * preset.credits_per_image
     shoot = Shoot(
         workspace_id=user.workspace_id,
-        Apparel_id=Apparel.id,
+        Apparel_id=apparel.id,
         preset_id=preset.id,
         brand_model_id=body.brand_model_id,
         preset_snapshot={
@@ -447,7 +467,110 @@ async def keep_output(
     await db.run_sync(lambda s: ledger.capture_for_output(s, user.workspace_id, shoot.id, out.id, cost))
     out.kept_at = datetime.now(UTC)
     await db.commit()
+    _enqueue_clean(out.id)  # after the commit, so keeping stays instant; the sweep re-enqueues if this is lost
     return output_out(out)
+
+
+def _enqueue_clean(output_id: uuid.UUID) -> None:
+    from app.workers.tasks import enqueue_clean
+
+    try:
+        enqueue_clean(output_id)
+    except Exception:  # broker hiccup: the keep is committed; maintenance.sweep or the download will clean it
+        log.warning("could not enqueue clean for %s", output_id, exc_info=True)
+
+
+# ---------------------------------------------------------------- downloads (metadata-free copies only)
+def _slug(text_: str | None, fallback: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", (text_ or "").lower()).strip("-")[:60].strip("-")
+    return s or fallback
+
+
+async def _download_base(db: AsyncSession, shoot: Shoot) -> str:
+    apparel = await db.get(Apparel, shoot.Apparel_id)
+    return f"{_slug(apparel.name if apparel else None, 'apparel')}_{_slug(shoot.preset_snapshot.get('slug'), 'shoot')}"
+
+
+async def _clean_key(out: Output) -> str:
+    """The clean copy's key, cleaning synchronously if it is missing. 503 when that fails - no raw fallback."""
+    if out.clean_status == "clean" and out.clean_key:
+        return out.clean_key
+    try:
+        return await asyncio.to_thread(cleaning.clean_now, out.id)
+    except CleanerError as exc:
+        raise AppError(
+            "cleaning_failed", "Could not remove the image's metadata; try again in a moment", 503
+        ) from exc
+
+
+def _attachment(filename: str) -> dict:
+    return {"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "private, no-store"}
+
+
+@router.get("/shoots/{shoot_id}/outputs/{output_id}/download")
+async def download_output(
+    shoot_id: uuid.UUID,
+    output_id: uuid.UUID,
+    user: CurrentUser = Depends(current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Stream the metadata-free copy of a kept image. Never serves the raw generated file."""
+    shoot = await get_shoot(db, user, shoot_id)  # 404 for other workspaces
+    out = await db.scalar(select(Output).where(Output.id == output_id, Output.shoot_id == shoot.id))
+    if not out:
+        raise not_found("Output")
+    if out.kept_at is None:
+        raise AppError("not_kept", "Keep this image to download it", 403)
+    await rate_limit(f"download:{user.workspace_id}", 120)
+    key = await _clean_key(out)
+    obj = await run_in_threadpool(storage.internal.get_object, Bucket=settings.s3_bucket, Key=key)
+    ext = os.path.splitext(key)[1] or ".png"
+    headers = _attachment(f"{await _download_base(db, shoot)}_{out.position + 1}{ext}")
+    if obj.get("ContentLength") is not None:
+        headers["Content-Length"] = str(obj["ContentLength"])
+    return StreamingResponse(
+        obj["Body"].iter_chunks(64 * 1024), media_type=obj.get("ContentType") or "image/png", headers=headers
+    )
+
+
+@router.post("/shoots/{shoot_id}/download-zip")
+async def download_zip(
+    shoot_id: uuid.UUID, user: CurrentUser = Depends(current_user), db: AsyncSession = Depends(get_db)
+):
+    """Zip of the metadata-free copies of every kept image (missing copies are cleaned first)."""
+    shoot = await get_shoot(db, user, shoot_id)
+    kept = (
+        await db.scalars(
+            select(Output).where(Output.shoot_id == shoot.id, Output.kept_at.is_not(None)).order_by(Output.position)
+        )
+    ).all()
+    if not kept:
+        raise AppError("nothing_kept", "Keep at least one image to download", 409)
+    await rate_limit(f"download:{user.workspace_id}", 120)
+    base = await _download_base(db, shoot)
+    keys = [(o.position, await _clean_key(o)) for o in kept]
+
+    def build():
+        buf = tempfile.SpooledTemporaryFile(max_size=32 * 1024 * 1024)
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as zf:  # PNG/JPEG are already compressed
+            for position, key in keys:
+                ext = os.path.splitext(key)[1] or ".png"
+                zf.writestr(f"{base}_{position + 1}{ext}", storage.get_bytes(key))
+        size = buf.tell()
+        buf.seek(0)
+        return buf, size
+
+    buf, size = await run_in_threadpool(build)
+
+    def chunks():
+        try:
+            while chunk := buf.read(64 * 1024):
+                yield chunk
+        finally:
+            buf.close()
+
+    headers = {**_attachment(f"{base}.zip"), "Content-Length": str(size)}
+    return StreamingResponse(chunks(), media_type="application/zip", headers=headers)
 
 
 class RedoIn(BaseModel):

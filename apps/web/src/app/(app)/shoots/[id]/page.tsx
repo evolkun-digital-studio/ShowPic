@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { use, useEffect, useState } from "react";
-import { Badge, Button, Card, ErrorNote, PageHeader, statusTone } from "@/components/ui";
+import { Badge, Button, Card, ErrorNote, PageHeader, Spinner, statusTone } from "@/components/ui";
 import { api, type LookOptions, type Output, type RedoReason, type Shoot } from "@/lib/api";
 
 const REASONS: { value: RedoReason; label: string }[] = [
@@ -85,8 +85,13 @@ const MODE_SUBTITLE: Record<Shoot["prompt_mode"], string> = {
   reference: "reference prompt",
 };
 
+/** A kept image whose metadata-free copy is still being made ("none" = queued for the worker). */
+const cleaning = (o: Output) => o.kept && (o.clean_status === "none" || o.clean_status === "cleaning");
+
 const busy = (s?: Shoot) =>
-  !!s && (["queued", "processing"].includes(s.status) || s.outputs.some((o) => ["pending", "generating"].includes(o.status)));
+  !!s &&
+  (["queued", "processing"].includes(s.status) ||
+    s.outputs.some((o) => ["pending", "generating"].includes(o.status) || cleaning(o)));
 
 /** Live updates via server-sent events; TanStack polling every 3 s is the fallback. */
 function useShootEvents(id: string, active: boolean) {
@@ -120,6 +125,8 @@ export default function ShootPage({ params }: { params: Promise<{ id: string }> 
     qc.invalidateQueries({ queryKey: ["credits"] });
   };
   const finalize = useMutation({ mutationFn: () => api.finalize(id), onSuccess: refresh });
+  // the server cleans any missing copies first, so this can take a few seconds
+  const zip = useMutation({ mutationFn: () => api.downloadKeptZip(id), onSettled: refresh });
 
   if (!s) return null;
   const kept = s.outputs.filter((o) => o.kept).length;
@@ -134,6 +141,11 @@ export default function ShootPage({ params }: { params: Promise<{ id: string }> 
           <div className="flex items-center gap-3">
             <Badge tone={statusTone(s.status)}>{s.status}</Badge>
             {busy(s) && <span className="text-xs text-ink-mute">{live ? "live" : "refreshing every 3 s"}</span>}
+            {kept > 0 && (
+              <Button variant="secondary" loading={zip.isPending} onClick={() => zip.mutate()}>
+                Download all kept ({kept})
+              </Button>
+            )}
             {!s.finalized && s.status !== "failed" && (
               <Button variant="secondary" loading={finalize.isPending} disabled={busy(s)} onClick={() => finalize.mutate()}>
                 Finish and return {Math.max(0, s.num_images - kept) * perImage} unused credits
@@ -158,7 +170,7 @@ export default function ShootPage({ params }: { params: Promise<{ id: string }> 
         </p>
       )}
       {s.error && <ErrorNote error={new Error(s.error)} />}
-      <ErrorNote error={finalize.error} />
+      <ErrorNote error={finalize.error || zip.error} />
       <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
         {s.outputs.map((o) => (
           <OutputCard key={o.id} shoot={s} output={o} onChange={refresh} />
@@ -171,6 +183,8 @@ export default function ShootPage({ params }: { params: Promise<{ id: string }> 
 function OutputCard({ shoot, output: o, onChange }: { shoot: Shoot; output: Output; onChange: () => void }) {
   const [askReason, setAskReason] = useState(false);
   const keep = useMutation({ mutationFn: () => api.keep(shoot.id, o.id), onSuccess: onChange });
+  // refresh either way: a download that had to clean (or failed to) changes clean_status
+  const download = useMutation({ mutationFn: () => api.downloadOutput(o), onSettled: onChange });
   const redo = useMutation({
     mutationFn: (r: RedoReason) => api.redo(shoot.id, o.id, r),
     onSuccess: () => {
@@ -207,6 +221,7 @@ function OutputCard({ shoot, output: o, onChange }: { shoot: Shoot; output: Outp
           )}
         </div>
         {o.status === "failed" && o.qa_details.error && <p className="text-xs text-red-700">{o.qa_details.error}</p>}
+        {o.kept && <DownloadRow output={o} pending={download.isPending} onDownload={() => download.mutate()} />}
         {o.status !== "failed" && o.qa_details.low_confidence && (
           <p className="text-xs text-amber-700">
             Low accuracy score - compare colour and logo with your product before keeping.
@@ -249,8 +264,29 @@ function OutputCard({ shoot, output: o, onChange }: { shoot: Shoot; output: Outp
             </div>
           )
         )}
-        <ErrorNote error={keep.error || redo.error} />
+        <ErrorNote error={keep.error || redo.error || download.error} />
       </div>
     </Card>
+  );
+}
+
+/** Kept image: Download (metadata-free copy only) plus the cleaning status. */
+function DownloadRow({ output: o, pending, onDownload }: { output: Output; pending: boolean; onDownload: () => void }) {
+  const failed = o.clean_status === "failed";
+  return (
+    <div className="space-y-1.5">
+      <Button variant={failed ? "danger" : "primary"} className="w-full px-2" loading={pending} onClick={onDownload}>
+        {failed ? "Retry download" : "Download"}
+      </Button>
+      <p className="flex items-center gap-1.5 text-xs" aria-live="polite">
+        {cleaning(o) && (
+          <span className="flex items-center gap-1.5 text-ink-mute">
+            <Spinner /> Removing metadata...
+          </span>
+        )}
+        {o.clean_status === "clean" && <span className="text-emerald-700">Metadata removed</span>}
+        {failed && <span className="text-red-700">Cleaning failed - retry</span>}
+      </p>
+    </div>
   );
 }

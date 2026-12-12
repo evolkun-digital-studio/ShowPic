@@ -231,11 +231,11 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
     references = prepare_references(shoot_id) if reference_mode else []
     with sync_session() as db:
         shoot = db.get(Shoot, shoot_id)
-        Apparel = db.get(Apparel, shoot.Apparel_id)
+        apparel = db.get(Apparel, shoot.Apparel_id)
         bm = db.get(BrandModel, shoot.brand_model_id) if shoot.brand_model_id else None
         if _spend_today(db) >= settings.daily_ai_spend_cap_usd:
             raise PermanentProviderError("daily AI spend cap reached")
-        Apparel_png = storage.get_bytes(Apparel.clean_key)
+        Apparel_png = storage.get_bytes(apparel.clean_key)
         bm_pngs = [
             imaging.to_png(imaging.load(storage.get_bytes(k)))
             for k in (bm.reference_keys if bm else [])[:MAX_BRAND_MODEL_REFS]
@@ -244,7 +244,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
         position = db.get(Output, output_id).position
         prompt = prompts.build_prompt(
             shoot.preset_snapshot,
-            Apparel.Apparel_json,
+            apparel.Apparel_json,
             {"attributes": bm.attributes} if bm else None,
             mode=shoot.prompt_mode,
             custom_prompt=shoot.custom_prompt,
@@ -254,7 +254,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
             model_ref_mode=shoot.model_ref_mode,
             reference_note=shoot.custom_prompt if reference_mode else None,
         )
-        g_json, g_category = Apparel.Apparel_json, Apparel.category
+        g_json, g_category = apparel.Apparel_json, apparel.category
     g_sig = Apparel_reference_signature(Apparel_png)
     preset_kind = shoot.preset_snapshot.get("kind", "studio")
 
@@ -336,9 +336,9 @@ def rescore_output(output_id: uuid.UUID) -> str | None:
         if out.status == "failed" and (out.qa_details or {}).get("error"):
             return None  # generation/provider failure: the stored image is from an earlier attempt
         shoot = db.get(Shoot, out.shoot_id)
-        Apparel = db.get(Apparel, shoot.Apparel_id)
+        apparel = db.get(Apparel, shoot.Apparel_id)
         old_status, old_details, image_key = out.status, dict(out.qa_details or {}), out.image_key
-        g_json, g_category, clean_key = Apparel.Apparel_json, Apparel.category, Apparel.clean_key
+        g_json, g_category, clean_key = apparel.Apparel_json, apparel.category, apparel.clean_key
         preset_kind = shoot.preset_snapshot.get("kind", "studio")
         shoot_id = shoot.id
 

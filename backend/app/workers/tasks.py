@@ -6,10 +6,12 @@ from sqlalchemy import select, text
 
 from app.ai.providers.base import PermanentProviderError, ProviderError
 from app.core import storage
+from app.core.cleaner import CleanerError
 from app.core.config import settings
 from app.db.models import Apparel, Output, Shoot
 from app.db.session import sync_session
 from app.modules.credits import ledger
+from app.modules.shoots import cleaning
 from app.workers import pipeline
 from app.workers.celery_app import app
 
@@ -86,10 +88,38 @@ def regenerate_output(self, output_id: str):
     pipeline.emit(shoot_id, type="output", output_id=output_id)
 
 
+# ---------------------------------------------------------------- exports
+@app.task(name="exports.clean_output", bind=True, max_retries=MAX_RETRIES)
+def clean_output(self, output_id: str):
+    """Kept image -> metadata cleaner -> ws/{workspace}/clean/... (clean_status none/failed -> cleaning -> clean).
+    Retried 3x with backoff on any failure; then clean_status='failed' and a download retries synchronously."""
+    oid = uuid.UUID(output_id)
+    row = cleaning.claim(oid, retrying=self.request.retries > 0)
+    if row is None:
+        return "skipped"  # not kept, already clean, or another worker is on it
+    try:
+        key = cleaning.make_clean_copy(row.workspace_id, row.shoot_id, row.position, row.image_key)
+    except Exception as exc:
+        reason = str(exc) if isinstance(exc, CleanerError) else f"internal error: {type(exc).__name__}"
+        if self.request.retries < MAX_RETRIES:
+            log.warning("clean %s failed (attempt %s): %s", oid, self.request.retries + 1, reason)
+            raise self.retry(exc=exc, countdown=2**self.request.retries * 5) from exc
+        log.error("clean %s failed for good: %s", oid, reason)
+        cleaning.mark_failed(oid, row.shoot_id, reason)
+        return "failed"
+    cleaning.finish(oid, row.shoot_id, key)
+    return "clean"
+
+
+def enqueue_clean(output_id) -> None:
+    clean_output.apply_async(args=[str(output_id)], queue="exports")
+
+
 # ---------------------------------------------------------------- maintenance (Celery beat)
 @app.task(name="maintenance.sweep")
 def sweep():
-    """Any shoot with no heartbeat for HEARTBEAT_TIMEOUT_MINUTES is failed (keeping finished images) and refunded."""
+    """Any shoot with no heartbeat for HEARTBEAT_TIMEOUT_MINUTES is failed (keeping finished images) and refunded.
+    Also re-enqueues kept images whose metadata-free copy was never made or whose cleaning worker died."""
     cutoff = datetime.now(UTC) - timedelta(minutes=settings.heartbeat_timeout_minutes)
     with sync_session() as db:
         stuck = db.scalars(select(Shoot.id).where(Shoot.status == "processing", Shoot.heartbeat_at < cutoff)).all()
@@ -100,6 +130,8 @@ def sweep():
         )
     for sid in stuck:
         pipeline.fail_shoot(sid, "timed out (no worker heartbeat)")
+    for oid in cleaning.stuck_outputs():
+        enqueue_clean(oid)
     return len(stuck)
 
 
