@@ -16,7 +16,7 @@ from app.ai.router import route
 from app.core import storage
 from app.core.config import settings
 from app.core.redis import publish_shoot_event
-from app.db.models import BrandModel, Apparel, Output, ProviderCall, Shoot
+from app.db.models import Apparel, BrandModel, Output, ProviderCall, Shoot
 from app.db.session import sync_session
 from app.modules.credits import ledger
 
@@ -231,48 +231,85 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
     references = prepare_references(shoot_id) if reference_mode else []
     with sync_session() as db:
         shoot = db.get(Shoot, shoot_id)
-        apparel = db.get(Apparel, shoot.Apparel_id)
-        bm = db.get(BrandModel, shoot.brand_model_id) if shoot.brand_model_id else None
-        if _spend_today(db) >= settings.daily_ai_spend_cap_usd:
-            raise PermanentProviderError("daily AI spend cap reached")
-        Apparel_png = storage.get_bytes(apparel.clean_key)
-        bm_pngs = [
-            imaging.to_png(imaging.load(storage.get_bytes(k)))
-            for k in (bm.reference_keys if bm else [])[:MAX_BRAND_MODEL_REFS]
-        ]
-        refs, image_labels, refs_used = provider_inputs(bm_pngs, references)
-        position = db.get(Output, output_id).position
-        prompt = prompts.build_prompt(
-            shoot.preset_snapshot,
-            apparel.Apparel_json,
-            {"attributes": bm.attributes} if bm else None,
-            mode=shoot.prompt_mode,
-            custom_prompt=shoot.custom_prompt,
-            position=position,
-            look=shoot.look,
-            image_labels=image_labels,
-            model_ref_mode=shoot.model_ref_mode,
-            reference_note=shoot.custom_prompt if reference_mode else None,
-        )
-        g_json, g_category = apparel.Apparel_json, apparel.category
-    g_sig = Apparel_reference_signature(Apparel_png)
-    preset_kind = shoot.preset_snapshot.get("kind", "studio")
+        from app.ai.tools import registry
+
+        engine = registry[shoot.tool]() if shoot.tool != "photoshoot" else None
+        if engine:
+            import io
+
+            from PIL import Image
+
+            params = engine.Params.model_validate(shoot.params)
+            output = db.get(Output, output_id)
+            if not engine.local and _spend_today(db) >= settings.daily_ai_spend_cap_usd:
+                raise PermanentProviderError("daily AI spend cap reached")
+            engine.position = output.position
+            engine.category = shoot.preset_snapshot.get("category")
+            engine.png = storage.get_bytes(shoot.source_keys[0])
+            engine.refs = [storage.get_bytes(k) for k in shoot.source_keys[1:]]
+            if shoot.brand_model_id:
+                model = db.get(BrandModel, shoot.brand_model_id)
+                engine.refs.extend(imaging.reencode(storage.get_bytes(k))[0] for k in model.reference_keys[:3])
+                engine.attributes = model.attributes
+            image_labels, refs_used = ["source"], shoot.source_keys[1:]
+        else:
+            apparel = db.get(Apparel, shoot.Apparel_id)
+            bm = db.get(BrandModel, shoot.brand_model_id) if shoot.brand_model_id else None
+            if _spend_today(db) >= settings.daily_ai_spend_cap_usd:
+                raise PermanentProviderError("daily AI spend cap reached")
+            Apparel_png = storage.get_bytes(apparel.clean_key)
+            bm_pngs = [
+                imaging.to_png(imaging.load(storage.get_bytes(k)))
+                for k in (bm.reference_keys if bm else [])[:MAX_BRAND_MODEL_REFS]
+            ]
+            refs, image_labels, refs_used = provider_inputs(bm_pngs, references)
+            position = db.get(Output, output_id).position
+            prompt = prompts.build_prompt(
+                shoot.preset_snapshot,
+                apparel.Apparel_json,
+                {"attributes": bm.attributes} if bm else None,
+                mode=shoot.prompt_mode,
+                custom_prompt=shoot.custom_prompt,
+                position=position,
+                look=shoot.look,
+                image_labels=image_labels,
+                model_ref_mode=shoot.model_ref_mode,
+                reference_note=shoot.custom_prompt if reference_mode else None,
+            )
+            if prompts.REALISM_RULES not in prompt:
+                prompt += "\n" + prompts.REALISM_RULES
+            prompt += "\nPRESERVE: " + registry["ai_model_tryon"].preserve
+            g_json, g_category = apparel.Apparel_json, apparel.category
+            g_sig = Apparel_reference_signature(Apparel_png)
+            preset_kind = shoot.preset_snapshot.get("kind", "studio")
 
     best = None
-    for attempt in range(2):  # first try + one QA retry with a new seed
+    for attempt in range(1 if engine and engine.local else 2):  # first try + one QA retry with a new seed
         heartbeat(shoot_id)
         seed = random.randint(1, 2**31 - 1)
-        req = GenerationRequest(
-            prompt=prompt,
-            Apparel_png=Apparel_png,
-            reference_pngs=refs,
-            size=settings.image_size,
-            quality=settings.image_quality,
-            seed=seed,
-            preset_kind=shoot.preset_snapshot.get("kind", "studio"),
-        )
-        result = _generate_with_fallback(shoot, req)
-        report = qa.score(g_json, g_sig, imaging.load(result.image_png), preset_kind=preset_kind, category=g_category)
+        if engine:
+            output.seed = seed
+            png, result = engine.run(shoot, output, params)
+            prompt = engine.text
+            if engine.local:
+                with sync_session() as db:
+                    _record_call(db, shoot, "generate", "local", engine.name, result)
+            with Image.open(io.BytesIO(png)) as image:
+                report = engine.qa(shoot, image, params)
+        else:
+            req = GenerationRequest(
+                prompt=prompt,
+                Apparel_png=Apparel_png,
+                reference_pngs=refs,
+                size=settings.image_size,
+                quality=settings.image_quality,
+                seed=seed,
+                preset_kind=shoot.preset_snapshot.get("kind", "studio"),
+            )
+            result = _generate_with_fallback(shoot, req)
+            report = qa.score(
+                g_json, g_sig, imaging.load(result.image_png), preset_kind=preset_kind, category=g_category
+            )
         candidate = (report["score"], result, report, seed, attempt)
         if best is None or candidate[0] > best[0]:
             best = candidate
@@ -295,7 +332,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
                 image_key=key,
                 qa_score=score,
                 qa_details=qa_details(report, attempts=attempt + 1),
-                signature=report["signature"],
+                signature=report.get("signature"),
                 model=result.model,
                 provider=result.provider,
                 prompt=prompt,
@@ -336,6 +373,8 @@ def rescore_output(output_id: uuid.UUID) -> str | None:
         if out.status == "failed" and (out.qa_details or {}).get("error"):
             return None  # generation/provider failure: the stored image is from an earlier attempt
         shoot = db.get(Shoot, out.shoot_id)
+        if shoot.tool != "photoshoot":
+            return None
         apparel = db.get(Apparel, shoot.Apparel_id)
         old_status, old_details, image_key = out.status, dict(out.qa_details or {}), out.image_key
         g_json, g_category, clean_key = apparel.Apparel_json, apparel.category, apparel.clean_key

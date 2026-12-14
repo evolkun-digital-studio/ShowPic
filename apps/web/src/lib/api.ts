@@ -97,7 +97,11 @@ export type CleanStatus = "none" | "cleaning" | "clean" | "failed";
 export type Shoot = {
   id: string;
   status: "queued" | "processing" | "done" | "failed";
-  Apparel_id: string;
+  Apparel_id: string | null;
+  source_url: string | null;
+  tool: string;
+  params: Record<string, unknown>;
+  warnings: string[];
   preset_id: string;
   preset_name: string | null;
   brand_model_id: string | null;
@@ -184,7 +188,22 @@ async function request<T>(path: string, init: RequestInit & { idempotencyKey?: s
 const post = <T>(path: string, data?: unknown, opts: { idempotencyKey?: string } = {}) =>
   request<T>(path, { method: "POST", body: data === undefined ? undefined : JSON.stringify(data), ...opts });
 
+export type ToolSpec = {
+  name: string; label: string; credits_per_image: number; max_images: number;
+  needs_garment: boolean; needs_source_photo: boolean; accepts_garment: boolean;
+  params: { properties: Record<string, {enum?: string[]; anyOf?: {enum?:string[]}[]}> };
+};
+export type Job = {
+  garment_id?: string; source_output_id?: string; source_keys?: string[];
+  num_images: number; params: Record<string, unknown>;
+};
+
 export const api = {
+  tools: () => request<ToolSpec[]>("/v1/tools"),
+  toolHistory: (name:string,cursor?:string) => request<{items:Shoot[];next_cursor:string|null}>(
+    "/v1/tools/"+name+"/jobs"+(cursor?"?cursor="+cursor:"")),
+  runTool: (name:string, body:Job, idempotencyKey:string) =>
+    post<Shoot>("/v1/tools/"+name+"/jobs",body,{idempotencyKey}),
   signup: (d: { email: string; password: string; name?: string; brand_name: string }) =>
     post<{ access_token: string }>("/v1/auth/signup", d),
   login: (d: { email: string; password: string }) => post<{ access_token: string }>("/v1/auth/login", d),

@@ -136,7 +136,10 @@ class Shoot(Base):
     )
     id: Mapped[uuid.UUID] = uuid_pk()
     workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
-    Apparel_id: Mapped[uuid.UUID] = mapped_column("garment_id", ForeignKey("garments.id", ondelete="CASCADE"), nullable=False)
+    Apparel_id: Mapped[uuid.UUID | None] = mapped_column("garment_id", ForeignKey("garments.id", ondelete="CASCADE"))
+    tool: Mapped[str] = mapped_column(String(40), default="photoshoot", server_default="photoshoot")
+    params: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    source_keys: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
     brand_model_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("brand_models.id", ondelete="SET NULL"))
     preset_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("presets.id"), nullable=False)
     # Snapshot of the preset at creation, so later preset edits never change a running shoot

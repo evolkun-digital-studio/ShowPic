@@ -15,7 +15,7 @@ from app.db.session import get_db
 
 router = APIRouter(prefix="/v1", tags=["Apparels"])
 
-CATEGORIES = {"top", "shirt", "tshirt", "dress", "jacket", "coat", "trousers", "jeans", "skirt", "knitwear", "other"}
+CATEGORIES = {"top", "shirt", "tshirt", "dress", "jacket", "coat", "trousers", "jeans", "skirt", "gown", "lehenga", "saree", "knitwear", "other"}
 
 
 # ---------- uploads ----------

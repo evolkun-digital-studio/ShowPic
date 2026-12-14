@@ -1,0 +1,471 @@
+"use client";
+import { useEffect, useCallback, useRef, useState, Suspense } from "react";
+import Link from "next/link";
+import { notFound, useParams, useSearchParams } from "next/navigation";
+import { useMutation, useQuery, useQueryClient, useInfiniteQuery } from "@tanstack/react-query";
+import { TOOLS, toolPath, toolSlug } from "@/config/studio";
+import { api, uploadFiles, newIdempotencyKey, type ToolSpec, type Job } from "@/lib/api";
+import { useRequireAuth } from "@/lib/auth";
+import { useDrawer } from "@/components/useDrawer";
+import { OutputCard, busy, useShootEvents } from "@/components/OutputCard";
+import { StudioShell, IconBadge, Img, btnPrimary, cardCls, cx } from "@/components/studio/StudioShell";
+import { ErrorNote } from "@/components/ui";
+import { forms, defaults, type Values } from "./Forms";
+import { buildParams } from "./params";
+
+function Tools({ name }: { name: string }) {
+  const [open, toggle] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null),
+    panel = useRef<HTMLElement>(null);
+  const close = useCallback(() => toggle(false), []);
+  useDrawer(open, close, panel, trigger);
+  const links = TOOLS.map((t) => (
+    <Link
+      key={t.id}
+      href={toolPath(t.id)}
+      onClick={close}
+      aria-current={toolSlug(t.id) === name ? "page" : undefined}
+      className="badge-host flex min-h-11 items-center gap-3 rounded-full p-1 text-sm font-medium text-sp-secondary hover:bg-sp-sidebar-hover aria-[current=page]:bg-sp-sidebar-active aria-[current=page]:text-sp-primary"
+    >
+      <IconBadge icon={t.icon} />
+      {t.label}
+    </Link>
+  ));
+  return (
+    <>
+      <button ref={trigger} className="rounded-full bg-white px-5 py-3 text-sm md:hidden" onClick={() => toggle(true)}>
+        Choose tool ▾
+      </button>
+      <nav aria-label="Tools" className="sidebar-nav card-glow hidden flex-col gap-1 rounded-[24px] p-3 md:flex">
+        {links}
+      </nav>
+      {open && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Choose tool"
+          className="fixed inset-0 z-50 bg-black/30 md:hidden"
+          onClick={close}
+        >
+          <nav
+            ref={panel}
+            className="sidebar-nav flex h-full w-[85vw] max-w-xs flex-col gap-1 overflow-y-auto bg-sp-card p-4"
+          >
+            <button className="py-3 text-right" onClick={close}>
+              Close ×
+            </button>
+            {links}
+          </nav>
+        </div>
+      )}
+    </>
+  );
+}
+
+type Input = Pick<Job, "garment_id" | "source_output_id" | "source_keys">;
+const dresses = ["dress", "gown", "lehenga", "saree", "skirt", "other"];
+function InputPicker({ spec, input, pick }: { spec: ToolSpec; input: Input; pick: (i: Input) => void }) {
+  const garment = spec.needs_garment;
+  const [tab, change] = useState(input.source_output_id ? "My images" : garment ? "My garments" : "Upload");
+  const [category, choose] = useState("dress");
+  const [preview, show] = useState("");
+  const [pending, watch] = useState("");
+  const garments = useQuery({ queryKey: ["Apparels"], queryFn: api.Apparels, enabled: tab === "My garments" });
+  const images = useQuery({ queryKey: ["shoots"], queryFn: api.shoots, enabled: tab === "My images" });
+  const analysis = useQuery({
+    queryKey: ["Apparel", pending],
+    queryFn: () => api.Apparel(pending),
+    enabled: !!pending,
+    refetchInterval: (q) => (["ready", "rejected"].includes(q.state.data?.status ?? "") ? false : 1200),
+  });
+  const upload = useMutation({
+    mutationFn: async (file: File) => {
+      const source_keys = await uploadFiles([file]);
+      if (!garment) {
+        pick({ source_keys });
+        return;
+      }
+      const g = await api.createApparel({ name: file.name.slice(0, 200), category, source_keys });
+      watch(g.id);
+    },
+  });
+  const g = analysis.data;
+  const selected = g?.status === "ready" ? g.id : "";
+  useEffect(() => {
+    if (selected) pick({ garment_id: selected });
+  }, [selected, pick]);
+  useEffect(
+    () => () => {
+      if (preview) URL.revokeObjectURL(preview);
+    },
+    [preview],
+  );
+  const tabs = [
+    ...(garment || spec.accepts_garment ? ["My garments"] : []),
+    ...(!garment ? ["My images"] : []),
+    "Upload",
+  ];
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap gap-1">
+        {tabs.map((t) => (
+          <button
+            type="button"
+            key={t}
+            disabled={upload.isPending}
+            className="rounded-full bg-white px-3 py-2 text-xs aria-pressed:bg-sp-sidebar-active"
+            aria-pressed={t === tab}
+            onClick={() => {
+              if (t !== tab) {
+                pick({});
+                change(t);
+                watch("");
+                show("");
+                upload.reset();
+              }
+            }}
+          >
+            {t}
+          </button>
+        ))}
+      </div>
+      {tab === "Upload" ? (
+        <>
+          {garment && (
+            <label>
+              Category
+              <select
+                value={category}
+                disabled={upload.isPending}
+                onChange={(e) => {
+                  choose(e.target.value);
+                  watch("");
+                  pick({});
+                  show("");
+                }}
+              >
+                {(spec.name === "dress_tryon"
+                  ? dresses
+                  : [...dresses, "top", "shirt", "tshirt", "trousers", "jacket", "jeans", "coat", "knitwear"]
+                ).map((x) => (
+                  <option key={x}>{x}</option>
+                ))}
+              </select>
+            </label>
+          )}
+          <label className="dropzone block cursor-pointer rounded-xl p-4 text-center">
+            {preview ? (
+              <Img src={preview} ratio="4/3" fit="contain" alt="Selected input" />
+            ) : (
+              "Choose a JPG, PNG or WebP"
+            )}
+            <input
+              key={category}
+              type="file"
+              className="mt-2 w-full text-xs"
+              accept="image/jpeg,image/png,image/webp"
+              disabled={upload.isPending}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) {
+                  pick({});
+                  watch("");
+                  show(URL.createObjectURL(file));
+                  upload.mutate(file);
+                }
+              }}
+            />
+          </label>
+          {upload.isPending && "Uploading…"}
+          {pending && !selected && (
+            <p>{g?.status === "rejected" ? "Rejected: " + g.input_quality.issues?.join(", ") : "Checking garment…"}</p>
+          )}
+          {selected && "Garment selected"}
+          {g?.input_quality.warnings?.join(", ")}
+        </>
+      ) : (
+        <div className="grid max-h-72 grid-cols-3 gap-2 overflow-auto p-1">
+          {tab === "My garments" &&
+            garments.data &&
+            !garments.data.some(
+              (g) => g.status === "ready" && (spec.name !== "dress_tryon" || dresses.includes(g.category)),
+            ) && <p className="col-span-3">Upload a garment to get started.</p>}
+          {tab === "My images" && images.data && !images.data.some((s) => s.outputs.some((o) => o.image_url)) && (
+            <p className="col-span-3">Your generated images will appear here.</p>
+          )}
+          {tab === "My garments"
+            ? garments.data
+                ?.filter((g) => g.status === "ready" && (spec.name !== "dress_tryon" || dresses.includes(g.category)))
+                .map((g) => (
+                  <button
+                    type="button"
+                    className="rounded-xl aria-pressed:ring-2"
+                    aria-pressed={input.garment_id === g.id}
+                    key={g.id}
+                    onClick={() => pick({ garment_id: g.id })}
+                  >
+                    {(g.clean_url || g.image_url) && <Img src={(g.clean_url || g.image_url)!} alt={g.name} />}
+                    <span className="block truncate">{g.name}</span>
+                  </button>
+                ))
+            : images.data
+                ?.flatMap((s) => s.outputs)
+                .filter((o) => o.image_url && ["ready", "needs_review"].includes(o.status))
+                .map((o) => (
+                  <button
+                    type="button"
+                    key={o.id}
+                    aria-pressed={input.source_output_id === o.id}
+                    className="rounded-xl aria-pressed:ring-2"
+                    onClick={() => pick({ source_output_id: o.id })}
+                  >
+                    <Img src={o.image_url!} alt="Previous result" />
+                  </button>
+                ))}
+        </div>
+      )}
+      {input.source_output_id && <p>Previous result selected</p>}
+      <ErrorNote error={upload.error || analysis.error || images.error || garments.error} />
+    </div>
+  );
+}
+
+function CreditsSummary({ price, count, balance }: { price: number; count: number; balance?: number }) {
+  return (
+    <p>
+      {price} per image · {price * count} credits held · {balance ?? "…"} available
+    </p>
+  );
+}
+function RunButton({ disabled, pending }: { disabled: boolean; pending: boolean }) {
+  return (
+    <button type="submit" disabled={disabled || pending} className={btnPrimary}>
+      {pending ? "Starting…" : "Run tool"}
+    </button>
+  );
+}
+
+function ToolHistory({ name, select }: { name: string; select: (id: string) => void }) {
+  const history = useInfiniteQuery({
+    queryKey: ["tool-history", name],
+    queryFn: ({ pageParam }) => api.toolHistory(name, pageParam),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (r) => r.next_cursor ?? undefined,
+  });
+  return (
+    <div className={cardCls}>
+      <h2 className="text-lg font-semibold">Recent jobs</h2>
+      <div className="flex gap-3 overflow-x-auto pb-2">
+        {history.data?.pages
+          .flatMap((p) => p.items)
+          .map((s) => (
+            <button key={s.id} type="button" className="w-28 shrink-0 text-left text-xs" onClick={() => select(s.id)}>
+              {(s.outputs[0]?.image_url || s.source_url) && (
+                <Img src={(s.outputs[0]?.image_url || s.source_url)!} alt={s.status} ratio="1" />
+              )}
+              {new Date(s.created_at).toLocaleString()}
+            </button>
+          ))}
+        {!history.data?.pages[0].items.length && "No recent jobs"}
+        {history.hasNextPage && <button onClick={() => history.fetchNextPage()}>More</button>}
+      </div>
+      <ErrorNote error={history.error} />
+    </div>
+  );
+}
+
+function ResultsGrid({ id, refresh }: { id: string; refresh: () => void }) {
+  const job = useQuery({
+    queryKey: ["shoot", id],
+    queryFn: () => api.shoot(id),
+    refetchInterval: (q) => (busy(q.state.data) ? 2500 : false),
+  });
+  const s = job.data;
+  useShootEvents(id, busy(s));
+  const finish = useMutation({ mutationFn: () => api.finalize(id), onSuccess: refresh });
+  if (!s) return <ErrorNote error={job.error} />;
+  return (
+    <div className={cardCls}>
+      <h2 className="text-lg font-semibold" aria-live="polite">
+        Results · {s.status}
+      </h2>
+      {s.status === "done" && (
+        <Link className="underline" href={"/looks/" + s.id}>
+          Open the look
+        </Link>
+      )}
+      {s.error && <p role="alert">{s.error}</p>}
+      {s.warnings?.length > 0 && <p>Input warnings · {s.warnings.join(", ").replaceAll("_", " ")}</p>}
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
+        {s.source_url && (
+          <div>
+            <Img src={s.source_url} alt="Before" fit="contain" ratio="2/3" />
+            <p>Before</p>
+          </div>
+        )}
+        {s.outputs.map((output) => (
+          <OutputCard key={output.id} shoot={s} output={output} onChange={refresh} />
+        ))}
+      </div>
+      {!s.finalized && !busy(s) && (
+        <button className={btnPrimary} disabled={finish.isPending} onClick={() => finish.mutate()}>
+          Finalize and release unused credits
+        </button>
+      )}
+      <ErrorNote error={finish.error} />
+    </div>
+  );
+}
+
+function Workspace({ spec }: { spec: ToolSpec }) {
+  const query = useSearchParams();
+  const qc = useQueryClient();
+  const name = spec.name;
+  const [input, select] = useState<Input>(
+    query.get("source") && !spec.needs_garment ? { source_output_id: query.get("source")! } : {},
+  );
+  const [values, update] = useState<Values>({ ...defaults, mode: name === "model_changer" ? "look" : "preset" });
+  const [count, setCount] = useState(1);
+  const [id, display] = useState(query.get("shoot") ?? "");
+  const [key, renew] = useState(newIdempotencyKey);
+  const pick = useCallback((next: Input) => {
+    select(next);
+    update((prev) => ({ ...prev, real: "yes", consent: "no" }));
+    renew(newIdempotencyKey());
+  }, []);
+  const set = (k: string, value: string) => {
+    update((prev) => ({
+      ...prev,
+      [k]: value,
+      ...(["model", "model_reference_key", "model_ref_mode", "real"].includes(k) ? { consent: "no" } : {}),
+    }));
+    renew(newIdempotencyKey());
+  };
+  const credits = useQuery({ queryKey: ["credits"], queryFn: api.credits });
+  const presets = useQuery({ queryKey: ["presets"], queryFn: api.presets, enabled: name === "ai_model_tryon" });
+  const options = presets.data ?? [];
+  const preset =
+    options.find((p) => p.id === values.preset_id) ?? options.find((p) => p.slug === "studio-white") ?? options[0];
+  const v: Values = { ...values, preset_id: preset?.id ?? "" };
+  const price = name === "ai_model_tryon" ? (preset?.credits_per_image ?? 1) : spec.credits_per_image;
+  const Form = forms[name];
+  const upload = !!input.source_keys && name !== "remove_background";
+  const params = buildParams(name, v, upload);
+  const exact =
+    v.model_ref_mode === "same_person" &&
+    ((v.mode === "reference" && name === "model_changer") || (v.prompt_mode === "reference" && !!v.model));
+  const invalidRef = v.prompt_mode === "reference" && !!v.model && (!!v.brand_model_id || preset?.kind === "flatlay");
+  const refresh = () => {
+    for (const k of ["shoot", "shoots", "credits", "studio-credits", "tool-history", "Apparels"])
+      qc.invalidateQueries({ queryKey: [k] });
+  };
+  const run = useMutation({
+    mutationFn: (body: Job) => api.runTool(name, body, key),
+    onSuccess: (s) => {
+      display(s.id);
+      renew(newIdempotencyKey());
+      refresh();
+      if (matchMedia("(max-width: 1023px)").matches)
+        document.getElementById("results")?.scrollIntoView({ block: "start" });
+    },
+  });
+  const disabled = !params || invalidRef || !Object.keys(input).length || (credits.data?.balance ?? -1) < price * count;
+  return (
+    <>
+      <form
+        className={cx(cardCls, "tool-form min-w-0 text-sm")}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (params && !disabled && !run.isPending) run.mutate({ ...input, num_images: count, params });
+        }}
+      >
+        <h1 className="text-xl font-semibold">{spec.label}</h1>
+        <InputPicker spec={spec} input={input} pick={pick} />
+        <Form spec={spec} v={v} set={set} presets={options} />
+        {invalidRef && <p>Model references need a model preset and no brand model.</p>}
+        {(v.angle === "back" || (v.pose === "back_view" && v.mode !== "reference")) && (
+          <p>Back details are guessed unless the garment includes a back photo.</p>
+        )}
+        {upload && (
+          <label>
+            <input
+              type="checkbox"
+              checked={v.real !== "no"}
+              onChange={(e) => set("real", e.target.checked ? "yes" : "no")}
+            />{" "}
+            This photo shows a real person
+          </label>
+        )}
+        {((upload && v.real !== "no") || exact) && (
+          <label>
+            <input
+              type="checkbox"
+              checked={v.consent === "yes"}
+              onChange={(e) => set("consent", e.target.checked ? "yes" : "no")}
+            />{" "}
+            I have written consent from each real person shown.
+          </label>
+        )}
+        {spec.max_images > 1 && (
+          <label>
+            Images
+            <select
+              value={count}
+              onChange={(e) => {
+                setCount(+e.target.value);
+                renew(newIdempotencyKey());
+              }}
+            >
+              {Array.from({ length: spec.max_images }, (_, i) => (
+                <option key={i}>{i + 1}</option>
+              ))}
+            </select>
+          </label>
+        )}
+        <CreditsSummary count={count} price={price} balance={credits.data?.balance} />
+        <RunButton disabled={disabled} pending={run.isPending} />
+        <ErrorNote error={run.error || credits.error || presets.error} />
+      </form>
+      <section id="results" className="min-w-0 scroll-mt-20 space-y-5 md:col-span-2 lg:col-span-1">
+        {id ? (
+          <ResultsGrid key={id} id={id} refresh={refresh} />
+        ) : (
+          <div className={cardCls}>
+            <h2 className="text-lg font-semibold">Preview</h2>
+            <p>Run {spec.label} to compare the result with your original.</p>
+          </div>
+        )}
+        <ToolHistory name={name} select={display} />
+      </section>
+    </>
+  );
+}
+function Studio() {
+  const slug = useParams<{ tool: string }>().tool;
+  const query = useSearchParams();
+  const me = useRequireAuth();
+  const specs = useQuery({ queryKey: ["tools"], queryFn: api.tools, enabled: !!me.data });
+  if (!TOOLS.some((t) => toolSlug(t.id) === slug)) notFound();
+  const spec = specs.data?.find((t) => t.name === slug.replaceAll("-", "_"));
+  return (
+    <StudioShell sidebar={false} breadcrumb={[{ label: "Home", href: "/" }, { label: "Model shoot" }]}>
+      <div className="grid items-start gap-5 p-4 md:grid-cols-[230px_minmax(0,1fr)] md:px-8 lg:grid-cols-[230px_330px_minmax(0,1fr)]">
+        <Tools name={slug} />
+        {spec ? (
+          <Workspace key={slug + query.toString()} spec={spec} />
+        ) : specs.error ? (
+          <ErrorNote error={specs.error} />
+        ) : (
+          <p>Loading tools…</p>
+        )}
+      </div>
+    </StudioShell>
+  );
+}
+export default function Page() {
+  return (
+    <Suspense>
+      <Studio />
+    </Suspense>
+  );
+}

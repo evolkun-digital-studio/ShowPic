@@ -104,7 +104,7 @@ function fromLive(s: Shoot, apparel: { name: string; url: string | null; categor
         position: o.position,
         downloadUrl: o.download_url, // null until kept: raw generated files are never downloadable
       })),
-    apparel: { ...apparel, sku: s.Apparel_id.slice(0, 8).toUpperCase() },
+    apparel: { ...apparel, sku: (s.Apparel_id ?? s.id).slice(0, 8).toUpperCase() },
     modelName: "AI model",
     scene,
     error: s.error,
@@ -114,7 +114,7 @@ function fromLive(s: Shoot, apparel: { name: string; url: string | null; categor
 export async function getShoot(id: string): Promise<ShootResult> {
   if (!isMock(id)) {
     const s = await api.shoot(id);
-    const g = await api.Apparel(s.Apparel_id).catch(() => null);
+    const g = s.Apparel_id ? await api.Apparel(s.Apparel_id).catch(() => null) : null;
     return fromLive(s, { name: g?.name ?? "Your apparel", url: g?.clean_url ?? g?.image_url ?? null, category: g?.category ?? "" });
   }
   const m = readMocks()[id];

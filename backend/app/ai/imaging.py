@@ -201,6 +201,9 @@ CATEGORY_REGION = {
     "jeans": "lower",
     "skirt": "lower",
     "dress": "full",
+    "gown": "full",
+    "lehenga": "full",
+    "saree": "full",
 }
 MIN_MASK_COVERAGE = 0.02  # below this the model found no matching clothing: use the baseline mask
 
@@ -214,9 +217,15 @@ def _cloth_seg_session():
     if _cloth_session is None:
         with _cloth_lock:
             if _cloth_session is None:
-                from rembg import new_session  # heavy import, only the worker needs it
+                from onnxruntime import SessionOptions
+                from rembg.sessions.u2net_cloth_seg import Unet2ClothSession
 
-                _cloth_session = new_session(CLOTH_MODEL)
+                # Avoid retaining large ONNX buffers between tools on the same worker.
+                opts = SessionOptions()
+                opts.enable_cpu_mem_arena = False
+                opts.enable_mem_pattern = False
+                opts.intra_op_num_threads = 2
+                _cloth_session = Unet2ClothSession(CLOTH_MODEL, opts)
     return _cloth_session
 
 

@@ -94,3 +94,11 @@ export const EXAMPLES: ExamplePanel[] = [
     ],
   },
 ];
+
+export const toolSlug = (id: ToolId) => {
+  if (id === "try-on") return "ai-model-tryon";
+  if (id === "dress-try-on") return "dress-tryon";
+  if (id === "flat-lay") return "flatlay";
+  return id;
+};
+export const toolPath = (id: ToolId) => "/model-shoot/" + toolSlug(id);

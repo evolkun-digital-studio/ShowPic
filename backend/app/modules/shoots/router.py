@@ -10,21 +10,21 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
-from app.ai import prompts
-from app.ai.prompts import MAX_CUSTOM_PROMPT, MAX_REFERENCE_NOTE
+from app.ai import imaging, prompts
+from app.ai.tools import MAX_REFS_TOTAL, ReferenceOut, ShootIn, registry
 from app.core import storage
 from app.core.cleaner import CleanerError
 from app.core.config import settings
 from app.core.errors import AppError, not_found
 from app.core.redis import async_redis, rate_limit, shoot_channel
 from app.core.security import CurrentUser, current_user, current_user_sse
-from app.db.models import BrandModel, Apparel, Output, Preset, ProviderCall, Shoot
+from app.db.models import Apparel, BrandModel, Output, Preset, ProviderCall, Shoot
 from app.db.session import get_db
 from app.modules.credits import ledger
 from app.modules.shoots import cleaning
@@ -35,54 +35,10 @@ log = logging.getLogger("shoots")
 RedoReason = Literal["colour", "logo", "print", "fit", "face", "pose", "background", "other"]
 ReferenceRole = Literal["model", "outfit", "pose"]
 MAX_REFS_PER_ROLE = 3
-MAX_REFS_TOTAL = 6
 REF_ROLE_NAMES = {"model": "Model look", "outfit": "Outfit styling", "pose": "Pose & scene"}
 
 
 # Look option values come from the prompt library, so the API, prompts and /look-options never drift apart
-class Look(BaseModel):
-    style: Literal[tuple(prompts.STYLES)] = "auto"  # type: ignore[valid-type]
-    region: Literal[tuple(prompts.REGIONS)] = "any"  # type: ignore[valid-type]
-    skin_tone: Literal[tuple(prompts.SKIN_TONES)] = "any"  # type: ignore[valid-type]
-    gender: Literal[tuple(prompts.GENDERS)] = "any"  # type: ignore[valid-type]
-    age: Literal[tuple(prompts.AGES)] = "any"  # type: ignore[valid-type]
-    body_type: Literal[tuple(prompts.BODY_TYPES)] = "any"  # type: ignore[valid-type]
-    hair: Literal[tuple(prompts.HAIR)] = "any"  # type: ignore[valid-type]
-    extras: list[Literal[tuple(prompts.FACE_EXTRAS)]] = Field(  # type: ignore[valid-type]
-        default_factory=list, max_length=prompts.MAX_EXTRAS
-    )
-    vary_model: bool = False
-
-
-class ReferenceIn(BaseModel):
-    key: str = Field(min_length=1, max_length=500)
-    role: ReferenceRole
-
-
-class ReferenceOut(BaseModel):
-    key: str
-    role: str
-    url: str | None
-
-
-class ShootIn(BaseModel):
-    Apparel_id: uuid.UUID
-    preset_id: uuid.UUID
-    brand_model_id: uuid.UUID | None = None
-    num_images: int = Field(default=4, ge=1)
-    priority: Literal["realtime", "batch"] = "realtime"
-    # realistic = our prompt + look options; custom = the brand's scene text; reference = from reference images
-    prompt_mode: Literal["realistic", "custom", "reference"] = "realistic"
-    custom_prompt: str | None = Field(default=None, max_length=MAX_CUSTOM_PROMPT)
-    look: Look = Look()  # realistic and custom only; ignored (stored as {}) in reference mode
-    # Reference mode only: optional short instruction, e.g. "same vibe but in daylight" (stored in custom_prompt)
-    reference_note: str | None = Field(default=None, max_length=MAX_REFERENCE_NOTE)
-    # Reference mode only: photos uploaded via POST /v1/uploads/sign. See validate_references for the rules.
-    references: list[ReferenceIn] = Field(default_factory=list, max_length=MAX_REFS_TOTAL)
-    model_ref_mode: Literal["inspiration", "same_person"] = "inspiration"
-    consent_confirmed: bool = False
-
-
 class OutputOut(BaseModel):
     id: uuid.UUID
     position: int
@@ -103,7 +59,11 @@ class OutputOut(BaseModel):
 class ShootOut(BaseModel):
     id: uuid.UUID
     status: str
-    Apparel_id: uuid.UUID
+    Apparel_id: uuid.UUID | None
+    tool: str
+    params: dict
+    source_url: str | None
+    warnings: list[str]
     preset_id: uuid.UUID
     preset_name: str | None
     brand_model_id: uuid.UUID | None
@@ -167,6 +127,10 @@ async def shoot_out(db: AsyncSession, s: Shoot, with_outputs: bool = True) -> Sh
         id=s.id,
         status=s.status,
         Apparel_id=s.Apparel_id,
+        tool=s.tool,
+        params=s.params,
+        source_url=storage.presign_get(s.source_keys[0]) if s.source_keys else None,
+        warnings=s.preset_snapshot.get("warnings", []),
         preset_id=s.preset_id,
         preset_name=s.preset_snapshot.get("name"),
         brand_model_id=s.brand_model_id,
@@ -318,7 +282,7 @@ async def create_shoot(
         raise not_found("Preset")
     if body.brand_model_id:
         bm = await db.get(BrandModel, body.brand_model_id)
-        if not bm or bm.workspace_id != user.workspace_id:
+        if not bm or (bm.workspace_id != user.workspace_id and not bm.is_house):
             raise not_found("Brand model")
 
     custom = (body.custom_prompt or "").strip()
@@ -346,6 +310,8 @@ async def create_shoot(
         workspace_id=user.workspace_id,
         Apparel_id=apparel.id,
         preset_id=preset.id,
+        source_keys=[apparel.clean_key],
+        params=body.model_dump(mode="json", exclude={"Apparel_id", "num_images"}),
         brand_model_id=body.brand_model_id,
         preset_snapshot={
             "slug": preset.slug,
@@ -372,13 +338,18 @@ async def create_shoot(
         credits_held=cost,
         status="queued",
     )
+    return await save_job(db, user, shoot)
+
+
+async def save_job(db, user, shoot):
+    cost, idempotency_key = shoot.credits_held, shoot.idempotency_key
     db.add(shoot)
     try:
         await db.flush()
         # hold + shoot + outputs commit together, or not at all
         await db.run_sync(lambda s: ledger.hold_for_shoot(s, user.workspace_id, shoot.id, cost))
         db.add_all(
-            [Output(workspace_id=user.workspace_id, shoot_id=shoot.id, position=i) for i in range(body.num_images)]
+            [Output(workspace_id=user.workspace_id, shoot_id=shoot.id, position=i) for i in range(shoot.num_images)]
         )
         await db.commit()
     except IntegrityError:
@@ -501,7 +472,7 @@ def _slug(text_: str | None, fallback: str) -> str:
 
 
 async def _download_base(db: AsyncSession, shoot: Shoot) -> str:
-    apparel = await db.get(Apparel, shoot.Apparel_id)
+    apparel = await db.get(Apparel, shoot.Apparel_id) if shoot.Apparel_id else None
     return f"{_slug(apparel.name if apparel else None, 'apparel')}_{_slug(shoot.preset_snapshot.get('slug'), 'shoot')}"
 
 
@@ -512,9 +483,7 @@ async def _clean_key(out: Output) -> str:
     try:
         return await asyncio.to_thread(cleaning.clean_now, out.id)
     except CleanerError as exc:
-        raise AppError(
-            "cleaning_failed", "Could not remove the image's metadata; try again in a moment", 503
-        ) from exc
+        raise AppError("cleaning_failed", "Could not remove the image's metadata; try again in a moment", 503) from exc
 
 
 def _attachment(filename: str) -> dict:
@@ -611,7 +580,8 @@ async def redo_output(
     if out.redo_count >= settings.max_free_redos_per_output:
         raise AppError("redo_limit", "No free redos left for this image", 402)
     await rate_limit(f"redo:{user.workspace_id}", settings.shoot_rate_limit_per_minute * 3)
-    await _check_spend_cap(db)
+    if not shoot.preset_snapshot.get("local"):
+        await _check_spend_cap(db)
     out.redo_count += 1
     out.redo_reasons = [
         *out.redo_reasons,
@@ -621,7 +591,7 @@ async def redo_output(
     await db.commit()
     from app.workers.tasks import regenerate_output
 
-    regenerate_output.apply_async(args=[str(out.id)], queue="realtime")
+    regenerate_output.apply_async(args=[str(out.id)], queue="exports" if shoot.priority == "exports" else "realtime")
     return output_out(out)
 
 
@@ -644,3 +614,175 @@ async def finalize_shoot(
         await db.commit()
         await db.refresh(shoot)
     return await shoot_out(db, shoot)
+
+
+class JobIn(BaseModel, extra="forbid"):
+    garment_id: uuid.UUID | None = None
+    source_keys: list[str] = Field(default_factory=list, max_length=1)
+    source_output_id: uuid.UUID | None = None
+    params: dict = Field(default_factory=dict)
+    num_images: int = Field(1, ge=1)
+
+
+def get_tool(tool):
+    if tool not in registry:
+        raise not_found("Tool")
+    return registry[tool]()
+
+
+@router.get("/tools")
+async def list_tools(user: CurrentUser = Depends(current_user)):
+    return [
+        dict(
+            name=t.name,
+            label=t.label,
+            credits_per_image=t.credits_per_image,
+            max_images=t.max_images,
+            needs_garment=t.needs_garment,
+            needs_source_photo=t.needs_source_photo,
+            accepts_garment=t.accepts_garment,
+            params=t.Params.model_json_schema(),
+        )
+        for t in registry.values()
+    ]
+
+
+@router.get("/tools/{tool}/jobs")
+async def tool_history(
+    tool: str,
+    cursor: uuid.UUID | None = None,
+    limit: int = Query(10, ge=1, le=50),
+    user: CurrentUser = Depends(current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from sqlalchemy import tuple_
+
+    get_tool(tool)
+    name = "photoshoot" if tool == "ai_model_tryon" else tool
+    q = select(Shoot).where(Shoot.workspace_id == user.workspace_id, Shoot.tool == name)
+    if cursor:
+        last = await get_shoot(db, user, cursor)
+        q = q.where(tuple_(Shoot.created_at, Shoot.id) < (last.created_at, last.id))
+    rows = (await db.scalars(q.order_by(Shoot.created_at.desc(), Shoot.id.desc()).limit(limit + 1))).all()
+    return {
+        "items": [await shoot_out(db, s) for s in rows[:limit]],
+        "next_cursor": rows[limit - 1].id if len(rows) > limit else None,
+    }
+
+
+def clean_upload(key, ws, moderate):
+    if not key.startswith(f"ws/{ws}/uploads/") or ".." in key:
+        raise AppError("forbidden_key", "Invalid workspace upload", 403)
+    meta = storage.head(key)
+    if not meta or meta["ContentLength"] > settings.max_upload_bytes:
+        raise AppError("invalid_upload", "Upload missing or too large", 422)
+    try:
+        png, img = imaging.reencode(storage.get_bytes(key))
+        quality = imaging.input_quality(img)
+    except Exception as exc:
+        raise AppError("invalid_image", "Cannot read this image", 422) from exc
+    if moderate and not settings.use_mock_ai:
+        from app.ai.providers.base import ProviderError
+        from app.ai.providers.openai_provider import moderate_image
+
+        try:
+            if moderate_image(png)["flagged"]:
+                raise AppError("image_blocked", "Image failed moderation", 422)
+        except ProviderError as exc:
+            raise AppError("moderation_unavailable", "Try again later", 503) from exc
+    dest = f"ws/{ws}/inputs/{uuid.uuid4()}.png"
+    storage.put_bytes(dest, png)
+    return dest, quality["issues"] + quality["warnings"]
+
+
+@router.post("/tools/{tool}/jobs", response_model=ShootOut, status_code=201)
+async def start_job(
+    tool: str,
+    body: JobIn,
+    key: str = Header(..., alias="Idempotency-Key", min_length=8, max_length=200),
+    user: CurrentUser = Depends(current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    engine = get_tool(tool)
+    ws = user.workspace_id
+    previous = await db.scalar(select(Shoot).where(Shoot.workspace_id == ws, Shoot.idempotency_key == key))
+    if previous:
+        return await shoot_out(db, previous)
+    if body.num_images > engine.max_images:
+        raise AppError("too_many_images", "Image limit exceeded", 422)
+    if (body.source_keys and body.source_output_id) or (
+        engine.needs_garment and (not body.garment_id or body.source_output_id or body.source_keys)
+    ):
+        raise AppError("invalid_source", "Choose one valid input", 422)
+    try:
+        p = engine.Params.model_validate(body.params)
+    except ValidationError as exc:
+        raise AppError("invalid_params", exc.errors()[0]["msg"], 422) from exc
+    if tool == "ai_model_tryon":
+        return await create_shoot(
+            ShootIn(Apparel_id=body.garment_id, num_images=body.num_images, **p.model_dump()), key, user, db
+        )
+    await rate_limit(f"shoots:{ws}", settings.shoot_rate_limit_per_minute)
+    if not engine.local:
+        await _check_spend_cap(db)
+    source = list(body.source_keys)
+    garment_id = body.garment_id
+    if body.source_output_id:
+        out = await db.get(Output, body.source_output_id)
+        if not out or out.workspace_id != ws or not out.image_key or out.status not in ("ready", "needs_review"):
+            raise not_found("Output")
+        source = [out.image_key]
+        garment_id = garment_id or (await get_shoot(db, user, out.shoot_id)).Apparel_id
+    garment = await db.get(Apparel, garment_id) if garment_id else None
+    if garment_id and (not garment or garment.workspace_id != ws or garment.status != "ready"):
+        raise not_found("Ready garment")
+    if garment and not source and (engine.needs_garment or engine.accepts_garment):
+        source = [garment.clean_key]
+    brand = getattr(p, "brand_model_id", None)
+    if brand:
+        bm = await db.get(BrandModel, brand)
+        if not bm or (bm.workspace_id != ws and not bm.is_house):
+            raise not_found("Brand model")
+    preset = await db.scalar(select(Preset).where(Preset.slug == "studio-white"))
+    if not preset:
+        raise not_found("Studio preset")
+    snapshot = dict(
+        slug=tool,
+        name=engine.label,
+        credits_per_image=engine.credits_per_image,
+        category=garment.category if garment else None,
+        uploaded=bool(body.source_keys),
+        warnings=[],
+        local=engine.local,
+    )
+    shoot = Shoot(
+        tool=tool,
+        workspace_id=ws,
+        Apparel_id=garment_id,
+        preset_id=preset.id,
+        brand_model_id=brand,
+        preset_snapshot=snapshot,
+        params=p.model_dump(mode="json"),
+        num_images=body.num_images,
+        source_keys=source,
+        idempotency_key=key,
+        credits_held=engine.credits_per_image * body.num_images,
+        priority="exports" if tool == "remove_background" else "realtime",
+    )
+    engine.validate(shoot, p)
+    if getattr(p, "custom_scene", None):
+        await _moderate_text(p.custom_scene)
+    if body.source_keys:
+        source[0], snapshot["warnings"] = await run_in_threadpool(
+            clean_upload, source[0], ws, tool != "remove_background"
+        )
+    ref = getattr(p, engine.reference, None) if engine.reference else None
+    if ref:
+        clean, _ = await run_in_threadpool(clean_upload, ref, ws, True)
+        source.append(clean)
+    if garment and (getattr(p, "pose", None) == "back_view" or getattr(p, "angle", None) == "back"):
+        if len(garment.source_keys) > 1:
+            back, _ = await run_in_threadpool(clean_upload, garment.source_keys[1], ws, True)
+            source.append(back)
+            snapshot["back"] = True
+    return await save_job(db, user, shoot)

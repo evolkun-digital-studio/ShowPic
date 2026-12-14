@@ -160,7 +160,7 @@ const NAV: { label: string; href: string; icon: LucideIcon; match: (p: string) =
   { label: "Home", href: "/", icon: Home, match: (p) => p === "/" },
   { label: "Apparel", href: "/apparel", icon: Shirt, match: (p) => p.startsWith("/apparel") || p.startsWith("/garments") },
   { label: "AI models", href: "/models", icon: User, match: (p) => p.startsWith("/models") || p.startsWith("/brand-models") },
-  { label: "Model shoot", href: "/shoot", icon: Camera, match: (p) => p === "/shoot" || p.startsWith("/shoot/") || p.startsWith("/dashboard") || (p.startsWith("/shoots/") && !p.startsWith("/shoots/new")) },
+  { label: "Model shoot", href: "/model-shoot", icon: Camera, match: (p) => p.startsWith("/model-shoot") || p === "/shoot" || p.startsWith("/shoot/") || p.startsWith("/dashboard") || (p.startsWith("/shoots/") && !p.startsWith("/shoots/new")) },
   { label: "My looks", href: "/looks", icon: Bookmark, match: (p) => p.startsWith("/looks") },
   { label: "Studio canvas", href: "/shoots/new", icon: Workflow, match: (p) => p.startsWith("/shoots/new") },
 ];

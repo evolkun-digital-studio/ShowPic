@@ -105,3 +105,9 @@ body { overscroll-behavior-y: none; }
 @media (prefers-reduced-motion: reduce) { .card-glow::before { transition: none; } }
 /* Dark-on-white surfaces (white header button, white icon circles) keep dark text in every state. */
 .sp .on-white, .sp .on-white:hover, .sp .on-white:visited, .sp .on-white:focus-visible { color: #0B0B0D; }
+
+.tool-form :is(select, textarea, input[type="text"]) {
+  @apply mt-1 block min-h-11 w-full rounded-xl border border-sp-border bg-white px-3 py-2 text-sm;
+}
+.tool-form details label { @apply my-2 block; }
+.tool-form input[type="checkbox"] { accent-color: var(--text-primary); }

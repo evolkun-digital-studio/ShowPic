@@ -8,10 +8,11 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import { ArrowRight, CloudUpload, Loader2, Plus } from "lucide-react";
 import { ErrorBox, IconBadge, Img, Pill, SiteImg, StudioShell, btnPrimary, btnSecondary, cardCls, cx } from "@/components/studio/StudioShell";
 import {
-  ACCEPTED_TYPES, CATEGORIES, CREDITS_PER_SHOT, MAX_UPLOAD_MB, SCENES, SHOT_COUNTS, TOOLS,
+  ACCEPTED_TYPES, CATEGORIES, CREDITS_PER_SHOT, MAX_UPLOAD_MB, SCENES, SHOT_COUNTS, TOOLS, toolPath,
 } from "@/config/studio";
 import { createShoot, getModels, getShoot, uploadApparel } from "@/lib/studio-api";
-import type { ApparelCategory, Scene, ToolId, UploadedApparel } from "@/lib/types";
+import { tokenStore } from "@/lib/api";
+import type { ApparelCategory, Scene, UploadedApparel } from "@/lib/types";
 
 function Step({ n, title, children }: { n: number; title: string; children: React.ReactNode }) {
   return (
@@ -27,8 +28,7 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
 
 function Workspace() {
   const params = useSearchParams();
-  const router = useRouter();
-  const tool = (TOOLS.find((t) => t.id === params.get("tool")) ?? TOOLS[0]);
+  const tool = TOOLS[0];
 
   const [category, setCategory] = useState<ApparelCategory>("Dress");
   const [apparel, setApparel] = useState<UploadedApparel | null>(null);
@@ -53,19 +53,6 @@ function Workspace() {
     enabled: !!shootId,
     refetchInterval: (q) => (q.state.data && ["done", "failed"].includes(q.state.data.status) ? false : 1500),
   });
-
-  const toolRow = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const row = toolRow.current;
-    const active = row?.querySelector<HTMLElement>('[aria-pressed="true"]');
-    if (row && active && row.scrollWidth > row.clientWidth) row.scrollLeft = active.getBoundingClientRect().left - row.getBoundingClientRect().left + row.scrollLeft - 4;
-  }, [tool.id]);
-
-  const setTool = (id: ToolId) => {
-    const sp = new URLSearchParams(params.toString());
-    sp.set("tool", id);
-    router.replace(`/shoot?${sp}`, { scroll: false });
-  };
 
   async function handleFile(file: File) {
     setUploadError(null);
@@ -115,29 +102,7 @@ function Workspace() {
   }, [starting, shootId]);
 
   return (
-    <div className="grid grid-cols-1 items-start gap-4 p-4 md:px-8 lg:grid-cols-[340px_minmax(0,1fr)] lg:gap-6 xl:grid-cols-[240px_340px_minmax(0,1fr)]">
-      {/* Tool list */}
-      <nav aria-label="Tools" className="card-glow no-glow min-w-0 rounded-[24px] p-2 lg:col-span-2 xl:col-span-1 xl:p-3">
-        {/* Below xl: one swipeable row (active tool scrolled into view). xl: vertical list like the sidebar. */}
-        <div ref={toolRow} className="sp-scroll flex snap-x gap-1 overflow-x-auto xl:flex-col xl:overflow-visible">
-          {TOOLS.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              aria-pressed={t.id === tool.id}
-              onClick={() => setTool(t.id)}
-              className={cx(
-                "badge-host flex min-h-[44px] shrink-0 snap-start items-center gap-3 whitespace-nowrap rounded-full py-1 pl-1 pr-4 text-left text-sm font-medium transition-colors duration-150",
-                t.id === tool.id ? "bg-sp-sidebar-active text-sp-primary" : "text-sp-secondary hover:bg-sp-sidebar-hover hover:text-sp-primary",
-              )}
-            >
-              <IconBadge icon={t.icon} size={34} />
-              {t.label}
-            </button>
-          ))}
-        </div>
-      </nav>
-
+    <div className="grid grid-cols-1 items-start gap-4 p-4 md:px-8 lg:grid-cols-[340px_minmax(0,1fr)] lg:gap-6">
       {/* Settings */}
       <div className="card-glow no-glow flex min-w-0 flex-col gap-5 rounded-[24px] px-4 pt-5 sm:px-6 sm:pt-[26px] max-md:pb-0 md:pb-[26px]">
         <h2 className="text-[20px] font-semibold text-sp-primary">{tool.label}</h2>
@@ -281,11 +246,28 @@ function Workspace() {
   );
 }
 
+// Retain the browser-only quick shoot demo for visitors without a workspace.
+function ShootEntry() {
+  const params = useSearchParams();
+  const router = useRouter();
+  const [demo, showDemo] = useState(false);
+  useEffect(() => {
+    const shoot = params.get("shoot");
+    if (!tokenStore.get() && !params.get("tool")) {
+      showDemo(true);
+      return;
+    }
+    const tool = TOOLS.find((t) => t.id === params.get("tool")) ?? TOOLS[0];
+    router.replace(toolPath(tool.id) + (shoot ? "?shoot=" + encodeURIComponent(shoot) : ""));
+  }, [params, router]);
+  return demo ? <Workspace /> : null;
+}
+
 export default function ShootPage() {
   return (
     <StudioShell breadcrumb={[{ label: "Home", href: "/" }, { label: "Model shoot" }]}>
       <Suspense fallback={null}>
-        <Workspace />
+        <ShootEntry />
       </Suspense>
     </StudioShell>
   );

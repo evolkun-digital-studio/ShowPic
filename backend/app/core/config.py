@@ -1,6 +1,7 @@
 from functools import lru_cache
 from typing import Literal
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -51,6 +52,8 @@ class Settings(BaseSettings):
 
     signup_free_credits: int = 20
     max_free_redos_per_output: int = 2
+    enhancer: Literal["local", "ai"] = "local"
+    remove_bg_credits: int = Field(1, ge=0, le=1)
     max_images_per_shoot: int = 8
     daily_ai_spend_cap_usd: float = 50.0
     shoot_rate_limit_per_minute: int = 10
