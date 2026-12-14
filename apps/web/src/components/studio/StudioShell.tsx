@@ -195,7 +195,8 @@ function Sidebar() {
   return (
     <nav
       aria-label="Main"
-      className="sticky top-4 my-4 ml-4 mr-8 hidden h-[calc(100vh-32px)] w-60 shrink-0 flex-col overflow-y-auto rounded-[24px] bg-sp-sidebar p-3 [box-shadow:var(--sidebar-shadow)] md:flex"
+      data-lenis-prevent
+      className="sticky top-4 my-4 ml-4 mr-8 hidden h-[calc(100dvh-32px)] w-60 shrink-0 flex-col overflow-y-auto rounded-[24px] bg-sp-sidebar p-3 [box-shadow:var(--sidebar-shadow)] md:flex"
     >
       <Link href="/" className="block px-3 pb-6 pt-3 text-[22px] font-bold tracking-[2px] !text-sp-sidebar-active-text">ShowPic</Link>
       <NavList />
@@ -228,7 +229,7 @@ function ProfileMenu({ signedIn, name }: { signedIn: boolean; name: string }) {
         <IconCircle icon={User} size={40} />
       </button>
       {open && (
-        <div role="menu" className="sp-panel absolute right-0 top-[calc(100%+8px)] z-40 w-56 rounded-[20px] border border-sp-border bg-sp-card p-2 [box-shadow:var(--sidebar-shadow)]">
+        <div role="menu" data-lenis-prevent className="sp-panel absolute right-0 top-[calc(100%+8px)] z-40 w-56 rounded-[20px] border border-sp-border bg-sp-card p-2 [box-shadow:var(--sidebar-shadow)]">
           {name && <p className="truncate px-3 pb-2 pt-1 text-[12px] text-sp-secondary">{name}</p>}
           <Link role="menuitem" href="/settings" className={item}><IconBadge icon={Settings} size={34} /> Settings</Link>
           <button role="menuitem" type="button" onClick={logout} className={item}><IconBadge icon={LogOut} size={34} /> Sign out</button>
@@ -253,7 +254,7 @@ function MobileNav({ signedIn }: { signedIn: boolean }) {
       <button type="button" aria-label="Open menu" aria-expanded={open} onClick={() => setOpen(true)} className="flex h-11 w-11 items-center justify-center rounded-full md:hidden">
         <IconBadge icon={Menu} size={40} />
       </button>
-      <div className={cx("fixed inset-0 z-50 md:hidden", !open && "pointer-events-none")} role="dialog" aria-modal="true" aria-label="Menu" aria-hidden={!open} inert={!open || undefined}>
+      <div className={cx("fixed inset-0 z-50 md:hidden", !open && "pointer-events-none")} role="dialog" aria-modal="true" aria-label="Menu" aria-hidden={!open} inert={!open || undefined} data-lenis-prevent>
         <button type="button" aria-label="Close menu" tabIndex={-1} onClick={() => setOpen(false)}
           className={cx("absolute inset-0 bg-[rgba(11,42,58,0.35)] transition-opacity duration-200", open ? "opacity-100" : "opacity-0")} />
         <nav
@@ -295,14 +296,17 @@ export function StudioShell({ children, sidebar = true, breadcrumb }: {
   const me = useQuery({ queryKey: ["studio-me"], queryFn: () => (tokenStore.get() ? api.me() : null), retry: false });
   const name = me.data?.name || me.data?.email || "";
   const [scrolled, setScrolled] = useState(false);
+  const scrollMarker = useRef<HTMLSpanElement>(null);
   useEffect(() => {
-    const on = () => setScrolled(window.scrollY > 4);
-    on();
-    window.addEventListener("scroll", on, { passive: true });
-    return () => window.removeEventListener("scroll", on);
+    const marker = scrollMarker.current;
+    if (!marker) return;
+    const observer = new IntersectionObserver(([entry]) => setScrolled(!entry.isIntersecting));
+    observer.observe(marker);
+    return () => observer.disconnect();
   }, []);
   return (
-    <div className="sp flex min-h-screen overflow-x-clip font-jakarta">
+    <div className="sp relative flex min-h-[100dvh] overflow-x-clip font-jakarta">
+      <span ref={scrollMarker} aria-hidden className="pointer-events-none absolute top-1 h-px w-px" />
       {sidebar && <Sidebar />}
       <div className="flex min-w-0 flex-1 flex-col">
       <header

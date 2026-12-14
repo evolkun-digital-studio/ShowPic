@@ -17,11 +17,14 @@
 .visual-frosted { background: var(--visual-frosted-white); }
 .visual-monochrome g { filter: grayscale(1); }
 body { @apply text-ink antialiased; background: var(--site-background); }
+body { overscroll-behavior-y: none; }
+[data-lenis-prevent] { -webkit-overflow-scrolling: touch; }
+[role="dialog"], [role="menu"] { overscroll-behavior: contain; }
 
 
 /* ShowPic theme tokens (shared by every page). */
 :root {
-  --bg-page: #A0E0EF;
+  --bg-page: #BFE7EA;
   --text-on-page: #0B2A3A;
   --text-on-page-muted: #2E5566;
   --text-on-page-2: var(--text-on-page-muted);
