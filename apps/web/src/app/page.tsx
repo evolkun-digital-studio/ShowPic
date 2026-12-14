@@ -18,19 +18,10 @@ function FeatureCard() {
       className="flex flex-col gap-4 card-glow card-light rounded-[24px] p-5 max-md:items-center max-md:text-center sm:p-[30px] md:min-h-[300px]"
     >
       <h1 className="text-[28px] font-normal leading-[1.15] md:text-[32px] md:leading-tight lg:text-[38px]">
-        <span className="block text-white">From apparel</span>
-        <span className="block text-sp-text3">to on-model shoot</span>
+        <span className="block text-white">Turn Apparel Into</span>
+        <span className="block text-sp-text3">Studio-Ready Shoots</span>
       </h1>
       <p className="text-[15px] text-sp-text2">Upload your clothes, pick an AI model, and see exactly how every piece looks when worn.</p>
-      <div className="mt-auto max-md:flex max-md:flex-col max-md:items-center">
-        <p className="text-[15px] font-semibold text-white">3 simple steps</p>
-        <div className="mt-3 flex gap-2" aria-hidden>
-          <span className="h-2.5 w-2.5 rounded-full bg-white" />
-          <span className="h-2.5 w-2.5 rounded-full border border-white" />
-          <span className="h-2.5 w-2.5 rounded-full border border-white" />
-        </div>
-        <p className="mt-3 text-[13px] text-sp-text2">Apparel → Model shoot → The look. No prompts, no photographer, no studio.</p>
-      </div>
     </div>
   );
 }
@@ -42,11 +33,20 @@ function ExampleRow({ panel }: { panel: ExamplePanel }) {
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const update = () => setEdge({ start: el.scrollLeft <= 1, end: el.scrollLeft + el.clientWidth >= el.scrollWidth - 1 });
+    const update = () => {
+      const start = el.scrollLeft <= 1;
+      const end = el.scrollLeft + el.clientWidth >= el.scrollWidth - 1;
+      setEdge((previous) => previous.start === start && previous.end === end ? previous : { start, end });
+    };
     update();
-    el.addEventListener("scroll", update, { passive: true });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onScroll = () => {
+      if (timer) return;
+      timer = setTimeout(() => { timer = undefined; update(); }, 100);
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", update);
-    return () => { el.removeEventListener("scroll", update); window.removeEventListener("resize", update); };
+    return () => { el.removeEventListener("scroll", onScroll); window.removeEventListener("resize", update); clearTimeout(timer); };
   }, []);
   return (
     <section className="flex flex-col gap-4 card-glow card-light rounded-[24px] p-4 sm:p-[30px] md:flex-row md:gap-5">
@@ -58,7 +58,7 @@ function ExampleRow({ panel }: { panel: ExamplePanel }) {
           <button type="button" aria-label={`Next ${panel.title} examples`} onClick={() => scroll(1)} disabled={edge.end} className="badge-arrow rounded-full"><IconBadge icon={ArrowRight} size={40} /></button>
         </div>
       </div>
-      <div ref={ref} className="sp-scroll flex min-w-0 flex-1 snap-x snap-mandatory gap-3 overflow-x-auto max-md:-mx-4 max-md:scroll-px-4 max-md:px-4">
+      <div ref={ref} data-lenis-prevent className="sp-scroll flex min-w-0 flex-1 snap-x snap-mandatory gap-3 overflow-x-auto max-md:-mx-4 max-md:scroll-px-4 max-md:px-4">
         {panel.images.map((im) => (
           <figure key={im.slot} className="w-[70%] shrink-0 snap-start md:w-[180px]">
             <div className="relative">
@@ -164,7 +164,7 @@ export default function HomePage() {
         <section>
           <TwoTone a="How it" b="works" className="mb-4 max-md:mb-3 max-md:!text-[20px]" />
           {/* Mobile: swipeable row, 78vw cards so the next one peeks. md+: three columns. */}
-          <div className="sp-scroll -mx-4 flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 md:mx-0 md:grid md:grid-cols-3 md:gap-[18px] md:overflow-visible md:px-0">
+          <div data-lenis-prevent className="sp-scroll -mx-4 flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 md:mx-0 md:grid md:grid-cols-3 md:gap-[18px] md:overflow-visible md:px-0">
             {STEPS.map((s, i) => (
               <Card key={s.title} className="card-light badge-host w-[78vw] shrink-0 snap-start !gap-3 !p-4 md:w-auto md:!gap-4 md:!p-[22px]">
                 <SiteImg slot={HOME_IMAGES.steps[i]} alt={s.title} fit={i === 0 ? "contain" : "cover"} className={cx(i === 0 && "!bg-sp-apparel", "md:hidden")} ratio="4/3" sizes="78vw" />

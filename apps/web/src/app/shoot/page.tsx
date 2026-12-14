@@ -119,7 +119,7 @@ function Workspace() {
       {/* Tool list */}
       <nav aria-label="Tools" className="card-glow no-glow min-w-0 rounded-[24px] p-2 lg:col-span-2 xl:col-span-1 xl:p-3">
         {/* Below xl: one swipeable row (active tool scrolled into view). xl: vertical list like the sidebar. */}
-        <div ref={toolRow} className="sp-scroll flex snap-x gap-1 overflow-x-auto xl:flex-col xl:overflow-visible">
+        <div ref={toolRow} data-lenis-prevent className="sp-scroll flex snap-x gap-1 overflow-x-auto xl:flex-col xl:overflow-visible">
           {TOOLS.map((t) => (
             <button
               key={t.id}

@@ -1,9 +1,8 @@
-import path from "path";
 import type { Config } from "tailwindcss";
 
 export default {
-  // Absolute so the class scan works whatever directory the dev server starts in.
-  content: [path.join(__dirname, "src/**/*.{ts,tsx}")],
+  // Resolve the scan path relative to this config, regardless of the working directory.
+  content: { relative: true, files: ["./src/**/*.{ts,tsx}"] },
   theme: {
     extend: {
       colors: {

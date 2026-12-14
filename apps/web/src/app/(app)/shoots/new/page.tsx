@@ -60,7 +60,9 @@ const pick = <T,>(xs: T[]): T => xs[Math.floor(Math.random() * xs.length)];
 
 const chip = (on: boolean) =>
   `rounded-full border px-3 py-1 text-xs transition disabled:cursor-not-allowed disabled:opacity-50 ${
-    on ? "border-ink bg-ink text-white" : "border-line bg-white text-ink-soft hover:border-ink-mute"
+    on
+      ? "border-[color:color-mix(in_srgb,var(--sidebar-active)_80%,var(--text-primary))] bg-sp-sidebar-active text-sp-sidebar-active-text"
+      : "border-line bg-white text-ink-soft hover:border-[color:color-mix(in_srgb,var(--sidebar-active)_80%,var(--text-primary))]"
   }`;
 
 function LookSection({

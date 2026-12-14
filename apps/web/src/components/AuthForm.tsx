@@ -33,7 +33,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center px-6">
+    <div className="flex min-h-[100dvh] items-center justify-center px-6">
       <div className="w-full max-w-sm">
         <Link href="/" className="font-display text-2xl">
           Studio
