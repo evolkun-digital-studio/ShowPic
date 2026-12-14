@@ -92,6 +92,8 @@ class OutputOut(BaseModel):
     qa_details: dict
     model: str | None
     kept: bool
+    clean_status: str = "none"
+    download_url: str | None = None
     redo_count: int
     redos_left: int
     # The highest QA-scoring finished image in the shoot: surfaced as the "best shot" so brands review it first

@@ -58,7 +58,7 @@ function ExampleRow({ panel }: { panel: ExamplePanel }) {
           <button type="button" aria-label={`Next ${panel.title} examples`} onClick={() => scroll(1)} disabled={edge.end} className="badge-arrow rounded-full"><IconBadge icon={ArrowRight} size={40} /></button>
         </div>
       </div>
-      <div ref={ref} data-lenis-prevent className="sp-scroll flex min-w-0 flex-1 snap-x snap-mandatory gap-3 overflow-x-auto max-md:-mx-4 max-md:scroll-px-4 max-md:px-4">
+      <div ref={ref} className="sp-scroll flex min-w-0 flex-1 snap-x snap-mandatory gap-3 overflow-x-auto max-md:-mx-4 max-md:scroll-px-4 max-md:px-4">
         {panel.images.map((im) => (
           <figure key={im.slot} className="w-[70%] shrink-0 snap-start md:w-[180px]">
             <div className="relative">
@@ -164,7 +164,7 @@ export default function HomePage() {
         <section>
           <TwoTone a="How it" b="works" className="mb-4 max-md:mb-3 max-md:!text-[20px]" />
           {/* Mobile: swipeable row, 78vw cards so the next one peeks. md+: three columns. */}
-          <div data-lenis-prevent className="sp-scroll -mx-4 flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 md:mx-0 md:grid md:grid-cols-3 md:gap-[18px] md:overflow-visible md:px-0">
+          <div className="sp-scroll -mx-4 flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 md:mx-0 md:grid md:grid-cols-3 md:gap-[18px] md:overflow-visible md:px-0">
             {STEPS.map((s, i) => (
               <Card key={s.title} className="card-light badge-host w-[78vw] shrink-0 snap-start !gap-3 !p-4 md:w-auto md:!gap-4 md:!p-[22px]">
                 <SiteImg slot={HOME_IMAGES.steps[i]} alt={s.title} fit={i === 0 ? "contain" : "cover"} className={cx(i === 0 && "!bg-sp-apparel", "md:hidden")} ratio="4/3" sizes="78vw" />

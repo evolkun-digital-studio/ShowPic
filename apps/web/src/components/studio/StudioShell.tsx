@@ -195,7 +195,6 @@ function Sidebar() {
   return (
     <nav
       aria-label="Main"
-      data-lenis-prevent
       className="sticky top-4 my-4 ml-4 mr-8 hidden h-[calc(100dvh-32px)] w-60 shrink-0 flex-col overflow-y-auto rounded-[24px] bg-sp-sidebar p-3 [box-shadow:var(--sidebar-shadow)] md:flex"
     >
       <Link href="/" className="block px-3 pb-6 pt-3 text-[22px] font-bold tracking-[2px] !text-sp-sidebar-active-text">ShowPic</Link>
@@ -229,7 +228,7 @@ function ProfileMenu({ signedIn, name }: { signedIn: boolean; name: string }) {
         <IconCircle icon={User} size={40} />
       </button>
       {open && (
-        <div role="menu" data-lenis-prevent className="sp-panel absolute right-0 top-[calc(100%+8px)] z-40 w-56 rounded-[20px] border border-sp-border bg-sp-card p-2 [box-shadow:var(--sidebar-shadow)]">
+        <div role="menu" className="sp-panel absolute right-0 top-[calc(100%+8px)] z-40 w-56 rounded-[20px] border border-sp-border bg-sp-card p-2 [box-shadow:var(--sidebar-shadow)]">
           {name && <p className="truncate px-3 pb-2 pt-1 text-[12px] text-sp-secondary">{name}</p>}
           <Link role="menuitem" href="/settings" className={item}><IconBadge icon={Settings} size={34} /> Settings</Link>
           <button role="menuitem" type="button" onClick={logout} className={item}><IconBadge icon={LogOut} size={34} /> Sign out</button>
@@ -254,7 +253,7 @@ function MobileNav({ signedIn }: { signedIn: boolean }) {
       <button type="button" aria-label="Open menu" aria-expanded={open} onClick={() => setOpen(true)} className="flex h-11 w-11 items-center justify-center rounded-full md:hidden">
         <IconBadge icon={Menu} size={40} />
       </button>
-      <div className={cx("fixed inset-0 z-50 md:hidden", !open && "pointer-events-none")} role="dialog" aria-modal="true" aria-label="Menu" aria-hidden={!open} inert={!open || undefined} data-lenis-prevent>
+      <div className={cx("fixed inset-0 z-50 md:hidden", !open && "pointer-events-none")} role="dialog" aria-modal="true" aria-label="Menu" aria-hidden={!open} inert={!open || undefined}>
         <button type="button" aria-label="Close menu" tabIndex={-1} onClick={() => setOpen(false)}
           className={cx("absolute inset-0 bg-[rgba(11,42,58,0.35)] transition-opacity duration-200", open ? "opacity-100" : "opacity-0")} />
         <nav

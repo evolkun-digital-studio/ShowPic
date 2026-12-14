@@ -88,6 +88,8 @@ export type Output = {
   redo_count: number;
   redos_left: number;
   recommended: boolean;
+  clean_status: CleanStatus;
+  download_url: string | null;
 };
 
 export type CleanStatus = "none" | "cleaning" | "clean" | "failed";

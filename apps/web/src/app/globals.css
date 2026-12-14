@@ -18,7 +18,6 @@
 .visual-monochrome g { filter: grayscale(1); }
 body { @apply text-ink antialiased; background: var(--site-background); }
 body { overscroll-behavior-y: none; }
-[data-lenis-prevent] { -webkit-overflow-scrolling: touch; }
 [role="dialog"], [role="menu"] { overscroll-behavior: contain; }
 
 

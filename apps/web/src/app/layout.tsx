@@ -1,9 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
-import "lenis/dist/lenis.css";
 import { Providers } from "./providers";
-import { SmoothScrollProvider } from "@/components/SmoothScrollProvider";
 
 const jakarta = Plus_Jakarta_Sans({ subsets: ["latin"], weight: ["400", "500", "600", "700", "800"], variable: "--font-jakarta" });
 
@@ -19,7 +17,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" className={jakarta.variable}>
       <body className="min-h-[100dvh] font-sans">
-        <SmoothScrollProvider><Providers>{children}</Providers></SmoothScrollProvider>
+        <Providers>{children}</Providers>
       </body>
     </html>
   );
