@@ -107,7 +107,15 @@ body { overscroll-behavior-y: none; }
 .sp .on-white, .sp .on-white:hover, .sp .on-white:visited, .sp .on-white:focus-visible { color: #0B0B0D; }
 
 .tool-form :is(select, textarea, input[type="text"]) {
-  @apply mt-1 block min-h-11 w-full rounded-xl border border-sp-border bg-white px-3 py-2 text-sm;
+  @apply mt-1.5 block min-h-10 w-full rounded-xl border border-sp-border bg-white px-3 py-2 text-sm;
+  color: var(--text-primary);
+  font-weight: 400;
 }
+.tool-form select { @apply h-10 py-0; }
+.tool-form :is(label, legend) { font-size: 13px; font-weight: 500; color: var(--text-secondary); }
+/* Form body: selects pair up two per row (dense fill), everything else spans the full width. */
+.tool-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: row dense; gap: 14px 12px; align-content: start; }
+.tool-body > * { grid-column: span 2; min-width: 0; }
+.tool-body > label:has(> select) { grid-column: span 1; }
 .tool-form details label { @apply my-2 block; }
 .tool-form input[type="checkbox"] { accent-color: var(--text-primary); }

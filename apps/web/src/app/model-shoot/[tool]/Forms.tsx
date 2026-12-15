@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Camera, Maximize, ZoomIn, Undo, Redo } from "lucide-react";
 import { useState } from "react";
 import { api, uploadFiles, type ToolSpec, type Preset } from "@/lib/api";
-import { Pill } from "@/components/studio/StudioShell";
+import { Chip } from "@/components/studio/StudioShell";
 
 export type Values = Record<string, string>;
 export type Fields = { spec: ToolSpec; v: Values; set: (k: string, value: string) => void; presets: Preset[] };
@@ -21,14 +21,14 @@ function Choice({ f, k, options, chips = false }: { f: Fields; k: string; option
     return (
       <fieldset>
         <legend>{human(k)}</legend>
-        <div className="mt-2 flex flex-wrap gap-1">
+        <div className="mt-1.5 flex flex-wrap gap-2">
           {choices.map((x, i) => {
             const Icon = icons[i];
             return (
-              <Pill key={x} active={f.v[k] === x} onClick={() => f.set(k, x)}>
-                {k === "angle" && Icon && <Icon size={16} className="mr-1 inline" />}
+              <Chip key={x} active={f.v[k] === x} onClick={() => f.set(k, x)}>
+                {k === "angle" && Icon && <Icon size={14} className="mr-1.5" aria-hidden />}
                 {human(x)}
-              </Pill>
+              </Chip>
             );
           })}
         </div>
@@ -109,11 +109,11 @@ function Look({ f }: { f: Fields }) {
             </select>
           </label>
         ))}
-      <div className="flex flex-wrap gap-1">
+      <div className="mt-2 flex flex-wrap gap-2">
         {data.extras.map((o) => {
           const a = f.v.extras?.split(",").filter(Boolean) ?? [];
           return (
-            <Pill
+            <Chip
               key={o.value}
               active={a.includes(o.value)}
               onClick={() =>
@@ -127,7 +127,7 @@ function Look({ f }: { f: Fields }) {
               }
             >
               {o.label}
-            </Pill>
+            </Chip>
           );
         })}
       </div>
@@ -314,11 +314,11 @@ function Background(f: Fields) {
             key={x}
             type="button"
             aria-pressed={x === f.v.background}
-            className="rounded-xl border p-2 aria-pressed:ring-2 aria-pressed:ring-black"
+            className="rounded-xl border border-[#E3E6EA] bg-white p-2 text-[13px] transition-colors hover:bg-[#EEFFE6] aria-pressed:border-[#8CCB6E] aria-pressed:bg-sp-sidebar-active"
             onClick={() => f.set("background", x)}
           >
             <span
-              className="mb-2 block h-8 rounded-lg"
+              className="mb-1.5 block h-7 rounded-lg"
               style={{
                 background:
                   x === "transparent"

@@ -24,7 +24,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
           ? await api.signup({ email, password, brand_name: String(f.get("brand_name")), name: String(f.get("name") || "") || undefined })
           : await api.login({ email, password });
       tokenStore.set(res.access_token);
-      router.replace("/dashboard");
+      router.replace("/");
     } catch (err) {
       setError(err);
     } finally {

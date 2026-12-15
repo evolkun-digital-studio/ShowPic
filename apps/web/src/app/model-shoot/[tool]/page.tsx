@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useCallback, useRef, useState, Suspense } from "react";
+import { ImageIcon } from "lucide-react";
 import Link from "next/link";
 import { notFound, useParams, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient, useInfiniteQuery } from "@tanstack/react-query";
@@ -8,7 +9,7 @@ import { api, uploadFiles, newIdempotencyKey, type ToolSpec, type Job } from "@/
 import { useRequireAuth } from "@/lib/auth";
 import { useDrawer } from "@/components/useDrawer";
 import { OutputCard, busy, useShootEvents } from "@/components/OutputCard";
-import { StudioShell, IconBadge, Img, btnPrimary, cardCls, cx } from "@/components/studio/StudioShell";
+import { StudioShell, IconBadge, Img, btnPrimary, cx } from "@/components/studio/StudioShell";
 import { ErrorNote } from "@/components/ui";
 import { forms, defaults, type Values } from "./Forms";
 import { buildParams } from "./params";
@@ -36,7 +37,7 @@ function Tools({ name }: { name: string }) {
       <button ref={trigger} className="rounded-full bg-white px-5 py-3 text-sm md:hidden" onClick={() => toggle(true)}>
         Choose tool ▾
       </button>
-      <nav aria-label="Tools" className="sidebar-nav card-glow hidden flex-col gap-1 rounded-[24px] p-3 md:flex">
+      <nav aria-label="Tools" className="sidebar-nav card-glow hidden flex-col gap-1 rounded-[24px] p-3 md:flex lg:min-h-0 lg:overflow-y-auto" data-lenis-prevent>
         {links}
       </nav>
       {open && (
@@ -106,7 +107,7 @@ function InputPicker({ spec, input, pick }: { spec: ToolSpec; input: Input; pick
     "Upload",
   ];
   return (
-    <div className="space-y-3">
+    <div className={cx("space-y-3", !garment && tab === "Upload" && "sm:grid sm:grid-cols-[auto_minmax(0,1fr)] sm:items-start sm:gap-3 sm:space-y-0")}>
       <div className="flex flex-wrap gap-1">
         {tabs.map((t) => (
           <button
@@ -153,16 +154,18 @@ function InputPicker({ spec, input, pick }: { spec: ToolSpec; input: Input; pick
               </select>
             </label>
           )}
-          <label className="dropzone block cursor-pointer rounded-xl p-4 text-center">
+          <label className="dropzone block cursor-pointer rounded-xl p-3 text-center focus-within:outline focus-within:outline-2 focus-within:outline-offset-2">
             {preview ? (
-              <Img src={preview} ratio="4/3" fit="contain" alt="Selected input" />
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img src={preview} className="mx-auto h-10 max-w-full object-contain" alt="Selected input" />
             ) : (
               "Choose a JPG, PNG or WebP"
             )}
+            <span className="mx-auto mt-2 block w-fit rounded-md border border-sp-border bg-white px-3 py-1 text-xs text-sp-primary">Choose file</span>
             <input
               key={category}
               type="file"
-              className="mt-2 w-full text-xs"
+              className="sr-only"
               accept="image/jpeg,image/png,image/webp"
               disabled={upload.isPending}
               onChange={(e) => {
@@ -232,14 +235,14 @@ function InputPicker({ spec, input, pick }: { spec: ToolSpec; input: Input; pick
 
 function CreditsSummary({ price, count, balance }: { price: number; count: number; balance?: number }) {
   return (
-    <p>
+    <p className="text-xs text-sp-secondary">
       {price} per image · {price * count} credits held · {balance ?? "…"} available
     </p>
   );
 }
 function RunButton({ disabled, pending }: { disabled: boolean; pending: boolean }) {
   return (
-    <button type="submit" disabled={disabled || pending} className={btnPrimary}>
+    <button type="submit" disabled={disabled || pending} className={cx(btnPrimary, "w-full")}>
       {pending ? "Starting…" : "Run tool"}
     </button>
   );
@@ -253,13 +256,13 @@ function ToolHistory({ name, select }: { name: string; select: (id: string) => v
     getNextPageParam: (r) => r.next_cursor ?? undefined,
   });
   return (
-    <div className={cardCls}>
-      <h2 className="text-lg font-semibold">Recent jobs</h2>
-      <div className="flex gap-3 overflow-x-auto pb-2">
+    <div className="card-glow shrink-0 rounded-[20px] border border-sp-border p-4 lg:max-h-[180px]">
+      <h2 className="text-base font-semibold">Recent jobs</h2>
+      <div className="mt-2 flex max-h-[110px] gap-3 overflow-auto text-[13px] text-sp-secondary" data-lenis-prevent>
         {history.data?.pages
           .flatMap((p) => p.items)
           .map((s) => (
-            <button key={s.id} type="button" className="w-28 shrink-0 text-left text-xs" onClick={() => select(s.id)}>
+            <button key={s.id} type="button" className="w-16 shrink-0 text-left text-xs" onClick={() => select(s.id)}>
               {(s.outputs[0]?.image_url || s.source_url) && (
                 <Img src={(s.outputs[0]?.image_url || s.source_url)!} alt={s.status} ratio="1" />
               )}
@@ -285,9 +288,9 @@ function ResultsGrid({ id, refresh }: { id: string; refresh: () => void }) {
   const finish = useMutation({ mutationFn: () => api.finalize(id), onSuccess: refresh });
   if (!s) return <ErrorNote error={job.error} />;
   return (
-    <div className={cardCls}>
-      <h2 className="text-lg font-semibold" aria-live="polite">
-        Results · {s.status}
+    <div className="card-glow min-h-[280px] rounded-[20px] border border-sp-border p-5 lg:flex lg:min-h-0 lg:flex-1 lg:flex-col">
+      <h2 className="text-base font-semibold" aria-live="polite">
+        Preview · {s.status}
       </h2>
       {s.status === "done" && (
         <Link className="underline" href={"/looks/" + s.id}>
@@ -296,7 +299,7 @@ function ResultsGrid({ id, refresh }: { id: string; refresh: () => void }) {
       )}
       {s.error && <p role="alert">{s.error}</p>}
       {s.warnings?.length > 0 && <p>Input warnings · {s.warnings.join(", ").replaceAll("_", " ")}</p>}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
+      <div className="mt-3 grid gap-3 overflow-auto rounded-xl border border-dashed border-sp-border p-3 sm:grid-cols-2 lg:min-h-0 lg:flex-1" data-lenis-prevent>
         {s.source_url && (
           <div>
             <Img src={s.source_url} alt="Before" fit="contain" ratio="2/3" />
@@ -373,12 +376,13 @@ function Workspace({ spec }: { spec: ToolSpec }) {
   return (
     <>
       <form
-        className={cx(cardCls, "tool-form min-w-0 text-sm")}
+        className="card-glow tool-form flex min-w-0 flex-col rounded-[20px] border border-sp-border text-sm lg:min-h-0 lg:overflow-hidden"
         onSubmit={(e) => {
           e.preventDefault();
           if (params && !disabled && !run.isPending) run.mutate({ ...input, num_images: count, params });
         }}
       >
+        <div className="tool-body p-5 lg:min-h-0 lg:flex-1 lg:overflow-y-auto" data-lenis-prevent>
         <h1 className="text-xl font-semibold">{spec.label}</h1>
         <InputPicker spec={spec} input={input} pick={pick} />
         <Form spec={spec} v={v} set={set} presets={options} />
@@ -422,17 +426,23 @@ function Workspace({ spec }: { spec: ToolSpec }) {
             </select>
           </label>
         )}
+        <ErrorNote error={run.error || credits.error || presets.error} />
+        </div>
+        <div className="sticky bottom-0 z-20 space-y-2 rounded-b-[20px] border-t border-sp-border bg-sp-card px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3">
         <CreditsSummary count={count} price={price} balance={credits.data?.balance} />
         <RunButton disabled={disabled} pending={run.isPending} />
-        <ErrorNote error={run.error || credits.error || presets.error} />
+        </div>
       </form>
-      <section id="results" className="min-w-0 scroll-mt-20 space-y-5 md:col-span-2 lg:col-span-1">
+      <section id="results" className="flex min-w-0 scroll-mt-20 flex-col gap-5 lg:min-h-0">
         {id ? (
           <ResultsGrid key={id} id={id} refresh={refresh} />
         ) : (
-          <div className={cardCls}>
-            <h2 className="text-lg font-semibold">Preview</h2>
-            <p>Run {spec.label} to compare the result with your original.</p>
+          <div className="card-glow flex min-h-[280px] flex-col rounded-[20px] border border-sp-border p-5 lg:min-h-0 lg:flex-1">
+            <h2 className="text-base font-semibold">Preview</h2>
+            <div className="mt-3 flex min-h-[180px] flex-1 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-sp-border p-5 text-center text-[13px] text-sp-secondary">
+              <ImageIcon size={24} aria-hidden />
+              <p>Run {spec.label} to compare the result with your original.</p>
+            </div>
           </div>
         )}
         <ToolHistory name={name} select={display} />
@@ -448,8 +458,8 @@ function Studio() {
   if (!TOOLS.some((t) => toolSlug(t.id) === slug)) notFound();
   const spec = specs.data?.find((t) => t.name === slug.replaceAll("-", "_"));
   return (
-    <StudioShell sidebar={false} breadcrumb={[{ label: "Home", href: "/" }, { label: "Model shoot" }]}>
-      <div className="grid items-start gap-5 p-4 md:grid-cols-[230px_minmax(0,1fr)] md:px-8 lg:grid-cols-[230px_330px_minmax(0,1fr)]">
+    <StudioShell fit sidebar={false} breadcrumb={[{ label: "Home", href: "/" }, { label: "Model shoot" }]}>
+      <div className="grid gap-5 p-4 md:grid-cols-[230px_minmax(0,1fr)_minmax(0,0.62fr)] md:px-8 lg:min-h-0 lg:flex-1 lg:grid-cols-[230px_minmax(0,1.4fr)_minmax(300px,1fr)] lg:pb-5">
         <Tools name={slug} />
         {spec ? (
           <Workspace key={slug + query.toString()} spec={spec} />

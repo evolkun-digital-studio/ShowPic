@@ -129,7 +129,28 @@ export function Pill({ active, onClick, children }: { active?: boolean; onClick?
       onClick={onClick}
       className={cx(
         "min-h-[44px] rounded-full border px-4 text-[13px] font-medium transition",
-        active ? "btn-dark border-transparent" : "border-sp-border bg-white text-sp-primary hover:border-sp-secondary",
+        active ? "border-transparent bg-sp-sidebar-active" : "border-sp-border bg-white hover:bg-sp-sidebar-active",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** Compact selectable chip (32px) shared by every tool's option groups. */
+export const chipCls =
+  "inline-flex h-8 items-center justify-center whitespace-nowrap rounded-full border px-3.5 py-1.5 text-[13px] font-medium transition-colors";
+export function Chip({ active, onClick, children, disabled, className }: { active?: boolean; onClick?: () => void; children: React.ReactNode; disabled?: boolean; className?: string }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={!!active}
+      disabled={disabled}
+      onClick={onClick}
+      className={cx(
+        chipCls,
+        active ? "border-[#8CCB6E] bg-sp-sidebar-active text-sp-sidebar-active-text" : "border-[#E3E6EA] bg-white hover:bg-[#EEFFE6]",
+        className,
       )}
     >
       {children}
@@ -286,9 +307,11 @@ function MobileNav({ signedIn }: { signedIn: boolean }) {
   );
 }
 
-export function StudioShell({ children, sidebar = true, breadcrumb }: {
+export function StudioShell({ children, sidebar = true, breadcrumb, fit = false }: {
   children: React.ReactNode;
   sidebar?: boolean;
+  /** Desktop (lg+): lock the shell to one viewport; children fill the rest of the height under the top bar. */
+  fit?: boolean;
   breadcrumb?: { label: string; href?: string }[];
 }) {
   const credits = useQuery({ queryKey: ["studio-credits"], queryFn: getCredits, refetchInterval: 15_000 });
@@ -304,7 +327,7 @@ export function StudioShell({ children, sidebar = true, breadcrumb }: {
     return () => observer.disconnect();
   }, []);
   return (
-    <div className="sp relative flex min-h-[100dvh] overflow-x-clip font-jakarta">
+    <div className={cx("sp relative flex min-h-[100dvh] overflow-x-clip font-jakarta", fit && "lg:h-[100dvh] lg:overflow-hidden")}>
       <span ref={scrollMarker} aria-hidden className="pointer-events-none absolute top-1 h-px w-px" />
       {sidebar && <Sidebar />}
       <div className="flex min-w-0 flex-1 flex-col">
@@ -333,7 +356,7 @@ export function StudioShell({ children, sidebar = true, breadcrumb }: {
           <ProfileMenu signedIn={!!me.data} name={name} />
         </div>
       </header>
-      <main className="min-w-0 flex-1 pb-[env(safe-area-inset-bottom)]">
+      <main className={cx("min-w-0 flex-1 pb-[env(safe-area-inset-bottom)]", fit && "lg:flex lg:min-h-0 lg:flex-col")}>
         {breadcrumb && (
           <nav aria-label="Breadcrumb" className="px-4 pt-2 text-[13px] text-sp-onpage2 sm:px-8">
             <ol className="flex flex-wrap items-center gap-2">
