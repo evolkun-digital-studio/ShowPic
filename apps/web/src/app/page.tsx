@@ -122,7 +122,7 @@ function MobileToolGrid({ tools }: { tools: typeof RECOMMENDED_TOOLS }) {
   );
 }
 
-// Light feature cards (Quick Shoot / Studio Canvas): same radius, padding and layout as <Card>, with the light #D8FFC5 hover glow.
+// Light feature cards (Quick Shoot / Studio Canvas): same radius, padding and layout as <Card>, with a soft hover tone.
 const lightCard = "flex flex-col gap-4 card-glow card-light rounded-[24px] p-5 sm:p-[30px]";
 const lightCardBtn =
   "mt-auto inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-[#2C2C2C] px-6 py-3.5 text-sm font-semibold !text-[#FFFFFF] transition hover:bg-[#3A3A3A] active:bg-[#1F1F1F] focus-visible:!outline focus-visible:!outline-2 focus-visible:!outline-offset-2 focus-visible:!outline-[#2C2C2C]";

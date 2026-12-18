@@ -252,6 +252,40 @@ SHOTS = [
 ]
 
 
+# Customer direction from the guided shoot flow. "auto" adds nothing. These win over the style reference's angle
+# and light, but never over PRODUCT fidelity.
+CAMERA_ANGLES = {
+    "auto": None,
+    "front": "straight-on, eye level, model facing the camera, full garment front visible",
+    "three_quarter": "three-quarter view, body turned about 45 degrees, eye level",
+    "side": "side profile, body turned 90 degrees, eye level",
+    "back": "from behind, model facing away (over-the-shoulder glance allowed), full garment back visible",
+    "low_angle": "low angle, camera below waist height looking up at the model",
+    "high_angle": "high angle, camera above head height looking down at the model",
+    "wide_fisheye": "close, wide fisheye lens with strong edge curvature, garment centred and undistorted",
+    "close_up": "tight crop from chest to waist on the garment, fabric texture and print sharp",
+}
+LIGHTS = {
+    "auto": None,
+    "studio_soft": "soft, even studio light from large softboxes, gentle shadows, clean colour",
+    "daylight": "natural overcast daylight, soft shadows, true-to-life colour",
+    "golden_hour": "warm low golden-hour sun, long soft shadows, warm film tone",
+    "hard_sun": "bright midday sun, crisp hard shadows, saturated clean colour",
+    "flash": "direct on-camera flash, crisp subject, darker falloff behind, editorial snapshot look",
+    "night": "night, practical city lights and neon, model lit by a soft key, rich contrast",
+}
+
+
+def direction_lines(camera: str | None = None, light: str | None = None) -> list[str]:
+    """CAMERA ANGLE / LIGHT lines for what the customer picked; empty for auto or unknown values."""
+    out = []
+    if CAMERA_ANGLES.get(camera or "auto"):
+        out.append("CAMERA ANGLE (customer choice, overrides the style reference): " + CAMERA_ANGLES[camera] + ".")
+    if LIGHTS.get(light or "auto"):
+        out.append("LIGHT (customer choice, overrides the style reference): " + LIGHTS[light] + ".")
+    return out
+
+
 def _Apparel_facts(Apparel: dict) -> list[str]:
     confirmed = Apparel.get("confirmed") or {}
     colours = confirmed.get("colour_names") or [c["hex"] for c in Apparel.get("colours", [])[:2]]

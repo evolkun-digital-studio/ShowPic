@@ -244,6 +244,9 @@ export const api = {
       prompt_mode: PromptMode;
       custom_prompt?: string | null;
       look?: Look;
+      style_id?: string;
+      camera?: string;
+      light?: string;
     },
     idempotencyKey: string,
   ) => post<Shoot>("/v1/shoots", d, { idempotencyKey }),
