@@ -1,8 +1,7 @@
 "use client";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Camera, Maximize, ZoomIn, Undo, Redo } from "lucide-react";
-import { useState } from "react";
-import { api, uploadFiles, type ToolSpec, type Preset } from "@/lib/api";
+import { api, type ToolSpec, type Preset } from "@/lib/api";
 import { Chip } from "@/components/studio/StudioShell";
 
 export type Values = Record<string, string>;
@@ -44,47 +43,6 @@ function Choice({ f, k, options, chips = false }: { f: Fields; k: string; option
           </option>
         ))}
       </select>
-    </label>
-  );
-}
-
-function RefUpload({ f, k, title }: { f: Fields; k: string; title: string }) {
-  const [status, msg] = useState("");
-  return (
-    <label>
-      {title}
-      <input
-        key={f.v[k] ?? "empty"}
-        type="file"
-        accept="image/jpeg,image/png,image/webp"
-        disabled={status === "Uploading…"}
-        onChange={async (e) => {
-          const file = e.target.files?.[0];
-          if (!file) return;
-          f.set(k, "");
-          msg("Uploading…");
-          try {
-            const [key] = await uploadFiles([file]);
-            f.set(k, key);
-            msg("Uploaded");
-          } catch (err) {
-            msg((err as Error).message);
-          }
-        }}
-      />
-      <small role="status">{status}</small>
-      {f.v[k] && (
-        <button
-          className="ml-2 underline"
-          type="button"
-          onClick={() => {
-            f.set(k, "");
-            msg("");
-          }}
-        >
-          Remove reference
-        </button>
-      )}
     </label>
   );
 }
@@ -184,24 +142,8 @@ function TryOn(f: Fields) {
           />
         </label>
       )}
-      {f.v.prompt_mode === "reference" ? (
-        <>
-          {["model", "outfit", "pose"].map((role) => (
-            <RefUpload key={role} f={f} k={role} title={human(role) + " reference"} />
-          ))}
-          {f.v.model && <Choice f={f} k="model_ref_mode" />}
-          <label>
-            Reference note
-            <textarea
-              maxLength={300}
-              value={f.v.reference_note ?? ""}
-              onChange={(e) => f.set("reference_note", e.target.value)}
-            />
-          </label>
-        </>
-      ) : (
-        <Look f={f} />
-      )}
+      <small>Each shoot is styled from the ShowPic editorial library.</small>
+      <Look f={f} />
     </>
   );
 }
@@ -217,9 +159,9 @@ function Dress(f: Fields) {
 function Pose(f: Fields) {
   return (
     <>
-      <Choice f={f} k="mode" options={["preset", "reference"]} />
-      {f.v.mode === "reference" ? (
-        <RefUpload f={f} k="pose_reference_key" title="Pose reference" />
+      <Choice f={f} k="mode" options={["preset", "style_library"]} />
+      {f.v.mode === "style_library" ? (
+        <small>A pose from the ShowPic editorial library is chosen for you.</small>
       ) : (
         <Choice f={f} k="pose" chips />
       )}
@@ -229,14 +171,9 @@ function Pose(f: Fields) {
 function Model(f: Fields) {
   return (
     <>
-      <Choice f={f} k="mode" options={["look", "brand", "reference"]} />
+      <Choice f={f} k="mode" options={["look", "brand"]} />
       {f.v.mode === "brand" ? (
         <Brand f={f} />
-      ) : f.v.mode === "reference" ? (
-        <>
-          <RefUpload f={f} k="model_reference_key" title="Model reference" />
-          <Choice f={f} k="model_ref_mode" />
-        </>
       ) : (
         <Look f={f} />
       )}
@@ -249,7 +186,7 @@ function Angle(f: Fields) {
 function Scene(f: Fields) {
   return (
     <>
-      <Choice f={f} k="mode" options={["preset", "custom", "reference"]} />
+      <Choice f={f} k="mode" options={["preset", "custom", "style_library"]} />
       {f.v.mode === "custom" ? (
         <label>
           Scene description (10–300 characters)
@@ -259,8 +196,8 @@ function Scene(f: Fields) {
             onChange={(e) => f.set("custom_scene", e.target.value)}
           />
         </label>
-      ) : f.v.mode === "reference" ? (
-        <RefUpload f={f} k="scene_reference_key" title="Scene reference" />
+      ) : f.v.mode === "style_library" ? (
+        <small>A location from the ShowPic editorial library is chosen for you.</small>
       ) : (
         <Choice f={f} k="scene" />
       )}
@@ -373,7 +310,6 @@ export const forms: Record<string, (f: Fields) => React.ReactNode> = {
 };
 export const defaults: Values = {
   prompt_mode: "realistic",
-  model_ref_mode: "inspiration",
   length: "maxi",
   occasion: "studio",
   pose: "standing_front",

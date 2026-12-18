@@ -106,9 +106,11 @@ export type Shoot = {
   preset_name: string | null;
   brand_model_id: string | null;
   num_images: number;
-  prompt_mode: PromptMode;
+  /** "reference" only on shoots made before the style library replaced customer reference photos. */
+  prompt_mode: PromptMode | "reference";
   custom_prompt: string | null;
   look: Partial<Look>;
+  /** Read-only: photos of old reference-mode shoots. New shoots are styled from the ShowPic library. */
   references: ReferenceOut[];
   model_ref_mode: ModelRefMode;
   credits_held: number;
@@ -123,8 +125,8 @@ export type Credits = {
   entries: { id: string; amount: number; type: string; note: string | null; created_at: string }[];
 };
 
-/** realistic = our prompt + look options; custom = your own scene text; reference = from reference images. */
-export type PromptMode = "realistic" | "custom" | "reference";
+/** realistic = our prompt + look options; custom = your own scene text. Both are styled from the ShowPic library. */
+export type PromptMode = "realistic" | "custom";
 
 /** Outfit styling + model appearance. Values come from GET /v1/look-options; "any"/"auto" = not chosen. */
 export type Look = {
@@ -153,10 +155,9 @@ export type LookOptions = {
   max_extras: number;
 };
 
-/** Reference-mode photos. Keys come from uploadFiles(); at most 3 per role and 6 in total. */
+/** Reference photos stored on old shoots (read-only; new shoots cannot add them). */
 export type ReferenceRole = "model" | "outfit" | "pose";
-export type ReferenceIn = { key: string; role: ReferenceRole };
-export type ReferenceOut = ReferenceIn & { url: string | null };
+export type ReferenceOut = { key: string; role: ReferenceRole; url: string | null };
 /** inspiration = similar look, new face; same_person = this exact person (needs their written consent). */
 export type ModelRefMode = "inspiration" | "same_person";
 
@@ -243,10 +244,6 @@ export const api = {
       prompt_mode: PromptMode;
       custom_prompt?: string | null;
       look?: Look;
-      references?: ReferenceIn[];
-      reference_note?: string | null;
-      model_ref_mode?: ModelRefMode;
-      consent_confirmed?: boolean;
     },
     idempotencyKey: string,
   ) => post<Shoot>("/v1/shoots", d, { idempotencyKey }),

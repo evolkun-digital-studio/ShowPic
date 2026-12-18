@@ -10,7 +10,7 @@ from decimal import Decimal
 from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 
-from app.ai import imaging, prompts, qa
+from app.ai import imaging, prompts, qa, style_library
 from app.ai.providers.base import GenerationRequest, PermanentProviderError, ProviderError
 from app.ai.router import route
 from app.core import storage
@@ -173,62 +173,40 @@ def Apparel_reference_signature(Apparel_png: bytes) -> list[float]:
     return imaging.ab_signature(imaging.load(Apparel_png))
 
 
-REF_ROLE_ORDER = ("model", "outfit", "pose")
-MAX_INPUT_IMAGES = 8  # product + brand model / reference images sent to the provider
+MAX_INPUT_IMAGES = 8  # product + brand model photos + style reference sent to the provider
 MAX_BRAND_MODEL_REFS = 3
 
 
-def clean_reference_key(key: str) -> str:
-    return key.rsplit(".", 1)[0] + "-clean.png"
+def style_seed(shoot_id: uuid.UUID, position: int) -> int:
+    """Stable per image: neighbouring images of one shoot walk through different library entries."""
+    return shoot_id.int % 2**31 + position
 
 
-def prepare_references(shoot_id: uuid.UUID) -> list[dict]:
-    """Re-encode each shoot reference once (strips metadata, max 2048 px) and store "<key>-clean.png".
-    Idempotent: references that already have a clean_key are skipped. Returns the updated list."""
-    with sync_session() as db:
-        shoot = db.get(Shoot, shoot_id)
-        refs = [dict(r) for r in (shoot.references or [])]
-        todo = [r for r in refs if not r.get("clean_key")]
-        if not todo:
-            return refs
-        for r in todo:
-            try:
-                clean_png, _ = imaging.reencode(storage.get_bytes(r["key"]))
-            except Exception as exc:
-                raise PermanentProviderError(f"{r['role']} reference image could not be read") from exc
-            r["clean_key"] = clean_reference_key(r["key"])
-            storage.put_bytes(r["clean_key"], clean_png)
-        shoot.references = refs  # new list, so the JSONB change is saved
-    return refs
+def choose_style(shoot: Shoot, output: Output, preset: dict, garment_meta: dict | None) -> dict | None:
+    """The library entry for this image. A redo reuses the entry stored in the output's generation_meta."""
+    entry = style_library.get_entry((output.generation_meta or {}).get("style_reference"))
+    return entry or style_library.pick_reference(preset, garment_meta, style_seed(shoot.id, output.position))
 
 
-def provider_inputs(brand_model_pngs: list[bytes], refs: list[dict]):
-    """Fixed order after the product: brand model photos, then model, outfit and pose references, capped so
-    the product plus these is at most MAX_INPUT_IMAGES. Returns (pngs, labels incl. PRODUCT, references used)."""
+def provider_inputs(brand_model_pngs: list[bytes], style_entry: dict | None):
+    """Fixed order after the product: brand model photos, then the style library photo, capped so the product
+    plus these is at most MAX_INPUT_IMAGES. Returns (pngs, labels incl. PRODUCT)."""
     labels = [prompts.PRODUCT]
     pngs: list[bytes] = []
-    for png in brand_model_pngs[:MAX_BRAND_MODEL_REFS]:
+    for png in brand_model_pngs[: min(MAX_BRAND_MODEL_REFS, MAX_INPUT_IMAGES - 2)]:
         pngs.append(png)
         labels.append(prompts.BRAND_MODEL)
-    used = []
-    for role in REF_ROLE_ORDER:
-        for r in refs:
-            if r["role"] != role or len(labels) >= MAX_INPUT_IMAGES:
-                continue
-            pngs.append(storage.get_bytes(r["clean_key"]))
-            labels.append(prompts.REF_LABELS[role])
-            used.append({"key": r["key"], "role": role})
-    return pngs, labels, used
+    if style_entry and len(labels) < MAX_INPUT_IMAGES:
+        pngs.append(style_library.library_png(style_entry))
+        labels.append(prompts.STYLE_REFERENCE)
+    return pngs, labels
 
 
 def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
     """Generate one image, QA it, retry once with a new seed if it fails QA. Returns final output status.
     Caller must already have claimed the output (status 'generating').
-    Redo goes through here too, so it reuses the shoot's mode and stored (already cleaned) references."""
-    with sync_session() as db:
-        reference_mode = db.get(Shoot, shoot_id).prompt_mode == "reference"
-    # Only reference mode sends reference images; the other modes never load them
-    references = prepare_references(shoot_id) if reference_mode else []
+    Redo goes through here too, so it reuses the shoot's mode and the same style library entry."""
+    style_entry = None
     with sync_session() as db:
         shoot = db.get(Shoot, shoot_id)
         from app.ai.tools import registry
@@ -251,6 +229,12 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
                 model = db.get(BrandModel, shoot.brand_model_id)
                 engine.refs.extend(imaging.reencode(storage.get_bytes(k))[0] for k in model.reference_keys[:3])
                 engine.attributes = model.attributes
+            engine.style = None
+            if not engine.local and engine.wants_style(params):
+                style_entry = choose_style(shoot, output, {}, None)
+                engine.refs.append(style_library.library_png(style_entry))
+                engine.style = {"guide": style_library.style_guide(), "entry": style_entry,
+                                "image": len(engine.refs) + 1}  # fmt: skip
             image_labels, refs_used = ["source"], shoot.source_keys[1:]
         else:
             apparel = db.get(Apparel, shoot.Apparel_id)
@@ -262,20 +246,25 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
                 imaging.to_png(imaging.load(storage.get_bytes(k)))
                 for k in (bm.reference_keys if bm else [])[:MAX_BRAND_MODEL_REFS]
             ]
-            refs, image_labels, refs_used = provider_inputs(bm_pngs, references)
-            position = db.get(Output, output_id).position
+            output = db.get(Output, output_id)
+            # Every on-model shoot is styled from one library photo; flat lays have no model, so none
+            if shoot.preset_snapshot.get("kind") != "flatlay":
+                style_entry = choose_style(shoot, output, shoot.preset_snapshot, apparel.Apparel_json)
+            refs, image_labels = provider_inputs(bm_pngs, style_entry)
+            # Shoots made in the removed reference mode regenerate as realistic (their photos are no longer sent)
+            mode = "custom" if shoot.prompt_mode == "custom" else "realistic"
             prompt = prompts.build_prompt(
                 shoot.preset_snapshot,
                 apparel.Apparel_json,
                 {"attributes": bm.attributes} if bm else None,
-                mode=shoot.prompt_mode,
+                mode=mode,
                 custom_prompt=shoot.custom_prompt,
-                position=position,
+                position=output.position,
                 look=shoot.look,
                 image_labels=image_labels,
-                model_ref_mode=shoot.model_ref_mode,
-                reference_note=shoot.custom_prompt if reference_mode else None,
+                style={"guide": style_library.style_guide(), "entry": style_entry} if style_entry else None,
             )
+            refs_used = []
             if prompts.REALISM_RULES not in prompt:
                 prompt += "\n" + prompts.REALISM_RULES
             prompt += "\nPRESERVE: " + registry["ai_model_tryon"].preserve
@@ -343,8 +332,8 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
                     "preset_version": shoot.preset_snapshot.get("version"),
                     "prompt_mode": shoot.prompt_mode,
                     "look": shoot.look,
-                    "model_ref_mode": shoot.model_ref_mode,
                     "references": refs_used,
+                    "style_reference": style_entry["id"] if style_entry else None,
                     "input_images": image_labels,
                     **result.meta,
                 },

@@ -312,7 +312,7 @@ def test_look_brand_model_overrides_appearance_but_not_styling():
     look = {"style": "y2k", "region": "south_asian", "skin_tone": "deep", "hair": "locs"}
     p = prompts.build_prompt(LOOK_PRESET, LOOK_Apparel, {"attributes": {}}, look=look)
     assert "South Asian" not in p and "deep brown" not in p and "locs" not in p
-    assert prompts.STYLES["y2k"] in p and "reference photos" in p
+    assert prompts.STYLES["y2k"] in p and "BRAND MODEL photos" in p
 
 
 def test_look_custom_mode_only_adds_explicit_choices_and_flatlay_skips_model():

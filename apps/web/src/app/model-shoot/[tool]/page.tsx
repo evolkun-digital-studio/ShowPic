@@ -340,7 +340,7 @@ function Workspace({ spec }: { spec: ToolSpec }) {
     update((prev) => ({
       ...prev,
       [k]: value,
-      ...(["model", "model_reference_key", "model_ref_mode", "real"].includes(k) ? { consent: "no" } : {}),
+      ...(k === "real" ? { consent: "no" } : {}),
     }));
     renew(newIdempotencyKey());
   };
@@ -354,10 +354,6 @@ function Workspace({ spec }: { spec: ToolSpec }) {
   const Form = forms[name];
   const upload = !!input.source_keys && name !== "remove_background";
   const params = buildParams(name, v, upload);
-  const exact =
-    v.model_ref_mode === "same_person" &&
-    ((v.mode === "reference" && name === "model_changer") || (v.prompt_mode === "reference" && !!v.model));
-  const invalidRef = v.prompt_mode === "reference" && !!v.model && (!!v.brand_model_id || preset?.kind === "flatlay");
   const refresh = () => {
     for (const k of ["shoot", "shoots", "credits", "studio-credits", "tool-history", "Apparels"])
       qc.invalidateQueries({ queryKey: [k] });
@@ -372,7 +368,7 @@ function Workspace({ spec }: { spec: ToolSpec }) {
         document.getElementById("results")?.scrollIntoView({ block: "start" });
     },
   });
-  const disabled = !params || invalidRef || !Object.keys(input).length || (credits.data?.balance ?? -1) < price * count;
+  const disabled = !params || !Object.keys(input).length || (credits.data?.balance ?? -1) < price * count;
   return (
     <>
       <form
@@ -386,8 +382,7 @@ function Workspace({ spec }: { spec: ToolSpec }) {
         <h1 className="text-xl font-semibold">{spec.label}</h1>
         <InputPicker spec={spec} input={input} pick={pick} />
         <Form spec={spec} v={v} set={set} presets={options} />
-        {invalidRef && <p>Model references need a model preset and no brand model.</p>}
-        {(v.angle === "back" || (v.pose === "back_view" && v.mode !== "reference")) && (
+        {(v.angle === "back" || (v.pose === "back_view" && v.mode !== "style_library")) && (
           <p>Back details are guessed unless the garment includes a back photo.</p>
         )}
         {upload && (
@@ -400,7 +395,7 @@ function Workspace({ spec }: { spec: ToolSpec }) {
             This photo shows a real person
           </label>
         )}
-        {((upload && v.real !== "no") || exact) && (
+        {upload && v.real !== "no" && (
           <label>
             <input
               type="checkbox"
