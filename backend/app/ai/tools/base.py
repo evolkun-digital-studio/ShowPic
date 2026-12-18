@@ -3,7 +3,7 @@
 import uuid
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.ai import imaging, prompts, qa
 from app.ai.prompts import MAX_CUSTOM_PROMPT
@@ -52,6 +52,20 @@ class TryParams(Params):
     custom_prompt: str | None = Field(default=None, max_length=MAX_CUSTOM_PROMPT)
     look: Look = Look()
     consent_confirmed: bool = False
+    # Guided flow: a library photo id sets the scene ("none" = use the preset's own scene, no library photo;
+    # unset = the worker picks one). camera / light override the angle and light; "auto" leaves them as they are.
+    style_id: str | None = Field(default=None, max_length=40)
+    camera: Literal[tuple(prompts.CAMERA_ANGLES)] = "auto"  # type: ignore[valid-type]
+    light: Literal[tuple(prompts.LIGHTS)] = "auto"  # type: ignore[valid-type]
+
+    @field_validator("style_id")
+    @classmethod
+    def _known_style(cls, v):
+        from app.ai import style_library
+
+        if v is not None and v != "none" and style_library.get_entry(v) is None:
+            raise ValueError("unknown style library entry")
+        return v
 
     @model_validator(mode="before")
     @classmethod

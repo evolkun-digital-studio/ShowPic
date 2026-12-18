@@ -1,9 +1,7 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import Image from "next/image";
-import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+<<<<<<< HEAD
 import { Suspense, useEffect, useRef, useState } from "react";
 import { ArrowRight, CloudUpload, Loader2, Plus } from "lucide-react";
 import { ErrorBox, IconBadge, Img, Pill, SiteImg, StudioShell, btnPrimary, btnSecondary, cardCls, cx } from "@/components/studio/StudioShell";
@@ -249,27 +247,29 @@ function Workspace() {
 
 // Retain the browser-only quick shoot demo for visitors without a workspace.
 function ShootEntry() {
+=======
+import { Suspense, useEffect } from "react";
+import { TOOLS, toolPath } from "@/config/studio";
+import { ShootFlow } from "./ShootFlow";
+
+/** /shoot is the guided 4-step photoshoot (upload → model → scene → photos). Links to the other tools
+ *  (?tool=change-pose …) still open their tool page. */
+function Entry() {
+>>>>>>> 8c2a991 (ne)
   const params = useSearchParams();
   const router = useRouter();
-  const [demo, showDemo] = useState(false);
+  const tool = TOOLS.find((t) => t.id === params.get("tool"));
+  const other = tool && tool.id !== "try-on";
   useEffect(() => {
-    const shoot = params.get("shoot");
-    if (!tokenStore.get() && !params.get("tool")) {
-      showDemo(true);
-      return;
-    }
-    const tool = TOOLS.find((t) => t.id === params.get("tool")) ?? TOOLS[0];
-    router.replace(toolPath(tool.id) + (shoot ? "?shoot=" + encodeURIComponent(shoot) : ""));
-  }, [params, router]);
-  return demo ? <Workspace /> : null;
+    if (other) router.replace(toolPath(tool.id));
+  }, [other, tool, router]);
+  return other ? null : <ShootFlow />;
 }
 
 export default function ShootPage() {
   return (
-    <StudioShell breadcrumb={[{ label: "Home", href: "/" }, { label: "Model shoot" }]}>
-      <Suspense fallback={null}>
-        <ShootEntry />
-      </Suspense>
-    </StudioShell>
+    <Suspense fallback={null}>
+      <Entry />
+    </Suspense>
   );
 }

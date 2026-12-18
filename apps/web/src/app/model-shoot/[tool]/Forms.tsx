@@ -251,7 +251,7 @@ function Background(f: Fields) {
             key={x}
             type="button"
             aria-pressed={x === f.v.background}
-            className="rounded-xl border border-[#E3E6EA] bg-white p-2 text-[13px] transition-colors hover:bg-[#EEFFE6] aria-pressed:border-[#8CCB6E] aria-pressed:bg-sp-sidebar-active"
+            className="rounded-xl bg-sp-inset p-2 text-[13px] ring-[#0A0A0A] transition-colors hover:bg-[#E4E4E0] aria-pressed:ring-2"
             onClick={() => f.set("background", x)}
           >
             <span

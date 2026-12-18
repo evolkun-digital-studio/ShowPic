@@ -22,6 +22,15 @@ export type ShootRequest = {
   pose?: Pose;
   shots: number;
   tool: ToolId;
+  /** Guided flow (/shoot): server preset slug, library photo id ("none" = plain preset scene), camera, light and
+   *  the model's look. All optional so older callers keep working. */
+  presetSlug?: string;
+  styleId?: string;
+  camera?: string;
+  light?: string;
+  gender?: string;
+  skinTone?: string;
+  sceneLabel?: string;
 };
 
 export type ShotImage = {
@@ -49,5 +58,7 @@ export type ShootResult = {
   scene: Scene;
   error?: string | null;
 };
+
+export type ApparelCheck = { status: "ready" | "rejected"; issues: string[]; warnings: string[] };
 
 export type LookEdit = { pose: Pose; angle: Angle; scene: Scene };
