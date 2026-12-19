@@ -74,6 +74,13 @@ class Settings(BaseSettings):
     cleaner_token: str = ""
     ai_label: Literal["iptc", "none"] = "iptc"  # iptc = tag downloads as AI-generated (IPTC DigitalSourceType)
 
+    # Protected previews (app.ai.protection): the browser only ever sees a small, watermarked copy of an unkept image
+    preview_max_side: int = 1024  # px on the long side: big enough to judge the image, too small to use
+    preview_watermark: bool = True  # visible tiled brand watermark + "SHOWPIC · PREVIEW" badge
+    watermark_text: str = "SHOWPIC"  # tiled text (backend/app/assets/showpic-logo.png is tiled instead if present)
+    forensic_watermark: bool = True  # invisible id (output + workspace owner) for leak tracing
+    display_max_side: int = 1600  # clean on-screen copy of a kept image; full resolution only via download
+
     @property
     def cors_origin_list(self) -> list[str]:
         # Never a wildcard: the API sends credentials, and the web app is same-origin through /api anyway

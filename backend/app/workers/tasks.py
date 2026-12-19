@@ -12,7 +12,7 @@ from app.db.models import Apparel, Output, Shoot
 from app.db.session import sync_session
 from app.modules.credits import ledger
 from app.modules.shoots import cleaning
-from app.workers import pipeline
+from app.workers import pipeline, previews
 from app.workers.celery_app import app
 
 log = logging.getLogger("tasks")
@@ -206,3 +206,33 @@ def cleanup_uploads(days: int = 30):
                 except Exception:
                     log.warning("could not delete %s", key)
             g.source_keys = [g.clean_key]
+
+
+@app.task(name="maintenance.build_previews")
+def build_previews(force: bool = False, limit: int | None = None):
+    """Backfill protected renditions (watermarked preview + clean display copy) for outputs made before they existed.
+    Run once after deploying migration 0008:
+      docker compose exec worker celery -A app.workers.celery_app call maintenance.build_previews
+    or synchronously:
+      docker compose exec worker python -c "from app.workers.tasks import build_previews as b; print(b())"
+    Without force it builds missing renditions and rebuilds previews of an older PREVIEW_VERSION;
+    force=True rebuilds every output (e.g. after changing the watermark settings)."""
+    with sync_session() as db:
+        q = select(Output).where(Output.image_key.is_not(None)).order_by(Output.created_at)
+        ids = [o.id for o in db.scalars(q).all() if force or previews.outdated(o)]
+        ids = ids[:limit] if limit else ids
+    summary = {"candidates": len(ids), "built": 0, "skipped": 0, "errors": 0}
+    for oid in ids:
+        try:
+            summary["built" if previews.ensure(oid, force=force) else "skipped"] += 1
+        except Exception:
+            log.exception("preview for %s failed", oid)
+            summary["errors"] += 1
+    log.info("build_previews summary: %s", summary)
+    return summary
+
+
+@app.task(name="maintenance.refresh_preview")
+def refresh_preview(output_id: str):
+    """Rebuild one outdated preview (enqueued by the API when it serves a preview of an older PREVIEW_VERSION)."""
+    return previews.ensure(uuid.UUID(output_id))

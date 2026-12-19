@@ -121,6 +121,7 @@ Tests need Postgres (with pgvector), Redis and S3. With the Compose stack runnin
 docker compose exec db createdb -U studio studio_test
 cd backend
 python -m venv .venv && . .venv/bin/activate && pip install -r requirements-dev.txt
+pip install --no-deps -r requirements-nodeps.txt   # invisible-watermark (its metadata would pull in torch)
 S3_ENDPOINT_INTERNAL=http://localhost:9000 S3_ENDPOINT_PUBLIC=http://localhost:9000 \
 S3_ACCESS_KEY=minioadmin S3_SECRET_KEY=minioadmin pytest
 ```
@@ -128,6 +129,49 @@ S3_ACCESS_KEY=minioadmin S3_SECRET_KEY=minioadmin pytest
 Covered: ledger maths, insufficient credits, concurrent holds, full shoot flow (upload → analyse → confirm → shoot →
 keep → redo → finish), idempotent replays, workspace isolation, rejected inputs, QA catching a colour error,
 and the sweeper refunding a crashed shoot.
+
+## Protected previews (screenshots of unkept images)
+
+Browsers cannot block screenshots, so an image that has not been kept (paid for) never reaches the browser at full
+quality. After QA the worker stores two renditions next to the raw file (`backend/app/ai/protection.py`):
+
+- **Preview** (`outputs.preview_key`, `ws/{ws}/previews/...jpg`): at most `PREVIEW_MAX_SIDE` px, JPEG q80, a visible
+  SHOWPIC watermark (3 x 4 diagonal grid, white 28 % over a soft dark shadow, `WATERMARK_TEXT`; or the logo from
+  `backend/app/assets/showpic-logo.png` when that file exists, see `backend/app/assets/README.md`) plus a
+  "SHOWPIC · PREVIEW" badge, and an invisible forensic watermark (invisible-watermark `dwtDct`, 32 bytes = output id +
+  workspace owner id).
+- **Display copy** (`outputs.display_key`): clean, at most 1600 px, shown once the image is kept. Full resolution is
+  only available through the metadata-cleaned download.
+
+`image_url` in every API response is the preview (unkept) or the display copy (kept). Raw files under
+`ws/*/outputs/` are never signed and the `/v1/files` proxy refuses them. The web app draws generated images with
+`ProtectedImage`: no `<img>` to save or drag, no long-press save, previews blurred while the tab is in the background
+or a screenshot shortcut is pressed, hidden when printing.
+
+| Setting | Default | |
+|---|---|---|
+| `PREVIEW_MAX_SIDE` | `1024` | long side of previews (px) |
+| `PREVIEW_WATERMARK` | `true` | visible watermark on previews |
+| `WATERMARK_TEXT` | `SHOWPIC` | tiled watermark text (when there is no logo file) |
+| `FORENSIC_WATERMARK` | `true` | invisible id in previews |
+
+A finished image always has an `image_url`: if its preview is missing, the API builds it on the spot. Previews carry
+`PREVIEW_VERSION` (`backend/app/ai/protection.py`); when you change the look, raise it and older previews are rebuilt
+in the background the next time they are requested. To rebuild everything now (the `worker` service runs the
+maintenance queue):
+
+```bash
+docker compose exec worker celery -A app.workers.celery_app call maintenance.build_previews --kwargs '{"force": true}'
+```
+
+**Tracing a leak**: `POST /v1/admin/trace-image` (owner/admin, multipart `file`) returns the output, workspace, shoot
+and creation time behind a capture. Owners search their own workspace; site admins (`SITE_ADMIN_USER_IDS`) search all.
+Crop the capture to the image first. Screenshots at any zoom, JPEG re-saves and moderate downscaling are traced;
+heavy cropping, rotation, strong resizing, filters or heavy compression can destroy the mark, so "not found" proves
+nothing.
+
+**Phase 2**: real screenshot blocking needs the native mobile app (Android `FLAG_SECURE`, iOS screen-capture
+detection). The web cannot intercept hardware-button screenshots; there we rely on the watermark.
 
 ## Useful commands
 

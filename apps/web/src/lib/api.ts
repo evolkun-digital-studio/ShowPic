@@ -72,7 +72,10 @@ export type Output = {
   id: string;
   position: number;
   status: "pending" | "generating" | "ready" | "needs_review" | "failed";
+  /** Unkept: a small watermarked preview. Kept: a clean display copy. Full resolution only via download_url. */
   image_url: string | null;
+  /** image_url is the watermarked preview (unkept): shown with screenshot deterrents. */
+  preview: boolean;
   qa_score: number | null;
   qa_details: {
     delta_e?: number;

@@ -12,6 +12,7 @@ import {
 } from "@/config/studio";
 import { createShoot, getModels, getShoot, uploadApparel } from "@/lib/studio-api";
 import { tokenStore } from "@/lib/api";
+import { ProtectedImage } from "@/components/ProtectedImage";
 import type { ApparelCategory, Scene, UploadedApparel } from "@/lib/types";
 
 function Step({ n, title, children }: { n: number; title: string; children: React.ReactNode }) {
@@ -234,7 +235,7 @@ function Workspace() {
               <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:[grid-template-columns:repeat(auto-fill,minmax(200px,1fr))]">
                 {results.images.map((im, i) => (
                   <Link key={im.id} href={`/looks/${results.id}?image=${im.id}`} aria-label={`Open shot ${i + 1}`}>
-                    <Img src={im.url} alt={`Shot ${i + 1}`} />
+                    <ProtectedImage src={im.url} alt={`Shot ${i + 1}`} preview={!!im.preview} ratio="3/4" className="rounded-[14px] bg-sp-inset" />
                   </Link>
                 ))}
               </div>

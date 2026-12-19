@@ -29,6 +29,7 @@ from app.db.models import Apparel, BrandModel, Output, Preset, ProviderCall, Sho
 from app.db.session import get_db
 from app.modules.credits import ledger
 from app.modules.shoots import cleaning
+from app.workers import previews
 
 router = APIRouter(prefix="/v1", tags=["shoots"])
 # Tool params that uploaded reference photos before the style library replaced them
@@ -43,7 +44,10 @@ class OutputOut(BaseModel):
     id: uuid.UUID
     position: int
     status: str
+    # Unkept: the watermarked preview. Kept: the clean display copy (<= DISPLAY_MAX_SIDE). Never the raw file;
+    # full resolution only through download_url once kept.
     image_url: str | None
+    preview: bool = True  # image_url is a watermarked preview (the web app adds screenshot deterrents)
     qa_score: float | None
     qa_details: dict
     model: str | None
@@ -85,13 +89,23 @@ def _api_url(path: str) -> str:
     return f"{settings.public_api_base.rstrip('/')}{path}"
 
 
+def shown_key(o: Output) -> tuple[str | None, bool]:
+    """(key the browser may load, is it the watermarked preview). A kept image without a display copy yet (made
+    before previews existed) keeps showing its preview until keep/backfill builds one."""
+    if o.kept_at is not None and o.display_key:
+        return o.display_key, False
+    return o.preview_key, True
+
+
 def output_out(o: Output) -> OutputOut:
     kept = o.kept_at is not None
+    key, is_preview = shown_key(o)
     return OutputOut(
         id=o.id,
         position=o.position,
         status=o.status,
-        image_url=storage.presign_get(o.image_key),
+        image_url=storage.presign_get(key),
+        preview=is_preview,
         qa_score=float(o.qa_score) if o.qa_score is not None else None,
         qa_details=o.qa_details,
         model=o.model,
@@ -119,18 +133,73 @@ def _mark_recommended(rows: list[Output]) -> list[OutputOut]:
     return outs
 
 
+async def _source_url(db: AsyncSession, s: Shoot) -> str | None:
+    """The job's input ("Before"). Uploads and garments are the user's own photos, shown as is. When the input was an
+    earlier generated image, show what that image may show (preview, or display copy once kept), never its raw file."""
+    if not s.source_keys:
+        return None
+    key = s.source_keys[0]
+    if not storage.is_raw_output(key):
+        return storage.presign_get(key)
+    source_id = (s.preset_snapshot or {}).get("source_output_id")
+    q = select(Output).where(Output.workspace_id == s.workspace_id)
+    q = q.where(Output.id == uuid.UUID(source_id)) if source_id else q.where(Output.image_key == key)
+    source = await db.scalar(q.limit(1))
+    if source is None:  # the earlier image was regenerated: its old raw file is not shown either
+        return None
+    return storage.presign_get(shown_key(source)[0])
+
+
+FINISHED = ("ready", "needs_review")
+
+
+async def _ensure_shown(db: AsyncSession, rows: list[Output]) -> list[Output]:
+    """A finished image always has something to show. Missing renditions are built now (synchronously, once); a
+    preview from an older PREVIEW_VERSION is still served while a worker rebuilds it in the background."""
+    missing = [
+        o.id
+        for o in rows
+        if o.status in FINISHED and o.image_key and not (o.display_key if o.kept_at else o.preview_key)
+    ]
+    for output_id in missing:
+        try:
+            await run_in_threadpool(previews.ensure, output_id)
+        except Exception:
+            log.exception("could not build preview for %s", output_id)
+    if missing:
+        ids = {o.id for o in rows}
+        fresh = await db.execute(select(Output).where(Output.id.in_(ids)).execution_options(populate_existing=True))
+        by_id = {o.id: o for o in fresh.scalars()}
+        rows = [by_id.get(o.id, o) for o in rows]
+    for o in rows:
+        if o.status in FINISHED and o.kept_at is None and o.preview_key and previews.outdated(o):
+            _enqueue_preview_refresh(o.id)
+    return rows
+
+
+def _enqueue_preview_refresh(output_id: uuid.UUID) -> None:
+    from app.core.redis import sync_redis
+    from app.workers.tasks import refresh_preview
+
+    try:  # once per output per 10 minutes, however often the page polls
+        if sync_redis.set(f"preview-refresh:{output_id}", 1, nx=True, ex=600):
+            refresh_preview.apply_async(args=[str(output_id)], queue="maintenance")
+    except Exception:
+        log.warning("could not enqueue preview refresh for %s", output_id, exc_info=True)
+
+
 async def shoot_out(db: AsyncSession, s: Shoot, with_outputs: bool = True) -> ShootOut:
     outs = []
     if with_outputs:
         rows = (await db.scalars(select(Output).where(Output.shoot_id == s.id).order_by(Output.position))).all()
-        outs = _mark_recommended(list(rows))
+        outs = _mark_recommended(await _ensure_shown(db, list(rows)))
     return ShootOut(
         id=s.id,
         status=s.status,
         Apparel_id=s.Apparel_id,
         tool=s.tool,
         params=s.params,
-        source_url=storage.presign_get(s.source_keys[0]) if s.source_keys else None,
+        source_url=await _source_url(db, s),
         warnings=s.preset_snapshot.get("warnings", []),
         preset_id=s.preset_id,
         preset_name=s.preset_snapshot.get("name"),
@@ -375,6 +444,12 @@ async def keep_output(
     out.kept_at = datetime.now(UTC)
     await db.commit()
     _enqueue_clean(out.id)  # after the commit, so keeping stays instant; the sweep re-enqueues if this is lost
+    if not out.display_key:  # made before previews existed: build its clean display copy now (one resize)
+        try:
+            await run_in_threadpool(previews.ensure, out.id)
+            await db.refresh(out)
+        except Exception:
+            log.warning("could not build display copy for %s", out.id, exc_info=True)
     return output_out(out)
 
 
@@ -650,12 +725,14 @@ async def start_job(
     if not engine.local:
         await _check_spend_cap(db)
     source = list(body.source_keys)
+    source_output_id = None
     garment_id = body.garment_id
     if body.source_output_id:
         out = await db.get(Output, body.source_output_id)
         if not out or out.workspace_id != ws or not out.image_key or out.status not in ("ready", "needs_review"):
             raise not_found("Output")
-        source = [out.image_key]
+        source = [out.image_key]  # read by the worker only; the browser sees the output's preview (_source_url)
+        source_output_id = str(out.id)
         garment_id = garment_id or (await get_shoot(db, user, out.shoot_id)).Apparel_id
     garment = await db.get(Apparel, garment_id) if garment_id else None
     if garment_id and (not garment or garment.workspace_id != ws or garment.status != "ready"):
@@ -678,6 +755,7 @@ async def start_job(
         uploaded=bool(body.source_keys),
         warnings=[],
         local=engine.local,
+        source_output_id=source_output_id,
     )
     shoot = Shoot(
         tool=tool,

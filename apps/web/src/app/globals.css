@@ -119,3 +119,57 @@ body { overscroll-behavior-y: none; }
 .tool-body > label:has(> select) { grid-column: span 1; }
 .tool-form details label { @apply my-2 block; }
 .tool-form input[type="checkbox"] { accent-color: var(--text-primary); }
+
+/* Generated images (components/ProtectedImage). Unkept previews are blurred while the page is in the background or a
+   screenshot shortcut is pressed (lib/preview-shield), never saved by long-press, never pinch-zoomed, never printed. */
+.protected-image {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-user-drag: none;
+}
+.protected-image[data-preview="true"] { touch-action: pan-x pan-y; }
+.protected-image__pic { transition: filter 0.12s ease-out, transform 0.12s ease-out; }
+.protected-image__shield { -webkit-touch-callout: none; background: transparent; }
+.previews-shielded .protected-image[data-preview="true"] .protected-image__pic {
+  filter: blur(24px);
+  transform: scale(1.08); /* keeps the blurred edges inside the frame */
+}
+.protected-image__print { display: none; }
+.preview-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(24px + env(safe-area-inset-bottom));
+  z-index: 1000;
+  max-width: min(92vw, 440px);
+  padding: 10px 16px;
+  border-radius: 14px;
+  background: #0b0b0d;
+  color: #fff;
+  font-size: 14px;
+  line-height: 1.4;
+  text-align: center;
+  box-shadow: 0 8px 30px rgb(0 0 0 / 0.25);
+  transform: translate(-50%, 12px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s, transform 0.2s;
+}
+.preview-toast[data-open="true"] { opacity: 1; transform: translate(-50%, 0); }
+@media print {
+  .protected-image { visibility: hidden; }
+  .protected-image__print {
+    visibility: visible;
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 8px;
+    border: 1px dashed #94a3b8;
+    color: #334155;
+    font-size: 12px;
+    text-align: center;
+  }
+  .preview-toast { display: none; }
+}

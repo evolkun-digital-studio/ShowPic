@@ -33,6 +33,8 @@ export type ShotImage = {
   /** Real (signed-in) shoots only: position in the shoot, and the metadata-free download URL once the image is kept. */
   position?: number;
   downloadUrl?: string | null;
+  /** A watermarked preview of an unkept image (real shoots); demo images are plain files. */
+  preview?: boolean;
 };
 
 export type ShootStatus = "queued" | "processing" | "done" | "failed";

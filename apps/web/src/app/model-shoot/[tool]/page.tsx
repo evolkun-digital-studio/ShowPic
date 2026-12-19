@@ -11,6 +11,7 @@ import { useDrawer } from "@/components/useDrawer";
 import { OutputCard, busy, useShootEvents } from "@/components/OutputCard";
 import { StudioShell, IconBadge, Img, btnPrimary, cx } from "@/components/studio/StudioShell";
 import { ErrorNote } from "@/components/ui";
+import { ProtectedImage } from "@/components/ProtectedImage";
 import { forms, defaults, type Values } from "./Forms";
 import { buildParams } from "./params";
 
@@ -222,7 +223,13 @@ function InputPicker({ spec, input, pick }: { spec: ToolSpec; input: Input; pick
                     className="rounded-xl aria-pressed:ring-2"
                     onClick={() => pick({ source_output_id: o.id })}
                   >
-                    <Img src={o.image_url!} alt="Previous result" />
+                    <ProtectedImage
+                      src={o.image_url!}
+                      alt="Previous result"
+                      preview={o.preview}
+                      ratio="3/4"
+                      className="rounded-[14px] bg-sp-inset"
+                    />
                   </button>
                 ))}
         </div>
@@ -263,8 +270,16 @@ function ToolHistory({ name, select }: { name: string; select: (id: string) => v
           .flatMap((p) => p.items)
           .map((s) => (
             <button key={s.id} type="button" className="w-16 shrink-0 text-left text-xs" onClick={() => select(s.id)}>
-              {(s.outputs[0]?.image_url || s.source_url) && (
-                <Img src={(s.outputs[0]?.image_url || s.source_url)!} alt={s.status} ratio="1" />
+              {s.outputs[0]?.image_url ? (
+                <ProtectedImage
+                  src={s.outputs[0].image_url}
+                  alt={s.status}
+                  preview={s.outputs[0].preview}
+                  ratio="1"
+                  className="rounded-[14px] bg-sp-inset"
+                />
+              ) : (
+                s.source_url && <Img src={s.source_url} alt={s.status} ratio="1" />
               )}
               {new Date(s.created_at).toLocaleString()}
             </button>

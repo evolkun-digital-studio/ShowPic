@@ -210,6 +210,10 @@ class Output(Base):
     # none | cleaning | clean | failed
     clean_status: Mapped[str] = mapped_column(String(20), default="none", server_default="none", nullable=False)
     clean_error: Mapped[str | None] = mapped_column(Text)
+    # What the browser may see (app.ai.protection). image_key (raw, full resolution) is never sent to the browser:
+    # preview_key = small watermarked JPEG shown while unkept; display_key = clean <= 1600 px copy shown once kept
+    preview_key: Mapped[str | None] = mapped_column(String(500))
+    display_key: Mapped[str | None] = mapped_column(String(500))
     created_at: Mapped[datetime] = created_at_col()
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False

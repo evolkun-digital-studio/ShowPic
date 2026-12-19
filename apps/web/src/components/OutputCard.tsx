@@ -4,6 +4,7 @@ import { TOOLS, toolPath } from "@/config/studio";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Badge, Button, Card, ErrorNote, Spinner, statusTone } from "@/components/ui";
+import { ImageLightbox, PreviewCaption, ProtectedImage } from "@/components/ProtectedImage";
 import { api, type Output, type RedoReason, type Shoot } from "@/lib/api";
 const REASONS: { value: RedoReason; label: string }[] = [
   { value: "colour", label: "Colour is wrong" },
@@ -39,10 +40,13 @@ export function useShootEvents(id: string, active: boolean) {
   return live;
 }
 
-export function OutputCard({ shoot, output: o, onChange }: { shoot: Shoot; output: Output; onChange: () => void }) {
+export function OutputCard({ shoot, output, onChange }: { shoot: Shoot; output: Output; onChange: () => void }) {
   const [split, setSplit] = useState(50);
   const [askReason, setAskReason] = useState(false);
-  const keep = useMutation({ mutationFn: () => api.keep(shoot.id, o.id), onSuccess: onChange });
+  const [open, setOpen] = useState(false);
+  const keep = useMutation({ mutationFn: () => api.keep(shoot.id, output.id), onSuccess: onChange });
+  // Keep answers with the clean display copy: swap to it at once instead of waiting for the refetch
+  const o = keep.data && keep.data.id === output.id && !output.kept ? { ...output, ...keep.data } : output;
   // refresh either way: a download that had to clean (or failed to) changes clean_status
   const download = useMutation({ mutationFn: () => api.downloadOutput(o), onSettled: onChange });
   const redo = useMutation({
@@ -66,32 +70,48 @@ export function OutputCard({ shoot, output: o, onChange }: { shoot: Shoot; outpu
         }
       >
         {o.image_url && !generating && (
-          <a href={o.image_url} target="_blank" rel="noreferrer">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={o.image_url} alt={`Output ${o.position + 1}`} className="h-full w-full object-contain" />
-          </a>
+          <ProtectedImage
+            src={o.image_url}
+            alt={`Output ${o.position + 1}${o.preview ? " (preview)" : ""}`}
+            preview={o.preview}
+            fit="contain"
+            fill
+            onOpen={() => setOpen(true)}
+            onRefresh={onChange}
+          >
+            {shoot.tool === "enhance_image" && shoot.source_url && (
+              <>
+                {/* The "before" is the user's own photo (or the preview of an earlier result): not watermarked */}
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={shoot.source_url}
+                  alt="Before enhancement"
+                  draggable={false}
+                  className="pointer-events-none absolute inset-0 h-full w-full object-contain"
+                  style={{ clipPath: "inset(0 " + (100 - split) + "% 0 0)" }}
+                />
+                <div
+                  className="pointer-events-none absolute inset-y-0 border-l-2 border-white"
+                  style={{ left: split + "%" }}
+                />
+                <input
+                  aria-label="Before and after"
+                  type="range"
+                  value={split}
+                  onChange={(e) => setSplit(+e.target.value)}
+                  className="absolute bottom-3 left-0 w-full"
+                />
+              </>
+            )}
+          </ProtectedImage>
         )}
-        {shoot.tool === "enhance_image" && shoot.source_url && o.image_url && !generating && (
-          <>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={shoot.source_url}
-              alt="Before enhancement"
-              className="pointer-events-none absolute inset-0 h-full w-full object-contain"
-              style={{ clipPath: "inset(0 " + (100 - split) + "% 0 0)" }}
-            />
-            <div
-              className="pointer-events-none absolute inset-y-0 border-l-2 border-white"
-              style={{ left: split + "%" }}
-            />
-            <input
-              aria-label="Before and after"
-              type="range"
-              value={split}
-              onChange={(e) => setSplit(+e.target.value)}
-              className="absolute bottom-3 left-0 w-full"
-            />
-          </>
+        {open && o.image_url && (
+          <ImageLightbox
+            src={o.image_url}
+            alt={`Output ${o.position + 1}`}
+            preview={o.preview}
+            onClose={() => setOpen(false)}
+          />
         )}
         {generating && (
           <div className="absolute inset-0 flex animate-pulse items-center justify-center text-sm text-ink-mute">
@@ -108,6 +128,7 @@ export function OutputCard({ shoot, output: o, onChange }: { shoot: Shoot; outpu
         )}
       </div>
       <div className="space-y-3 p-3">
+        {o.preview && o.image_url && !generating && <PreviewCaption />}
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge tone={statusTone(o.status)}>{o.status === "needs_review" ? "check closely" : o.status}</Badge>
           {o.qa_score !== null && (

@@ -5,6 +5,8 @@ from PIL import Image
 
 from app.ai import prompts
 from app.ai.tools import registry
+from app.core import storage
+from app.core.config import settings
 from app.db.models import Output
 from app.db.session import sync_session
 from tests.conftest import Apparel_photo, get_url, signup, upload
@@ -48,7 +50,12 @@ async def check_tool(client, name, params):
                 assert rule in row.prompt
         else:
             assert row.provider == "local" and not row.cost_usd
-    img = Image.open(io.BytesIO((await get_url(client, out["image_url"])).content))
+    # The browser only gets the watermarked preview of an unkept result
+    assert out["preview"] and row.preview_key and row.image_key not in result.text + str(jobs)
+    preview = Image.open(io.BytesIO((await get_url(client, out["image_url"])).content))
+    assert preview.format == "JPEG" and max(preview.size) <= settings.preview_max_side
+    # Tool-specific checks look at the stored full-resolution result
+    img = Image.open(io.BytesIO(storage.get_bytes(row.image_key)))
     assert img.format == "PNG"
     assert (await client.get("/v1/credits", headers=h)).json()["balance"] == 20 - tool.credits_per_image
     assert (await client.post(f"/v1/shoots/{sid}/finalize", headers=h)).json()["finalized"]

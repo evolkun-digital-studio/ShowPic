@@ -5,10 +5,15 @@ with the hostname the browser can reach (the host is part of the signature).
 
 FILES_MODE=proxy (default): the browser never talks to storage. presign_get/presign_put return same-origin API URLs
 ({PUBLIC_API_BASE}/v1/files/{token}) served by app.modules.files. FILES_MODE=presigned: direct pre-signed S3 URLs.
-Keys: ws/{workspace}/uploads/..., ws/{workspace}/outputs/..., ws/{workspace}/exports/...
+Keys: ws/{workspace}/uploads/..., ws/{workspace}/outputs/..., ws/{workspace}/exports/...,
+ws/{workspace}/previews/... (watermarked, unkept), ws/{workspace}/display/... (clean on-screen copy, kept)
+
+Raw generated files (ws/*/outputs/...) are never signed for the browser: presign_get refuses them, and the /v1/files
+proxy refuses them too. The browser sees previews/display copies; full resolution only via the download endpoint.
 """
 
 import io
+import logging
 import uuid
 
 import boto3
@@ -31,6 +36,7 @@ def _client(endpoint: str):
     )
 
 
+log = logging.getLogger("storage")
 internal = _client(settings.s3_endpoint_internal)
 public = _client(settings.s3_endpoint_public)
 
@@ -43,6 +49,20 @@ def upload_key(workspace_id, content_type: str) -> str:
 
 def output_key(workspace_id, shoot_id, position: int) -> str:
     return f"ws/{workspace_id}/outputs/{shoot_id}/{position}-{uuid.uuid4().hex[:8]}.png"
+
+
+def preview_key(workspace_id, shoot_id, position: int) -> str:
+    return f"ws/{workspace_id}/previews/{shoot_id}/{position}-{uuid.uuid4().hex[:8]}.jpg"
+
+
+def display_key(workspace_id, shoot_id, position: int, ext: str = ".jpg") -> str:
+    return f"ws/{workspace_id}/display/{shoot_id}/{position}-{uuid.uuid4().hex[:8]}{ext}"
+
+
+def is_raw_output(key: str | None) -> bool:
+    """A full-resolution generated file: never served to the browser."""
+    parts = (key or "").split("/")
+    return len(parts) > 3 and parts[0] == "ws" and parts[2] == "outputs"
 
 
 def _proxy_url(token: str) -> str:
@@ -61,6 +81,9 @@ def presign_put(key: str, content_type: str) -> str:
 
 def presign_get(key: str | None) -> str | None:
     if not key:
+        return None
+    if is_raw_output(key):  # fail closed: a code path that forgot the preview gets no image, never the raw file
+        log.error("refused to sign a raw output for the browser: %s", key)
         return None
     if settings.files_mode == "proxy":
         return _proxy_url(make_file_token(key, "get", settings.presign_expiry_seconds))

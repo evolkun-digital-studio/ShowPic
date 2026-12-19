@@ -8,6 +8,7 @@ import { Bookmark, Download, Loader2, Share2, UserRoundPlus } from "lucide-react
 import { ActionTile, Card, ErrorBox, Img, Pill, StudioShell, btnPrimary, btnSecondary, cx } from "@/components/studio/StudioShell";
 import { ANGLES, POSES, SCENES } from "@/config/studio";
 import { api } from "@/lib/api";
+import { PreviewCaption, ProtectedImage } from "@/components/ProtectedImage";
 import { editLook, getShoot, isLookSaved, toggleSavedLook } from "@/lib/studio-api";
 import type { Angle, Pose, Scene } from "@/lib/types";
 
@@ -130,13 +131,18 @@ function Look() {
             <div className="grid grid-cols-2 gap-3 sm:gap-4">
               <figure><ApparelStage /><figcaption className="mt-2 text-[12px] text-sp-text2">Apparel</figcaption></figure>
               <figure>
-                <Img src={current.url} alt={`On model, ${current.pose}, ${current.angle}`} className="outline outline-2 outline-white" sizes="600px" />
+                <ProtectedImage src={current.url} alt={`On model, ${current.pose}, ${current.angle}`} preview={!!current.preview} ratio="3/4" className="rounded-[14px] bg-sp-inset outline outline-2 outline-white" />
                 <figcaption className="mt-2 text-[12px] text-sp-text2">On model · {current.pose} · {current.angle}</figcaption>
               </figure>
             </div>
           ) : (
             <div className="mx-auto max-h-[760px] max-w-[608px]">
-              {view === "Apparel" ? <ApparelStage big /> : <Img src={current.url} alt="On model" ratio="4/5" sizes="(max-width: 640px) 100vw, 608px" />}
+              {view === "Apparel" ? <ApparelStage big /> : (
+                <>
+                  <ProtectedImage src={current.url} alt="On model" preview={!!current.preview} ratio="4/5" className="rounded-[14px] bg-sp-inset" />
+                  {current.preview && <PreviewCaption className="mt-2 !text-sp-text2" />}
+                </>
+              )}
             </div>
           )}
         </div>
@@ -181,7 +187,7 @@ function Look() {
               icon={Bookmark}
               label={saved ? "Saved" : "Save"}
               onClick={() => {
-                const now = toggleSavedLook({ shootId: data.id, imageId: current.id, url: current.url, title: `${data.apparel.name} on ${data.modelName} · ${current.scene}` });
+                const now = toggleSavedLook({ shootId: data.id, imageId: current.id, url: current.url, preview: current.preview, title: `${data.apparel.name} on ${data.modelName} · ${current.scene}` });
                 setSaved(now);
                 setNotice(now ? "Saved to My looks." : "Removed from My looks.");
               }}
@@ -198,7 +204,7 @@ function Look() {
           {data.images.map((im, i) => (
             <button key={im.id} type="button" aria-pressed={im.id === current.id} aria-label={`Shot ${i + 1}: ${im.pose}, ${im.angle}`} onClick={() => setSelected(im.id)}
               className={cx("rounded-[14px]", im.id === current.id && "outline outline-2 outline-white")}>
-              <Img src={im.url} alt="" sizes="200px" />
+              <ProtectedImage src={im.url} alt="" preview={!!im.preview} ratio="3/4" className="rounded-[14px] bg-sp-inset" />
             </button>
           ))}
         </div>

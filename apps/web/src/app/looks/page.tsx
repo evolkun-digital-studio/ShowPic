@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Camera, Trash2 } from "lucide-react";
-import { Card, IconCircle, Img, StudioShell, TwoTone, btnPrimary, cx } from "@/components/studio/StudioShell";
+import { Card, IconCircle, StudioShell, TwoTone, btnPrimary, cx } from "@/components/studio/StudioShell";
+import { ProtectedImage } from "@/components/ProtectedImage";
 import { getSavedLooks, toggleSavedLook, type SavedLook } from "@/lib/studio-api";
 
 export default function MyLooksPage() {
@@ -33,7 +34,7 @@ export default function MyLooksPage() {
             {looks.map((l) => (
               <div key={l.imageId} className="card-glow flex flex-col gap-3 rounded-[22px] p-3">
                 <Link href={`/looks/${l.shootId}?image=${l.imageId}`} aria-label={`Open ${l.title}`}>
-                  <Img src={l.url} alt={l.title} sizes="260px" />
+                  <ProtectedImage src={l.url} alt={l.title} preview={l.preview ?? true} ratio="3/4" className="rounded-[14px] bg-sp-inset" />
                 </Link>
                 <div className="flex items-start gap-2 px-1 pb-1">
                   <p className="min-w-0 flex-1 break-words text-[14px] font-semibold">{l.title}</p>

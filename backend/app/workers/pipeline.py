@@ -19,6 +19,7 @@ from app.core.redis import publish_shoot_event
 from app.db.models import Apparel, BrandModel, Output, ProviderCall, Shoot
 from app.db.session import sync_session
 from app.modules.credits import ledger
+from app.workers import previews
 
 log = logging.getLogger("pipeline")
 
@@ -309,6 +310,15 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
     status = qa_status(score)
 
     with sync_session() as db:
+        position = db.scalar(select(Output.position).where(Output.id == output_id))
+        ws_name, ws_owner = previews.workspace_identity(db, shoot.workspace_id)
+    # The browser only ever gets these: a watermarked preview while unkept, a clean display copy once kept
+    shown = previews.build(
+        result.image_png, workspace_id=shoot.workspace_id, shoot_id=shoot.id, position=position,
+        output_id=output_id, name=ws_name, owner=ws_owner,
+    )  # fmt: skip
+
+    with sync_session() as db:
         out = db.get(Output, output_id)
         key = storage.output_key(shoot.workspace_id, shoot.id, out.position)
         storage.put_bytes(key, result.image_png)
@@ -319,6 +329,8 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
             .values(
                 status=status,
                 image_key=key,
+                preview_key=shown["preview_key"],
+                display_key=shown["display_key"],
                 qa_score=score,
                 qa_details=qa_details(report, attempts=attempt + 1),
                 signature=report.get("signature"),
@@ -335,6 +347,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
                     "references": refs_used,
                     "style_reference": style_entry["id"] if style_entry else None,
                     "input_images": image_labels,
+                    "preview": shown["meta"],
                     **result.meta,
                 },
                 cost_usd=Output.cost_usd + Decimal(str(result.cost_usd)),

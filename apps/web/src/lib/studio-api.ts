@@ -103,6 +103,7 @@ function fromLive(s: Shoot, apparel: { name: string; url: string | null; categor
         scene,
         position: o.position,
         downloadUrl: o.download_url, // null until kept: raw generated files are never downloadable
+        preview: o.preview,
       })),
     apparel: { ...apparel, sku: (s.Apparel_id ?? s.id).slice(0, 8).toUpperCase() },
     modelName: "AI model",
@@ -165,7 +166,7 @@ export const siteImageUrl = (slot: string, version: number | string) =>
 
 // ---- Saved looks ----
 // TODO(back end): there is no saved-looks endpoint yet, so saves live in this browser (localStorage).
-export type SavedLook = { shootId: string; imageId: string; url: string; title: string; savedAt: number };
+export type SavedLook = { shootId: string; imageId: string; url: string; title: string; savedAt: number; preview?: boolean };
 const SAVED_KEY = "showpic_saved_looks";
 
 export function getSavedLooks(): SavedLook[] {
