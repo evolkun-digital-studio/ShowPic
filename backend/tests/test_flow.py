@@ -186,10 +186,86 @@ async def test_sweeper_fails_stuck_shoot_and_refunds(client):
             ),
             {"id": sid},
         )
-    assert sweep() >= 1
+    summary = sweep()
+    assert summary["stuck_shoots"] >= 1 and summary["orphaned_outputs"] == 0
     s = (await client.get(f"/v1/shoots/{sid}", headers=h)).json()
     assert s["status"] == "failed" and s["finalized"]
     assert all(o["status"] == "failed" for o in s["outputs"])
+    assert (await client.get("/v1/credits", headers=h)).json()["balance"] == 20
+
+
+async def test_sweeper_does_not_fail_healthy_inflight_output(client):
+    """An old output timestamp is not evidence of failure while its shoot heartbeat is healthy."""
+    from unittest import mock
+
+    from sqlalchemy import text
+
+    from app.db.session import sync_session
+    from app.workers.tasks import sweep
+
+    h = await signup(client, f"healthy-{uuid.uuid4().hex[:6]}@example.com")
+    g = await ready_Apparel(client, h)
+    studio = next(p for p in (await client.get("/v1/presets", headers=h)).json() if p["slug"] == "studio-white")
+    with mock.patch("app.modules.shoots.router._enqueue_shoot"):
+        r = await client.post(
+            "/v1/shoots",
+            headers={**h, "Idempotency-Key": f"healthy-{uuid.uuid4()}"},
+            json={"Apparel_id": g["id"], "preset_id": studio["id"], "num_images": 1},
+        )
+    assert r.status_code == 201, r.text
+    sid = uuid.UUID(r.json()["id"])
+    oid = uuid.UUID(r.json()["outputs"][0]["id"])
+    with sync_session() as db:
+        db.execute(
+            text("UPDATE shoots SET status='processing', heartbeat_at=now(), updated_at=now() WHERE id=:id"),
+            {"id": sid},
+        )
+        db.execute(
+            text("UPDATE outputs SET status='generating', updated_at=now() - interval '2 hours' WHERE id=:id"),
+            {"id": oid},
+        )
+
+    sweep()
+
+    with sync_session() as db:
+        assert db.execute(text("SELECT status FROM outputs WHERE id=:id"), {"id": oid}).scalar_one() == "generating"
+    assert (await client.get("/v1/credits", headers=h)).json()["balance"] == 19
+
+
+async def test_sweeper_fails_orphaned_output_and_refunds_once(client):
+    """A dead regenerate worker leaves a stale generating output under a done shoot."""
+    from unittest import mock
+
+    from sqlalchemy import text
+
+    from app.db.session import sync_session
+    from app.workers.tasks import sweep
+
+    h = await signup(client, f"orphan-{uuid.uuid4().hex[:6]}@example.com")
+    g = await ready_Apparel(client, h)
+    studio = next(p for p in (await client.get("/v1/presets", headers=h)).json() if p["slug"] == "studio-white")
+    with mock.patch("app.modules.shoots.router._enqueue_shoot"):
+        r = await client.post(
+            "/v1/shoots",
+            headers={**h, "Idempotency-Key": f"orphan-{uuid.uuid4()}"},
+            json={"Apparel_id": g["id"], "preset_id": studio["id"], "num_images": 1},
+        )
+    assert r.status_code == 201, r.text
+    sid = uuid.UUID(r.json()["id"])
+    oid = uuid.UUID(r.json()["outputs"][0]["id"])
+    with sync_session() as db:
+        db.execute(text("UPDATE shoots SET status='done', updated_at=now() WHERE id=:id"), {"id": sid})
+        db.execute(
+            text("UPDATE outputs SET status='generating', updated_at=now() - interval '2 hours' WHERE id=:id"),
+            {"id": oid},
+        )
+
+    assert sweep() == {"stuck_shoots": 0, "orphaned_outputs": 1}
+    assert sweep() == {"stuck_shoots": 0, "orphaned_outputs": 0}
+
+    with sync_session() as db:
+        row = db.execute(text("SELECT status, qa_details FROM outputs WHERE id=:id"), {"id": oid}).one()
+        assert row.status == "failed" and row.qa_details["error"] == "timed out (no worker)"
     assert (await client.get("/v1/credits", headers=h)).json()["balance"] == 20
 
 

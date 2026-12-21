@@ -134,20 +134,27 @@ def enqueue_clean(output_id) -> None:
 @app.task(name="maintenance.sweep")
 def sweep():
     """Any shoot with no heartbeat for HEARTBEAT_TIMEOUT_MINUTES is failed (keeping finished images) and refunded.
-    Also re-enqueues kept images whose metadata-free copy was never made or whose cleaning worker died."""
+    Also fails stale outputs orphaned by a dead regenerate worker, and re-enqueues stuck metadata cleaning."""
     cutoff = datetime.now(UTC) - timedelta(minutes=settings.heartbeat_timeout_minutes)
+    orphan_cutoff = datetime.now(UTC) - timedelta(seconds=2 * settings.provider_timeout_seconds + 300)
     with sync_session() as db:
         stuck = db.scalars(select(Shoot.id).where(Shoot.status == "processing", Shoot.heartbeat_at < cutoff)).all()
-        db.execute(
-            text("""UPDATE outputs SET status='failed', qa_details = qa_details || '{"error":"timed out"}'
-                           WHERE status='generating' AND updated_at < :cutoff"""),
-            {"cutoff": cutoff},
-        )
+        orphaned = db.scalars(
+            select(Output.id)
+            .join(Shoot, Output.shoot_id == Shoot.id)
+            .where(
+                Output.status == "generating",
+                Shoot.status != "processing",
+                Output.updated_at < orphan_cutoff,
+            )
+        ).all()
     for sid in stuck:
         pipeline.fail_shoot(sid, "timed out (no worker heartbeat)")
+    for oid in orphaned:
+        pipeline.fail_output(oid, "timed out (no worker)")
     for oid in cleaning.stuck_outputs():
         enqueue_clean(oid)
-    return len(stuck)
+    return {"stuck_shoots": len(stuck), "orphaned_outputs": len(orphaned)}
 
 
 @app.task(name="maintenance.auto_finalize")
