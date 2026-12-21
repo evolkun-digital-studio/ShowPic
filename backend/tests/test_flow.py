@@ -193,6 +193,58 @@ async def test_sweeper_fails_stuck_shoot_and_refunds(client):
     assert (await client.get("/v1/credits", headers=h)).json()["balance"] == 20
 
 
+async def test_failed_output_refunds_once_and_ready_outputs_remain_keepable(client):
+    """A per-image worker failure refunds only that image and cannot refund twice on redelivery."""
+    from sqlalchemy import text
+
+    from app.db.session import sync_session
+    from app.modules.credits import ledger
+    from app.workers.pipeline import fail_output
+
+    h = await signup(client, f"partial-{uuid.uuid4().hex[:6]}@example.com")
+    g = await ready_Apparel(client, h)
+    studio = next(p for p in (await client.get("/v1/presets", headers=h)).json() if p["slug"] == "studio-white")
+    r = await client.post(
+        "/v1/shoots",
+        headers={**h, "Idempotency-Key": f"partial-{uuid.uuid4()}"},
+        json={"Apparel_id": g["id"], "preset_id": studio["id"], "num_images": 4},
+    )
+    assert r.status_code == 201, r.text
+    shoot = r.json()
+    failed, keep = shoot["outputs"][:2]
+    sid, failed_id = uuid.UUID(shoot["id"]), uuid.UUID(failed["id"])
+
+    with sync_session() as db:
+        db.execute(text("UPDATE outputs SET status='generating' WHERE id=:id"), {"id": failed_id})
+        workspace_id = db.execute(text("SELECT workspace_id FROM shoots WHERE id=:id"), {"id": sid}).scalar_one()
+
+    fail_output(failed_id, "provider stopped")
+    fail_output(failed_id, "duplicate delivery")
+
+    assert (await client.get("/v1/credits", headers=h)).json()["balance"] == 17
+    with sync_session() as db:
+        assert ledger.remaining_hold(db, sid) == 3
+        failed_releases = db.execute(
+            text(
+                "SELECT COUNT(*) FROM credit_ledger WHERE ref_type='shoot' AND ref_id=:sid "
+                "AND type='release' AND note LIKE :note"
+            ),
+            {"sid": sid, "note": f"%{failed_id}%"},
+        ).scalar_one()
+        assert failed_releases == 1
+
+    r = await client.post(f"/v1/shoots/{sid}/outputs/{keep['id']}/keep", headers=h)
+    assert r.status_code == 200 and r.json()["kept"]
+    with sync_session() as db:
+        assert ledger.remaining_hold(db, sid) == 2
+
+    r = await client.post(f"/v1/shoots/{sid}/finalize", headers=h)
+    assert r.status_code == 200 and r.json()["finalized"]
+    assert (await client.get("/v1/credits", headers=h)).json()["balance"] == 19
+    with sync_session() as db:
+        assert ledger.balance(db, workspace_id) == ledger.ledger_balance(db, workspace_id) == 19
+
+
 async def test_custom_prompt_shoot(client):
     """Custom mode stores the brand's prompt, still applies Apparel fidelity rules, and rejects empty prompts."""
     from sqlalchemy import select

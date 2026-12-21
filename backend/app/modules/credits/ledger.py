@@ -92,6 +92,15 @@ def capture_for_output(db: Session, workspace_id, shoot_id, output_id, cost: int
     _insert(db, workspace_id, cost, "release", "shoot", shoot_id, "converted to capture")
 
 
+def release_for_output(db: Session, workspace_id, shoot_id, output_id, cost: int) -> int:
+    _lock(db, workspace_id)
+    released = min(cost, remaining_hold(db, shoot_id))
+    if released <= 0:
+        return 0
+    _insert(db, workspace_id, released, "release", "shoot", shoot_id, f"failed output {output_id}")
+    return released
+
+
 def release_remaining(db: Session, workspace_id, shoot_id, note: str = "finalised") -> int:
     _lock(db, workspace_id)
     remaining = remaining_hold(db, shoot_id)

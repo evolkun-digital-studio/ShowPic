@@ -428,11 +428,16 @@ def rescore_output(output_id: uuid.UUID) -> str | None:
 
 def fail_output(output_id: uuid.UUID, reason: str) -> None:
     with sync_session() as db:
-        db.execute(
+        res = db.execute(
             update(Output)
             .where(Output.id == output_id, Output.status == "generating")
             .values(status="failed", qa_details={"error": reason[:500]}, updated_at=func.now())
         )
+        if res.rowcount == 1:
+            out = db.get(Output, output_id)
+            shoot = db.get(Shoot, out.shoot_id)
+            cost = int(shoot.preset_snapshot.get("credits_per_image", 1))
+            ledger.release_for_output(db, shoot.workspace_id, shoot.id, output_id, cost)
 
 
 def finish_shoot(shoot_id: uuid.UUID) -> str:
