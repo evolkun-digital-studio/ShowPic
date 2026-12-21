@@ -447,8 +447,8 @@ def build_prompt(
             FIDELITY_RULES,
             *_Apparel_facts(Apparel),
             STYLE_RULE if flat else "",
-            # keep realism + adult model even for custom prompts; the user's scene wins on everything else
-            REALISM_RULES,
+            # keep realism + adult model for custom on-model prompts; the user's scene wins on everything else
+            "" if flat else REALISM_RULES,
             "" if flat else ADULT_RULE,
         ]
     else:

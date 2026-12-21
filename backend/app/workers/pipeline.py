@@ -276,8 +276,6 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
             direction = prompts.direction_lines(shoot.params.get("camera"), shoot.params.get("light"))
             if direction:
                 prompt += "\n" + "\n".join(direction)
-            if prompts.REALISM_RULES not in prompt:
-                prompt += "\n" + prompts.REALISM_RULES
             prompt += "\nPRESERVE: " + registry["ai_model_tryon"].preserve
             g_json, g_category = apparel.Apparel_json, apparel.category
             g_sig = Apparel_reference_signature(Apparel_png)

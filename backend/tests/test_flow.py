@@ -455,6 +455,14 @@ def test_look_custom_mode_only_adds_explicit_choices_and_flatlay_skips_model():
         look={"style": "y2k", "region": "black"},
     )
     assert "MODEL" not in flat and prompts.STYLES["y2k"] not in flat and prompts.STYLE_RULE in flat
+    custom_flat = prompts.build_prompt(
+        {"kind": "flatlay", "prompt_template": "Flat lay."},
+        LOOK_Apparel,
+        None,
+        mode="custom",
+        custom_prompt="A folded jacket on a linen surface",
+    )
+    assert prompts.REALISM_RULES not in custom_flat
 
 
 async def test_look_api_validation_storage_and_options(client):

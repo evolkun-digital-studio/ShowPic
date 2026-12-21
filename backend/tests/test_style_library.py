@@ -133,6 +133,7 @@ async def test_shoots_send_one_style_reference(client, provider_spy):
     assert r.status_code == 201, r.text
     assert provider_spy and all(req.reference_pngs == [] for req in provider_spy)
     assert all("STYLE REFERENCE" not in req.prompt for req in provider_spy)
+    assert all(prompts.REALISM_RULES not in req.prompt for req in provider_spy)
     with sync_session() as db:
         out = db.get(Output, uuid.UUID(r.json()["outputs"][0]["id"]))
         assert out.generation_meta["style_reference"] is None
