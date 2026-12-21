@@ -5,7 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bookmark, Camera, Check, Home, LogOut, Menu, Plus, Settings, Shirt, User, Workflow, X, type LucideIcon } from "lucide-react";
+import { Bookmark, Camera, Check, Home, LogOut, Menu, Plus, Settings, Shirt, User, Wand2, Workflow, X, type LucideIcon } from "lucide-react";
 import { getCredits, getSiteImages, siteImageUrl } from "@/lib/studio-api";
 import { SITE_IMAGES, type SiteImageId } from "@/config/site-images";
 import { api, tokenStore } from "@/lib/api";
@@ -129,7 +129,7 @@ export function Pill({ active, onClick, children }: { active?: boolean; onClick?
       onClick={onClick}
       className={cx(
         "min-h-[44px] rounded-full border px-4 text-[13px] font-medium transition",
-        active ? "border-transparent bg-sp-sidebar-active" : "border-sp-border bg-white hover:bg-sp-sidebar-active",
+        active ? "border-transparent bg-[#0A0A0A] text-white" : "border-transparent bg-sp-inset hover:bg-[#E4E4E0]",
       )}
     >
       {children}
@@ -149,7 +149,7 @@ export function Chip({ active, onClick, children, disabled, className }: { activ
       onClick={onClick}
       className={cx(
         chipCls,
-        active ? "border-[#8CCB6E] bg-sp-sidebar-active text-sp-sidebar-active-text" : "border-[#E3E6EA] bg-white hover:bg-[#EEFFE6]",
+        active ? "border-transparent bg-[#0A0A0A] text-white" : "border-transparent bg-sp-inset hover:bg-[#E4E4E0]",
         className,
       )}
     >
@@ -161,7 +161,7 @@ export function Chip({ active, onClick, children, disabled, className }: { activ
 export const btnPrimary =
   "btn-dark inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full px-6 py-3.5 text-sm font-semibold transition";
 export const btnSecondary =
-  "inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full border border-sp-border bg-white px-6 text-sm font-semibold text-sp-primary transition hover:border-sp-secondary disabled:cursor-not-allowed disabled:opacity-40";
+  "inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-sp-inset px-6 text-sm font-semibold text-sp-primary transition hover:bg-[#E4E4E0] disabled:cursor-not-allowed disabled:opacity-40";
 export const PillToggle = Pill;
 
 export function PrimaryButton({ className, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
@@ -181,8 +181,9 @@ const NAV: { label: string; href: string; icon: LucideIcon; match: (p: string) =
   { label: "Home", href: "/", icon: Home, match: (p) => p === "/" },
   { label: "Apparel", href: "/apparel", icon: Shirt, match: (p) => p.startsWith("/apparel") || p.startsWith("/garments") },
   { label: "AI models", href: "/models", icon: User, match: (p) => p.startsWith("/models") || p.startsWith("/brand-models") },
-  { label: "Model shoot", href: "/model-shoot", icon: Camera, match: (p) => p.startsWith("/model-shoot") || p === "/shoot" || p.startsWith("/shoot/") || p.startsWith("/dashboard") || (p.startsWith("/shoots/") && !p.startsWith("/shoots/new")) },
+  { label: "Model shoot", href: "/shoot", icon: Camera, match: (p) => p === "/shoot" || p.startsWith("/shoot/") || p.startsWith("/dashboard") || (p.startsWith("/shoots/") && !p.startsWith("/shoots/new")) },
   { label: "My looks", href: "/looks", icon: Bookmark, match: (p) => p.startsWith("/looks") },
+  { label: "More tools", href: "/model-shoot", icon: Wand2, match: (p) => p.startsWith("/model-shoot") },
   { label: "Studio canvas", href: "/shoots/new", icon: Workflow, match: (p) => p.startsWith("/shoots/new") },
 ];
 
@@ -249,7 +250,7 @@ function ProfileMenu({ signedIn, name }: { signedIn: boolean; name: string }) {
         <IconCircle icon={User} size={40} />
       </button>
       {open && (
-        <div role="menu" className="sp-panel absolute right-0 top-[calc(100%+8px)] z-40 w-56 rounded-[20px] border border-sp-border bg-sp-card p-2 [box-shadow:var(--sidebar-shadow)]">
+        <div role="menu" className="sp-panel absolute right-0 top-[calc(100%+8px)] z-40 w-56 rounded-[20px] bg-white p-2 [box-shadow:var(--sidebar-shadow)]">
           {name && <p className="truncate px-3 pb-2 pt-1 text-[12px] text-sp-secondary">{name}</p>}
           <Link role="menuitem" href="/settings" className={item}><IconBadge icon={Settings} size={34} /> Settings</Link>
           <button role="menuitem" type="button" onClick={logout} className={item}><IconBadge icon={LogOut} size={34} /> Sign out</button>
@@ -276,7 +277,7 @@ function MobileNav({ signedIn }: { signedIn: boolean }) {
       </button>
       <div className={cx("fixed inset-0 z-50 md:hidden", !open && "pointer-events-none")} role="dialog" aria-modal="true" aria-label="Menu" aria-hidden={!open} inert={!open || undefined}>
         <button type="button" aria-label="Close menu" tabIndex={-1} onClick={() => setOpen(false)}
-          className={cx("absolute inset-0 bg-[rgba(11,42,58,0.35)] transition-opacity duration-200", open ? "opacity-100" : "opacity-0")} />
+          className={cx("absolute inset-0 bg-black/30 transition-opacity duration-200", open ? "opacity-100" : "opacity-0")} />
         <nav
           aria-label="Main"
           // Tapping any link closes the drawer, even the current page's.
@@ -336,7 +337,7 @@ export function StudioShell({ children, sidebar = true, breadcrumb, fit = false 
           // Mobile: sticky 56px app bar that frosts once the page scrolls under it. md+: the original static header.
           "sticky top-0 z-30 flex h-14 items-center gap-x-2 px-4 pt-[env(safe-area-inset-top)] transition-[background-color,backdrop-filter] duration-200 [box-sizing:content-box]",
           "md:static md:h-auto md:min-h-16 md:flex-wrap md:gap-x-6 md:gap-y-2 md:bg-transparent md:px-6 md:py-3 md:pt-3 md:backdrop-blur-none",
-          scrolled && "max-md:bg-[rgba(160,224,239,0.85)] max-md:backdrop-blur-[12px]",
+          scrolled && "max-md:bg-[rgba(255,255,255,0.88)] max-md:backdrop-blur-[12px]",
         )}
       >
         <MobileNav signedIn={!!me.data} />

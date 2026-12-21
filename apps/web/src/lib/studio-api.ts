@@ -3,7 +3,7 @@
 import { API_URL, api, newIdempotencyKey, tokenStore, uploadFiles, type Shoot } from "@/lib/api";
 import { ANGLES, BACKEND_CATEGORY, MOCK_MODELS, MOCK_RESULTS, POSES } from "@/config/studio";
 import type {
-  AiModel, ApparelCategory, LookEdit, Scene, ShootRequest, ShootResult, ShotImage, UploadedApparel,
+  AiModel, ApparelCategory, ApparelCheck, LookEdit, Scene, ShootRequest, ShootResult, ShotImage, UploadedApparel,
 } from "@/lib/types";
 
 const isLive = () => !!tokenStore.get();
@@ -52,11 +52,44 @@ export async function uploadApparel(file: File, category: ApparelCategory): Prom
   return { id: g.id, url: g.image_url ?? localUrl, category, name: g.name };
 }
 
+const DEFAULT_LOOK = {
+  style: "auto", region: "any", skin_tone: "any", gender: "any", age: "any", body_type: "any", hair: "any",
+  extras: [] as string[], vary_model: false,
+};
+
+/** Longest we wait for the garment check before giving up (the server also ends stuck checks after 10 min). */
+const APPAREL_CHECK_TIMEOUT_MS = 120_000;
+
+/** Resolves once the server has analysed the upload (status ready or rejected). Demo uploads resolve at once.
+ *  Throws if the check does not finish in time, so the upload screen never waits forever. */
+export async function waitForApparel(id: string, signal?: AbortSignal): Promise<ApparelCheck> {
+  if (isMock(id)) {
+    await new Promise((r) => setTimeout(r, 1400));
+    return { status: "ready", issues: [], warnings: [] };
+  }
+  const deadline = Date.now() + APPAREL_CHECK_TIMEOUT_MS;
+  let delay = 1000;
+  for (;;) {
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    const g = await api.Apparel(id);
+    if (g.status === "ready" || g.status === "rejected") {
+      const q = g.input_quality ?? {};
+      return { status: g.status, issues: q.issues ?? [], warnings: q.warnings ?? [] };
+    }
+    if (Date.now() + delay > deadline) {
+      throw new Error("Reading your garment is taking too long. Please try again in a moment.");
+    }
+    await new Promise((r) => setTimeout(r, delay));
+    delay = Math.min(delay * 1.5, 4000);
+  }
+}
+
 export async function createShoot(req: ShootRequest): Promise<{ shootId: string; status: string }> {
   if (isLive() && !isMock(req.apparelId)) {
     const presets = await api.presets();
     const want = req.scene.toLowerCase().replace("é", "e");
     const preset =
+      presets.find((p) => p.slug === req.presetSlug) ??
       presets.find((p) => `${p.slug} ${p.name}`.toLowerCase().includes(want)) ??
       presets.find((p) => p.kind !== "flatlay") ??
       presets[0];
@@ -68,6 +101,12 @@ export async function createShoot(req: ShootRequest): Promise<{ shootId: string;
         brand_model_id: isMock(req.modelId) ? null : req.modelId,
         num_images: req.shots,
         prompt_mode: "realistic",
+        ...(req.gender || req.skinTone
+          ? { look: { ...DEFAULT_LOOK, gender: req.gender ?? "any", skin_tone: req.skinTone ?? "any" } }
+          : {}),
+        ...(req.styleId ? { style_id: req.styleId } : {}),
+        ...(req.camera ? { camera: req.camera } : {}),
+        ...(req.light ? { light: req.light } : {}),
       },
       newIdempotencyKey(),
     );

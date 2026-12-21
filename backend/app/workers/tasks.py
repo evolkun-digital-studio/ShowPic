@@ -21,10 +21,20 @@ MAX_RETRIES = 3
 
 @app.task(name="Apparels.analyse", bind=True, max_retries=MAX_RETRIES)
 def analyse_Apparel(self, Apparel_id: str):
+    """Every way out ends the analysis (ready, rejected, or rejected with analysis_unavailable). It is never
+    left 'analysing', which would keep the upload screen waiting forever."""
+    gid = uuid.UUID(Apparel_id)
     try:
-        pipeline.analyse_Apparel(uuid.UUID(Apparel_id))
+        pipeline.analyse_Apparel(gid)
+    except PermanentProviderError as exc:  # expired API key, bad request: retrying will not help
+        pipeline.fail_Apparel_analysis(gid, str(exc))
     except ProviderError as exc:
-        raise self.retry(exc=exc, countdown=2**self.request.retries * 5) from exc
+        if self.request.retries < MAX_RETRIES:
+            raise self.retry(exc=exc, countdown=2**self.request.retries * 5) from exc
+        pipeline.fail_Apparel_analysis(gid, f"provider unavailable: {exc}")
+    except Exception as exc:
+        log.exception("analysis of %s failed", gid)
+        pipeline.fail_Apparel_analysis(gid, f"{type(exc).__name__}: {exc}")
 
 
 @app.task(name="shoots.run", bind=True, max_retries=MAX_RETRIES)
@@ -130,6 +140,8 @@ def sweep():
         )
     for sid in stuck:
         pipeline.fail_shoot(sid, "timed out (no worker heartbeat)")
+    for gid in pipeline.stuck_Apparels():
+        pipeline.fail_Apparel_analysis(gid, "timed out (analysis task lost)")
     for oid in cleaning.stuck_outputs():
         enqueue_clean(oid)
     return len(stuck)

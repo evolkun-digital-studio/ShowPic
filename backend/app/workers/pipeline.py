@@ -4,7 +4,7 @@ task can never overwrite each other's work or charge twice."""
 import logging
 import random
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import func, select, text, update
@@ -111,6 +111,39 @@ def analyse_Apparel(Apparel_id: uuid.UUID) -> None:
         g.status = "rejected" if quality["issues"] else "ready"
 
 
+ANALYSIS_UNAVAILABLE = "analysis_unavailable"  # the check itself failed (provider down, expired key): not the photo
+ANALYSIS_TIMEOUT = timedelta(minutes=10)
+
+
+def fail_Apparel_analysis(Apparel_id: uuid.UUID, reason: str) -> bool:
+    """End an analysis that cannot finish, so the upload never stays 'analysing' (the web app waits on it).
+    Rejected with issue analysis_unavailable: the user can upload again, or re-analyse the same photo."""
+    with sync_session() as db:
+        res = db.execute(
+            update(Apparel)
+            .where(Apparel.id == Apparel_id, Apparel.status.in_(("uploaded", "analysing")))
+            .values(
+                status="rejected",
+                input_quality={"ok": False, "issues": [ANALYSIS_UNAVAILABLE], "error": reason[:300]},
+            )
+            .execution_options(synchronize_session=False)
+        )
+    if res.rowcount:
+        log.warning("analysis of %s failed: %s", Apparel_id, reason)
+    return bool(res.rowcount)
+
+
+def stuck_Apparels() -> list[uuid.UUID]:
+    """Uploads still 'analysing' after ANALYSIS_TIMEOUT: the task was lost or crashed."""
+    cutoff = datetime.now(UTC) - ANALYSIS_TIMEOUT
+    with sync_session() as db:
+        return list(
+            db.scalars(
+                select(Apparel.id).where(Apparel.status.in_(("uploaded", "analysing")), Apparel.created_at < cutoff)
+            ).all()
+        )
+
+
 # ---------------------------------------------------------------- generation
 def _spend_today(db: Session) -> float:
     today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -186,7 +219,14 @@ def style_seed(shoot_id: uuid.UUID, position: int) -> int:
 def choose_style(shoot: Shoot, output: Output, preset: dict, garment_meta: dict | None) -> dict | None:
     """The library entry for this image. A redo reuses the entry stored in the output's generation_meta."""
     entry = style_library.get_entry((output.generation_meta or {}).get("style_reference"))
-    return entry or style_library.pick_reference(preset, garment_meta, style_seed(shoot.id, output.position))
+    if entry:
+        return entry
+    chosen = (shoot.params or {}).get("style_id")
+    if chosen == "none":  # the customer picked a plain preset scene (e.g. white studio): no library photo
+        return None
+    return style_library.get_entry(chosen) or style_library.pick_reference(
+        preset, garment_meta, style_seed(shoot.id, output.position)
+    )
 
 
 def provider_inputs(brand_model_pngs: list[bytes], style_entry: dict | None):
@@ -266,6 +306,9 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
                 style={"guide": style_library.style_guide(), "entry": style_entry} if style_entry else None,
             )
             refs_used = []
+            direction = prompts.direction_lines(shoot.params.get("camera"), shoot.params.get("light"))
+            if direction:
+                prompt += "\n" + "\n".join(direction)
             if prompts.REALISM_RULES not in prompt:
                 prompt += "\n" + prompts.REALISM_RULES
             prompt += "\nPRESERVE: " + registry["ai_model_tryon"].preserve

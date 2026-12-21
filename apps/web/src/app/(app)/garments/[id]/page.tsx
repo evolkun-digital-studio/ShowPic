@@ -16,6 +16,7 @@ const ISSUE_TEXT: Record<string, string> = {
   clipped_exposure: "Large areas are pure black or white; details may be lost.",
   moderation: "This image was blocked by content moderation.",
   unreadable_image: "This file could not be read as an image.",
+  analysis_unavailable: "The garment check is unavailable right now (not a problem with your photo). Try again in a few minutes.",
 };
 
 export default function ApparelDetail({ params }: { params: Promise<{ id: string }> }) {

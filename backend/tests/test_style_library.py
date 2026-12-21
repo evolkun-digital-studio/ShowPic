@@ -136,3 +136,41 @@ async def test_shoots_send_one_style_reference(client, provider_spy):
     with sync_session() as db:
         out = db.get(Output, uuid.UUID(r.json()["outputs"][0]["id"]))
         assert out.generation_meta["style_reference"] is None
+
+
+def test_direction_lines_for_customer_choices():
+    assert prompts.direction_lines("auto", "auto") == []
+    assert prompts.direction_lines(None, None) == []
+    lines = prompts.direction_lines("low_angle", "golden_hour")
+    assert lines[0].startswith("CAMERA ANGLE") and "low angle" in lines[0]
+    assert lines[1].startswith("LIGHT") and "golden-hour" in lines[1]
+
+
+def test_try_params_style_camera_light_validation():
+    from pydantic import ValidationError
+
+    from app.ai.tools.base import TryParams
+
+    pid = uuid.uuid4()
+    p = TryParams(preset_id=pid, style_id="fence", camera="back", light="flash")
+    assert (p.style_id, p.camera, p.light) == ("fence", "back", "flash")
+    assert TryParams(preset_id=pid, style_id="none").style_id == "none"
+    assert TryParams(preset_id=pid).camera == "auto"
+    for bad in ({"style_id": "nope"}, {"camera": "upside_down"}, {"light": "disco"}):
+        with pytest.raises(ValidationError):
+            TryParams(preset_id=pid, **bad)
+
+
+def test_choose_style_honours_customer_pick():
+    from types import SimpleNamespace
+
+    from app.workers.pipeline import choose_style
+
+    out = SimpleNamespace(generation_meta=None, position=0)
+    shoot = lambda sid: SimpleNamespace(id=uuid.uuid4(), params={"style_id": sid})  # noqa: E731
+    assert choose_style(shoot("car_golden"), out, STUDIO, {})["id"] == "car_golden"
+    assert choose_style(shoot("none"), out, STUDIO, {}) is None
+    assert choose_style(shoot(None), out, STUDIO, {}) is not None  # auto pick
+    # a redo keeps the entry stored on the output
+    redo = SimpleNamespace(generation_meta={"style_reference": "fence"}, position=0)
+    assert choose_style(shoot("car_golden"), redo, STUDIO, {})["id"] == "fence"
