@@ -366,6 +366,12 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
             .execution_options(synchronize_session=False)
         )
         if res.rowcount == 0:
+            # Phase 2 will supersede this cleanup by moving preview building after the compare-and-set.
+            for orphaned_key in (key, shown["preview_key"], shown["display_key"]):
+                try:
+                    storage.delete_key(orphaned_key)
+                except Exception:
+                    log.warning("could not delete discarded output object %s", orphaned_key, exc_info=True)
             return "discarded"
     emit(shoot_id, type="output", output_id=str(output_id), status=status, qa_score=score)
     return status

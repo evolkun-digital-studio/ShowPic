@@ -105,6 +105,33 @@ async def test_unkept_output_is_a_watermarked_forensically_marked_preview(client
     }  # fmt: skip
 
 
+async def test_discarded_generation_deletes_all_new_storage_objects(client, monkeypatch):
+    """A lost output CAS must not strand the preview, display, or raw object written before it."""
+    from app.workers import pipeline
+
+    _, shoot, usable = await make_shoot(client, n=2)
+    sid, oid = uuid.UUID(shoot["id"]), uuid.UUID(usable[0]["id"])
+    with sync_session() as db:
+        db.execute(update(Output).where(Output.id == oid).values(status="pending"))
+        assert pipeline.claim_output(db, oid)
+
+    written = []
+    put_bytes = storage.put_bytes
+
+    def put_then_lose_cas(key, data, content_type="image/png"):
+        put_bytes(key, data, content_type)
+        written.append(key)
+        if "/outputs/" in key:
+            pipeline.fail_output(oid, "sweeper won")
+
+    monkeypatch.setattr(storage, "put_bytes", put_then_lose_cas)
+
+    assert pipeline.generate_output(sid, oid) == "discarded"
+    assert len(written) == 3
+    assert {key.split("/")[2] for key in written} == {"previews", "display", "outputs"}
+    assert all(storage.head(key) is None for key in written)
+
+
 async def test_kept_output_shows_a_clean_display_copy(client):
     h, shoot, usable = await make_shoot(client, n=2)
     o = usable[0]
