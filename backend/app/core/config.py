@@ -55,6 +55,7 @@ class Settings(BaseSettings):
     enhancer: Literal["local", "ai"] = "local"
     remove_bg_credits: int = Field(1, ge=0, le=1)
     max_images_per_shoot: int = 8
+    shoot_parallel_images: int = 4  # images of one shoot generated at the same time (provider rate limits)
     daily_ai_spend_cap_usd: float = 50.0
     shoot_rate_limit_per_minute: int = 10
 

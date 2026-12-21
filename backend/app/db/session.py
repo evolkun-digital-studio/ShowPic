@@ -21,8 +21,9 @@ AsyncSessionLocal = async_sessionmaker(async_engine, expire_on_commit=False, cla
 
 sync_engine = create_engine(
     settings.sync_database_url,
-    pool_size=5,
-    max_overflow=5,
+    # 8 worker threads, each running up to SHOOT_PARALLEL_IMAGES images in parallel
+    pool_size=10,
+    max_overflow=20,
     pool_pre_ping=True,
     connect_args={"prepare_threshold": None} if settings.db_statement_cache_size == 0 else {},
 )

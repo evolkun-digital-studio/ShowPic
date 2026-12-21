@@ -174,7 +174,7 @@ export function ImageLightbox({
       </button>
       {preview && (
         <p className="absolute bottom-4 left-1/2 -translate-x-1/2 text-center text-xs text-white/80">
-          Preview · keep to download in full quality without watermark
+          Preview · download for full quality
         </p>
       )}
     </div>
@@ -184,6 +184,6 @@ export function ImageLightbox({
 /** The line under an unkept image. */
 export function PreviewCaption({ className = "" }: { className?: string }) {
   return (
-    <p className={`text-xs text-ink-mute ${className}`}>Preview · keep to download in full quality without watermark</p>
+    <p className={`text-xs text-ink-mute ${className}`}>Preview · download for full quality</p>
   );
 }

@@ -1,5 +1,6 @@
 import logging
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select, text
@@ -40,26 +41,40 @@ def run_shoot(self, shoot_id: str):
             select(Output.id).where(Output.shoot_id == sid, Output.status == "pending").order_by(Output.position)
         ).all()
 
-    # Per-image checkpoints: images already finished are never regenerated on retry
-    for output_id in pending:
+    # Per-image checkpoints: images already finished are never regenerated on retry.
+    # Images are independent provider calls, so they run in parallel (SHOOT_PARALLEL_IMAGES at a time):
+    # a shoot takes about as long as its slowest image instead of the sum of all of them.
+    def run_one(output_id):
         with sync_session() as db:
             if not pipeline.claim_output(db, output_id):
-                continue
+                return None
         try:
             pipeline.generate_output(sid, output_id)
-        except ProviderError as exc:
-            if self.request.retries < MAX_RETRIES:
-                pipeline.requeue_shoot(sid)
-                raise self.retry(exc=exc, countdown=2**self.request.retries * 10) from exc
-            pipeline.fail_output(output_id, f"provider error: {exc}")
+        except ProviderError as exc:  # temporary: the output stays 'generating' until requeue or fail below
+            return ("retry", output_id, exc)
         except PermanentProviderError as exc:
             pipeline.fail_output(output_id, str(exc))
-            if "spend cap" in str(exc):
-                pipeline.fail_shoot(sid, str(exc))
-                return
+            return ("spend_cap", output_id, exc) if "spend cap" in str(exc) else None
         except Exception as exc:  # unexpected bug: fail this image, keep going, surface in logs/Sentry
             log.exception("output %s crashed", output_id)
             pipeline.fail_output(output_id, f"internal error: {type(exc).__name__}: {str(exc)[:200]}")
+        return None
+
+    workers = max(1, min(settings.shoot_parallel_images, len(pending)))
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix=f"shoot-{sid.hex[:8]}") as pool:
+        problems = [r for r in pool.map(run_one, pending) if r]
+
+    if any(kind == "spend_cap" for kind, _, _ in problems):
+        pipeline.fail_shoot(sid, str(next(exc for kind, _, exc in problems if kind == "spend_cap")))
+        return
+    retryable = [(oid, exc) for kind, oid, exc in problems if kind == "retry"]
+    if retryable:
+        if self.request.retries < MAX_RETRIES:
+            pipeline.requeue_shoot(sid)  # only the failed images go back to pending; finished ones are kept
+            exc = retryable[0][1]
+            raise self.retry(exc=exc, countdown=2**self.request.retries * 10) from exc
+        for oid, exc in retryable:
+            pipeline.fail_output(oid, f"provider error: {exc}")
 
     pipeline.finish_shoot(sid)
 

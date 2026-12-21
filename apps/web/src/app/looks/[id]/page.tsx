@@ -8,7 +8,7 @@ import { Bookmark, Download, Loader2, Share2, UserRoundPlus } from "lucide-react
 import { ActionTile, Card, ErrorBox, Img, Pill, StudioShell, btnPrimary, btnSecondary, cx } from "@/components/studio/StudioShell";
 import { ANGLES, POSES, SCENES } from "@/config/studio";
 import { api } from "@/lib/api";
-import { PreviewCaption, ProtectedImage } from "@/components/ProtectedImage";
+import { ProtectedImage } from "@/components/ProtectedImage";
 import { editLook, getShoot, isLookSaved, toggleSavedLook } from "@/lib/studio-api";
 import type { Angle, Pose, Scene } from "@/lib/types";
 
@@ -66,7 +66,8 @@ function Look() {
     }
   }
 
-  /** Real shoots download only the metadata-free copy of a kept image; demo images are plain files. */
+  /** Real shoots download the metadata-free copy. An image not kept yet is kept first (it uses the credit
+   *  already reserved for it when the shoot started), then downloaded. Demo images are plain files. */
   async function download() {
     const img = current!;
     if (img.position === undefined) {
@@ -76,17 +77,21 @@ function Look() {
       a.click();
       return;
     }
-    if (!img.downloadUrl) {
-      setNotice("Keep this image on the shoot page first; downloads are metadata-free copies of kept images.");
-      return;
-    }
     setDownloading(true);
-    setNotice("Removing metadata...");
+    setNotice(null);
     try {
-      await api.downloadOutput({ download_url: img.downloadUrl, position: img.position });
-      setNotice("Metadata removed - download started.");
+      let url = img.downloadUrl;
+      if (!url) {
+        setNotice("Saving this image to your shoot...");
+        url = (await api.keep(data!.id, img.id)).download_url;
+        void qc.invalidateQueries({ queryKey: ["studio-shoot", id] });
+      }
+      if (!url) throw new Error("This image can't be downloaded yet - try again in a moment.");
+      setNotice("Preparing download...");
+      await api.downloadOutput({ download_url: url, position: img.position });
+      setNotice("Download started.");
     } catch (e) {
-      setNotice(e instanceof Error ? `${e.message}` : "Cleaning failed - retry.");
+      setNotice(e instanceof Error ? e.message : "Download failed - try again.");
     } finally {
       setDownloading(false);
     }
@@ -140,7 +145,6 @@ function Look() {
               {view === "Apparel" ? <ApparelStage big /> : (
                 <>
                   <ProtectedImage src={current.url} alt="On model" preview={!!current.preview} ratio="4/5" className="rounded-[14px] bg-sp-inset" />
-                  {current.preview && <PreviewCaption className="mt-2 !text-sp-text2" />}
                 </>
               )}
             </div>
