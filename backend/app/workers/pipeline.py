@@ -282,6 +282,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
             preset_kind = shoot.preset_snapshot.get("kind", "studio")
 
     best = None
+    total_cost = Decimal("0")
     for attempt in range(1 if engine and engine.local else 2):  # first try + one QA retry with a new seed
         heartbeat(shoot_id)
         seed = random.randint(1, 2**31 - 1)
@@ -308,6 +309,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
             report = qa.score(
                 g_json, g_sig, imaging.load(result.image_png), preset_kind=preset_kind, category=g_category
             )
+        total_cost += Decimal(str(result.cost_usd))
         candidate = (report["score"], result, report, seed, attempt)
         if best is None or candidate[0] > best[0]:
             best = candidate
@@ -358,7 +360,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
                     "preview": shown["meta"],
                     **result.meta,
                 },
-                cost_usd=Output.cost_usd + Decimal(str(result.cost_usd)),
+                cost_usd=Output.cost_usd + total_cost,
                 updated_at=func.now(),
             )
             .execution_options(synchronize_session=False)

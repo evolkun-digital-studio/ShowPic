@@ -149,6 +149,63 @@ async def test_qa_catches_colour_error():
     assert good_s > 0.8 and bad_s < good_s - 0.2, (good_s, bad_s)
 
 
+async def test_output_cost_includes_every_qa_attempt(client, monkeypatch):
+    """QA retries are separately billed, so output cost must match the sum of successful provider calls."""
+    from decimal import Decimal
+    from unittest import mock
+
+    from sqlalchemy import func, select
+
+    from app.ai import imaging
+    from app.ai.providers.base import GenerationResult
+    from app.db.models import Output, ProviderCall
+    from app.db.session import sync_session
+    from app.workers import pipeline
+
+    h = await signup(client, f"cost-{uuid.uuid4().hex[:6]}@example.com")
+    g = await ready_Apparel(client, h)
+    studio = next(p for p in (await client.get("/v1/presets", headers=h)).json() if p["slug"] == "studio-white")
+    with mock.patch("app.modules.shoots.router._enqueue_shoot"):
+        r = await client.post(
+            "/v1/shoots",
+            headers={**h, "Idempotency-Key": f"cost-{uuid.uuid4()}"},
+            json={"Apparel_id": g["id"], "preset_id": studio["id"], "num_images": 1},
+        )
+    assert r.status_code == 201, r.text
+    sid = uuid.UUID(r.json()["id"])
+    oid = uuid.UUID(r.json()["outputs"][0]["id"])
+
+    class CostProvider:
+        name = "cost-test"
+
+        def __init__(self):
+            self.costs = iter((0.12, 0.34))
+
+        def generate(self, req):
+            return GenerationResult(
+                image_png=imaging.reencode(Apparel_photo())[0],
+                provider=self.name,
+                model=req.model,
+                cost_usd=next(self.costs),
+            )
+
+    provider = CostProvider()
+    reports = iter(({"score": 0.70}, {"score": 0.90}))
+    monkeypatch.setattr(pipeline, "route", lambda _: [(provider, "cost-model")])
+    monkeypatch.setattr(pipeline.qa, "score", lambda *args, **kwargs: next(reports))
+    with sync_session() as db:
+        assert pipeline.claim_output(db, oid)
+
+    assert pipeline.generate_output(sid, oid) == "ready"
+
+    with sync_session() as db:
+        output_cost = db.scalar(select(Output.cost_usd).where(Output.id == oid))
+        provider_cost = db.scalar(
+            select(func.sum(ProviderCall.cost_usd)).where(ProviderCall.shoot_id == sid, ProviderCall.success.is_(True))
+        )
+    assert output_cost == provider_cost == Decimal("0.46000")
+
+
 async def test_sweeper_fails_stuck_shoot_and_refunds(client):
     """A worker died mid-shoot: after the heartbeat timeout the sweeper fails it and returns every held credit."""
     from sqlalchemy import text

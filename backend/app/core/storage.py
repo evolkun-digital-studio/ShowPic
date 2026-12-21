@@ -22,7 +22,15 @@ from botocore.config import Config
 from app.core.config import settings
 from app.core.filetokens import make_file_token
 
-_cfg = Config(signature_version="s3v4", s3={"addressing_style": "path"})
+# Two retries plus the initial try cap a dead endpoint at roughly 3 * (5 + 60) seconds plus bounded backoff,
+# leaving ample room below the broker's 3600-second visibility timeout for the task to fail and be redelivered.
+_cfg = Config(
+    signature_version="s3v4",
+    s3={"addressing_style": "path"},
+    connect_timeout=5,
+    read_timeout=60,
+    retries={"max_attempts": 2, "mode": "standard"},
+)
 
 
 def _client(endpoint: str):
