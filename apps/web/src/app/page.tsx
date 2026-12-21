@@ -78,7 +78,7 @@ function ExampleRow({ panel }: { panel: ExamplePanel }) {
 }
 
 /** Mobile (<768px): compact Quick Shoot / Studio Canvas card. */
-function CompactCard({ slot, title, text, href, cta }: { slot: "home-quick-result" | "home-canvas"; title: string; text: string; href: string; cta: string }) {
+function CompactCard({ slot, title, text, href, cta }: { slot: "home-quick-result"; title: string; text: string; href: string; cta: string }) {
   return (
     <div className="flex flex-col gap-2 card-glow card-light rounded-[20px] p-3">
       <SiteImg slot={slot} alt="" ratio="4/5" sizes="45vw" />
@@ -133,13 +133,10 @@ export default function HomePage() {
   return (
     <StudioShell sidebar>
       <div className="home-page mx-auto flex max-w-[1120px] flex-col gap-7 px-4 py-4 md:gap-11 md:px-8 md:py-6">
-        {/* Mobile hero: feature card, then Quick Shoot / Studio Canvas side by side. */}
+        {/* Mobile hero: feature card, then Quick Shoot. */}
         <div className="flex flex-col gap-3 md:hidden">
           <FeatureCard />
-          <div className="grid grid-cols-2 gap-3">
-            <CompactCard slot="home-quick-result" title="Quick Shoot" text="Upload one garment, pick a model, get a full on-model shoot." href="/shoot" cta="Start" />
-            <CompactCard slot="home-canvas" title="Studio Canvas" text="Shoot a whole collection: many garments, models and scenes." href="/shoots/new" cta="New canvas" />
-          </div>
+          <CompactCard slot="home-quick-result" title="Quick Shoot" text="Upload one garment, pick a model, get a full on-model shoot." href="/shoot" cta="Start" />
         </div>
         <div className="hidden gap-[18px] md:grid [grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr))]">
           <FeatureCard />
@@ -152,12 +149,6 @@ export default function HomePage() {
             <h2 className="text-[20px] font-semibold text-[#0F1113]">Quick Shoot</h2>
             <p className="text-[14px] text-[#5B6470]">Upload one garment, pick a model, get a full on-model shoot.</p>
             <Link href="/shoot" className={lightCardBtn}>Start shooting</Link>
-          </div>
-          <div className={lightCard}>
-            <SiteImg slot="home-canvas" alt="Collection preview" sizes="360px" />
-            <h2 className="text-[20px] font-semibold text-[#0F1113]">Studio Canvas</h2>
-            <p className="text-[14px] text-[#5B6470]">Shoot a whole collection: many garments, models and scenes.</p>
-            <Link href="/shoots/new" className={lightCardBtn}>New canvas</Link>
           </div>
         </div>
 

@@ -5,7 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bookmark, Camera, Check, Home, LogOut, Menu, Plus, Settings, Shirt, User, Wand2, Workflow, X, type LucideIcon } from "lucide-react";
+import { Bookmark, Camera, Check, Home, LogOut, Menu, Plus, Settings, User, Wand2, X, type LucideIcon } from "lucide-react";
 import { getCredits, getSiteImages, siteImageUrl } from "@/lib/studio-api";
 import { SITE_IMAGES, type SiteImageId } from "@/config/site-images";
 import { api, tokenStore } from "@/lib/api";
@@ -179,12 +179,9 @@ export function ErrorBox({ message, onRetry }: { message: string; onRetry?: () =
 
 const NAV: { label: string; href: string; icon: LucideIcon; match: (p: string) => boolean }[] = [
   { label: "Home", href: "/", icon: Home, match: (p) => p === "/" },
-  { label: "Apparel", href: "/apparel", icon: Shirt, match: (p) => p.startsWith("/apparel") || p.startsWith("/garments") },
-  { label: "AI models", href: "/models", icon: User, match: (p) => p.startsWith("/models") || p.startsWith("/brand-models") },
-  { label: "Model shoot", href: "/shoot", icon: Camera, match: (p) => p === "/shoot" || p.startsWith("/shoot/") || p.startsWith("/dashboard") || (p.startsWith("/shoots/") && !p.startsWith("/shoots/new")) },
+  { label: "Model shoot", href: "/shoot", icon: Camera, match: (p) => p === "/shoot" || p.startsWith("/shoot/") || p.startsWith("/dashboard") || p.startsWith("/shoots/") },
   { label: "My looks", href: "/looks", icon: Bookmark, match: (p) => p.startsWith("/looks") },
   { label: "More tools", href: "/model-shoot", icon: Wand2, match: (p) => p.startsWith("/model-shoot") },
-  { label: "Studio canvas", href: "/shoots/new", icon: Workflow, match: (p) => p.startsWith("/shoots/new") },
 ];
 
 function NavItem({ href, active, icon, children }: { href: string; active?: boolean; icon: LucideIcon; children: React.ReactNode }) {

@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { CreditCard, ImageUp, LogOut, Shirt, User } from "lucide-react";
+import { CreditCard, ImageUp, LogOut, User } from "lucide-react";
 import { ActionTile, Card, IconCircle, StudioShell, TwoTone, btnPrimary, cx } from "@/components/studio/StudioShell";
 import { API_URL, api, tokenStore } from "@/lib/api";
 import { useLogout } from "@/lib/auth";
@@ -44,8 +44,6 @@ export default function SettingsPage() {
             </Card>
             <div className="card-glow grid grid-cols-3 gap-2 rounded-[24px] !border-0 p-5 sm:grid-cols-5">
               <ActionTile icon={CreditCard} label="Credits" href="/credits" />
-              <ActionTile icon={Shirt} label="Apparel" href="/apparel" />
-              <ActionTile icon={User} label="AI models" href="/models" />
               {siteAdmin.data && <ActionTile icon={ImageUp} label="Site images" href="/admin/homepage" />}
               <ActionTile icon={LogOut} label="Sign out" onClick={logout} />
             </div>

@@ -19,14 +19,14 @@ export default function Dashboard() {
         title="Shoots"
         subtitle="Every shoot, newest first."
         action={
-          <Link href="/shoots/new">
+          <Link href="/shoot">
             <Button>New shoot</Button>
           </Link>
         }
       />
       {shoots.data?.length === 0 && (
         <Empty title="No shoots yet">
-          <Link href="/garments" className="underline">Upload a Apparel</Link> to start your first shoot.
+          <Link href="/shoot" className="underline">Start your first shoot</Link>.
         </Empty>
       )}
       <div className="grid gap-4 md:grid-cols-2">
