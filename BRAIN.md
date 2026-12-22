@@ -203,7 +203,9 @@ sequenceDiagram
 
 ### Generation details (`workers/pipeline.py::generate_output`)
 
-1. **Claim** — `UPDATE outputs SET status='generating' WHERE status='pending'` (atomic; safe with retries and duplicates).
+1. **Claim** — `UPDATE outputs SET status='generating', claim_owner=…, lease_expires_at=…` (atomic, under global and
+   per-workspace capacity locks). A keeper thread renews the lease while the worker lives; see
+   `docs/phase1-reliability.md`.
 2. **Spend cap** — refuses if today's `provider_calls` cost ≥ `DAILY_AI_SPEND_CAP_USD`.
 3. **Inputs** — clean garment PNG, up to N brand-model reference photos, and one **style library** photo chosen
    deterministically from the shoot id + position (or the one the user picked in step 2).
@@ -215,9 +217,11 @@ sequenceDiagram
    signature (cosine) with the source. `≥ 0.80` ready, `≥ 0.65` needs_review ("check closely"), else failed. One
    retry with a new seed when below 0.80; the best attempt wins.
 7. **Protection** — `ai/protection.py` builds the watermarked preview (≤1024 px, tiled SHOWPIC mark, invisible
-   forensic id) and a clean display copy (≤1600 px, shown only after keep).
-8. **Save** — compare-and-set update (`WHERE status='generating'`) so a result arriving after the sweeper failed the
-   output is discarded, not double-written. Emits an event on Redis `shoot:{id}`.
+   forensic id) while the raw candidate uploads in the background. The clean display copy (≤1600 px) is built after
+   KEEP by `exports.build_display`.
+8. **Save** — compare-and-set update (`WHERE status='generating' AND claim_owner=<me>`) so a late result from a
+   reclaimed worker is discarded, not double-written. Every provider call has a `generation_attempts` lineage row.
+   Emits an event on Redis `shoot:{id}`.
 
 ### Reliability mechanisms
 
@@ -225,9 +229,11 @@ sequenceDiagram
 |---|---|---|
 | Idempotency-Key on create | `shoots/router.py` | Double-click / retry creating two shoots and two holds |
 | Atomic claims (`UPDATE … WHERE status=…`) | `pipeline.claim_shoot/claim_output` | Two workers doing the same image |
-| Per-image checkpoints | `tasks.run_shoot` | Retries regenerating images that already finished |
+| Transactional outbox (`job_outbox`) | `workers/outbox.py` | Broker down between commit and enqueue |
+| One Celery task per image | `tasks.run_shoot` → `shoots.generate_output` | Retries regenerating images that already finished |
 | `acks_late` + visibility timeout 1 h | `celery_app.py` | Worker crash losing a job |
-| Heartbeat + sweeper every 5 min | `pipeline.heartbeat`, `maintenance.sweep` | Stuck shoots; refunds the credits |
+| Output leases + sweeper every 5 min | `pipeline.claim_output/lease_keeper`, `maintenance.sweep` | Dead workers stranding `generating` outputs (reclaimed, not failed) |
+| Per-output credit state | `outputs.credit_state` | Failed → redo → keep charging wrongly |
 | Temporary vs permanent provider errors | `providers/base.py` | Retrying with backoff only when it can help |
 | Daily spend cap | `pipeline._spend_today` | Runaway AI cost |
 | Advisory lock per workspace on ledger writes | `credits/ledger.py` | Overdrawing credits with concurrent requests |
@@ -241,7 +247,7 @@ sequenceDiagram
 |---|---|---|
 | Start shoot of N images | `hold −N` | −N |
 | Keep an image | `capture −1` + `release +1` | 0 (hold becomes charge) |
-| Redo | free, up to `MAX_FREE_REDOS_PER_OUTPUT` (2) | 0 |
+| Redo | free, up to `MAX_FREE_REDOS_PER_OUTPUT` (2); a failed (refunded) output is re-reserved: `hold −1` | 0 / −1 |
 | Finish / fail / timeout | `release +remaining` | +unkept |
 | Signup | `grant +20` | +20 |
 
@@ -279,19 +285,20 @@ Swagger: http://localhost:8000/docs
 
 ## 8. Where the time goes in `/shoot` (baseline for speed work)
 
-These are what the code does today, not measurements. Time them before changing anything.
+Phase 1 changes are summarised in `docs/phase1-reliability.md`. Measure with
+`python -m app.scripts.benchmark_phase1` before and after any change.
 
 | Stage | What happens | Notes from the code |
 |---|---|---|
 | Upload | sign → PUT bytes **through Next proxy → API → S3** (`FILES_MODE=proxy`) → create garment | Two proxy hops for the file bytes |
 | Analysis | worker: decode + re-encode PNG, quality, **OpenAI moderation call**, colours, signature | UI polls `GET /Apparels/{id}` every **1.2 s** |
 | Start shoot | UI calls `GET /presets` **every time**, then `POST /shoots` | Preset list could be cached or resolved server-side |
-| Queue | `shoots.run` on `realtime`; worker is a single container, 8 threads shared with all queues | A busy worker delays new shoots |
+| Queue | `shoots.run` → one `shoots.generate_output` per image on `realtime-generation` (own worker pool) | Bounded by `MAX_GLOBAL_INFLIGHT_GENERATIONS` |
 | Generation | OpenAI `images.edit`, `1024x1536`, `quality=high`, timeout 300 s; garment + style photo (+ model refs) | **The dominant cost.** Model, size and quality are env settings |
 | QA retry | below 0.80 → a whole second generation | Can roughly **double** an image's time |
-| Parallelism | `SHOOT_PARALLEL_IMAGES=4` per shoot | Images beyond 4 wait for a slot |
-| Post-process | preview + forensic watermark + display copy, built before the image is marked ready | CPU work on the critical path |
-| Results | UI polls `GET /shoots/{id}` every **1.5 s**, and each poll also calls `GET /Apparels/{id}` | An SSE endpoint exists (`/shoots/{id}/events`) but `/shoot` doesn't use it |
+| Parallelism | generation worker slots, capped globally and per workspace | `SHOOT_PARALLEL_IMAGES` is deprecated |
+| Post-process | preview + forensic watermark only; display copy after KEEP | Measured p50 383 → 258 ms (`benchmark_phase1 critical-path`) |
+| Results | `/shoot` uses fetch-SSE (snapshot + patches); 10 s polling only while the stream is down; garment fetched once | Stage timings: `generation_attempts.timings`, `GET /v1/admin/metrics` |
 
 Relevant settings (`backend/app/core/config.py`, set via `.env`): `IMAGE_MODEL_FINAL`, `IMAGE_MODEL_PREVIEW`,
 `IMAGE_SIZE`, `IMAGE_QUALITY`, `SHOOT_PARALLEL_IMAGES`, `QA_PASS_THRESHOLD`, `QA_REVIEW_THRESHOLD`,

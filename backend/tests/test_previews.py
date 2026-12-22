@@ -106,8 +106,11 @@ async def test_unkept_output_is_a_watermarked_forensically_marked_preview(client
 
 
 async def test_discarded_generation_deletes_all_new_storage_objects(client, monkeypatch):
-    """A lost output CAS must not strand the preview, display, or raw object written before it."""
+    """A lost output CAS must not strand any object written before it: the preview is deleted at once, and the raw
+    provider candidate is kept only as discarded lineage until the retention task deletes it."""
+    from app.db.models import GenerationAttempt
     from app.workers import pipeline
+    from app.workers.tasks import cleanup_candidates
 
     _, shoot, usable = await make_shoot(client, n=2)
     sid, oid = uuid.UUID(shoot["id"]), uuid.UUID(usable[0]["id"])
@@ -121,14 +124,21 @@ async def test_discarded_generation_deletes_all_new_storage_objects(client, monk
     def put_then_lose_cas(key, data, content_type="image/png"):
         put_bytes(key, data, content_type)
         written.append(key)
-        if "/outputs/" in key:
+        if "/previews/" in key:
             pipeline.fail_output(oid, "sweeper won")
 
     monkeypatch.setattr(storage, "put_bytes", put_then_lose_cas)
 
     assert pipeline.generate_output(sid, oid) == "discarded"
-    assert len(written) == 3
-    assert {key.split("/")[2] for key in written} == {"previews", "display", "outputs"}
+    monkeypatch.setattr(storage, "put_bytes", put_bytes)
+    assert {key.split("/")[2] for key in written} == {"previews", "candidates"}  # no display copy before KEEP
+    preview = next(k for k in written if "/previews/" in k)
+    candidates = [k for k in written if "/candidates/" in k]
+    assert storage.head(preview) is None
+    with sync_session() as db:
+        rows = db.scalars(select(GenerationAttempt).where(GenerationAttempt.candidate_key.in_(candidates))).all()
+    assert len(rows) == len(candidates) and all(r.discarded and not r.selected for r in rows)
+    cleanup_candidates(days=0)
     assert all(storage.head(key) is None for key in written)
 
 

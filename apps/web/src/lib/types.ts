@@ -59,6 +59,7 @@ export type ShootResult = {
   error?: string | null;
 };
 
-export type ApparelCheck = { status: "ready" | "rejected"; issues: string[]; warnings: string[] };
+/** ready / rejected (photo problems) / analysis_failed (could not finish; retryable) / timed_out (still running). */
+export type ApparelCheck = { status: "ready" | "rejected" | "analysis_failed" | "timed_out"; issues: string[]; warnings: string[] };
 
 export type LookEdit = { pose: Pose; angle: Angle; scene: Scene };

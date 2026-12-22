@@ -161,7 +161,7 @@ class Tool:
                 quality=settings.image_quality,
                 preset_kind=self.name,
             )
-            result = _generate_with_fallback(shoot, req)
+            result = _generate_with_fallback(shoot, req, getattr(self, "lineage_context", None))
         return result.image_png, result
 
     def qa(self, shoot, output_img, params):

@@ -121,9 +121,44 @@ class Apparel(Base):
     confirmed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     status: Mapped[str] = mapped_column(
         String(20), default="uploaded", nullable=False
-    )  # uploaded|analysing|ready|rejected
+    )  # uploaded|analysing|ready|rejected (input_quality.issues says why; "analysis_failed" = could not finish)
     input_quality: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
     signature: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIM))
+    # Analysis lifecycle (app.workers.garment_analysis): dispatch count and last dispatch/worker-start time
+    analysis_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    analysis_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = created_at_col()
+
+
+class VersionedArtifact(Base):
+    """Reusable deterministic work. Payloads may live in JSON or object storage; vectors are not fixed-width here."""
+
+    __tablename__ = "versioned_artifacts"
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id",
+            "entity_type",
+            "entity_id",
+            "kind",
+            "input_hash",
+            "algorithm_version",
+            "preprocessing_version",
+            "mask_version",
+            name="uq_versioned_artifact",
+        ),
+        Index("ix_artifacts_entity_kind", "entity_type", "entity_id", "kind"),
+    )
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    entity_type: Mapped[str] = mapped_column(String(30), nullable=False)
+    entity_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    kind: Mapped[str] = mapped_column(String(60), nullable=False)
+    input_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    algorithm_version: Mapped[str] = mapped_column(String(60), nullable=False)
+    preprocessing_version: Mapped[str] = mapped_column(String(60), nullable=False)
+    mask_version: Mapped[str] = mapped_column(String(60), default="none", nullable=False)
+    object_key: Mapped[str | None] = mapped_column(String(500))
+    payload: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
     created_at: Mapped[datetime] = created_at_col()
 
 
@@ -135,6 +170,9 @@ class Shoot(Base):
         Index("ix_shoots_status_heartbeat", "status", "heartbeat_at"),
     )
     id: Mapped[uuid.UUID] = uuid_pk()
+    trace_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), default=uuid.uuid4, nullable=False)
+    # first_preview_ms / shoot_total_ms; never inside params (tool engines validate params strictly)
+    performance: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}", nullable=False)
     workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
     Apparel_id: Mapped[uuid.UUID | None] = mapped_column("garment_id", ForeignKey("garments.id", ondelete="CASCADE"))
     tool: Mapped[str] = mapped_column(String(40), default="photoshoot", server_default="photoshoot")
@@ -185,6 +223,7 @@ class Output(Base):
         ),
     )
     id: Mapped[uuid.UUID] = uuid_pk()
+    trace_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), default=uuid.uuid4, nullable=False)
     workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
     shoot_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("shoots.id", ondelete="CASCADE"), nullable=False)
     position: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -194,7 +233,7 @@ class Output(Base):
     qa_score: Mapped[float | None] = mapped_column(Numeric(5, 4))
     qa_details: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
     signature: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIM))
-    # Reproducibility: exact model, prompt version, seed and references used
+    # Lineage snapshot. seed is populated only when the selected provider actually accepts a seed.
     model: Mapped[str | None] = mapped_column(String(100))
     provider: Mapped[str | None] = mapped_column(String(50))
     prompt: Mapped[str | None] = mapped_column(Text)
@@ -203,6 +242,12 @@ class Output(Base):
     cost_usd: Mapped[Decimal] = mapped_column(Numeric(10, 5), default=0, nullable=False)
     redo_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     redo_reasons: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
+    # One reservation belongs to one output. A failed output is re-reserved atomically before a redo.
+    credit_state: Mapped[str] = mapped_column(String(20), default="held", nullable=False)  # held|released|captured
+    claim_owner: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     kept_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Metadata-free copy made by the metadata cleaner once the image is kept; downloads serve only this file
     clean_key: Mapped[str | None] = mapped_column(String(500))
@@ -218,6 +263,83 @@ class Output(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
+
+
+class GenerationAttempt(Base):
+    """Durable lineage for one actual provider/local-engine attempt."""
+
+    __tablename__ = "generation_attempts"
+    __table_args__ = (
+        UniqueConstraint("output_id", "attempt_number", name="uq_generation_attempt_number"),
+        Index("ix_generation_attempts_trace", "trace_id"),
+        Index("ix_generation_attempts_shoot_output", "shoot_id", "output_id"),
+        Index("ix_generation_attempts_started", "started_at"),
+    )
+    id: Mapped[uuid.UUID] = uuid_pk()
+    trace_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    garment_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("garments.id", ondelete="SET NULL"))
+    shoot_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("shoots.id", ondelete="CASCADE"), nullable=False)
+    output_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("outputs.id", ondelete="CASCADE"), nullable=False)
+    attempt_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    worker_owner: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    queue: Mapped[str] = mapped_column(String(50), nullable=False)
+    worker_type: Mapped[str] = mapped_column(String(50), nullable=False)
+    provider: Mapped[str] = mapped_column(String(50), nullable=False)
+    provider_model: Mapped[str] = mapped_column(String(100), nullable=False)
+    provider_request_id: Mapped[str | None] = mapped_column(String(200))
+    prompt_version: Mapped[str | None] = mapped_column(String(60))
+    prompt: Mapped[str | None] = mapped_column(Text)
+    input_artifact_versions: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    style_reference: Mapped[dict | None] = mapped_column(JSONB)
+    provider_settings: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    started_at: Mapped[datetime] = created_at_col()
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    latency_ms: Mapped[int | None] = mapped_column(Integer)
+    cost_usd: Mapped[Decimal] = mapped_column(Numeric(10, 5), default=0, nullable=False)
+    provider_status: Mapped[str] = mapped_column(String(30), default="started", nullable=False)
+    error: Mapped[str | None] = mapped_column(Text)
+    candidate_key: Mapped[str | None] = mapped_column(String(500))
+    qa_result: Mapped[dict | None] = mapped_column(JSONB)
+    selected: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    discarded: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    timings: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+
+
+class JobOutbox(Base):
+    """Committed jobs waiting to be published to Celery."""
+
+    __tablename__ = "job_outbox"
+    __table_args__ = (
+        UniqueConstraint("logical_key", name="uq_job_outbox_logical_key"),
+        Index("ix_job_outbox_ready", "published_at", "available_at"),
+    )
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    job_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    queue: Mapped[str] = mapped_column(String(50), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    logical_key: Mapped[str] = mapped_column(String(300), nullable=False)
+    created_at: Mapped[datetime] = created_at_col()
+    available_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    last_error: Mapped[str | None] = mapped_column(Text)
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    lock_owner: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+
+
+class UploadIntent(Base):
+    """Authorization and expected metadata for a direct or proxied browser upload."""
+
+    __tablename__ = "upload_intents"
+    object_key: Mapped[str] = mapped_column(String(500), primary_key=True)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    max_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = created_at_col()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class CreditLedger(Base):

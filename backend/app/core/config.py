@@ -55,8 +55,29 @@ class Settings(BaseSettings):
     enhancer: Literal["local", "ai"] = "local"
     remove_bg_credits: int = Field(1, ge=0, le=1)
     max_images_per_shoot: int = 8
-    shoot_parallel_images: int = 4  # images of one shoot generated at the same time (provider rate limits)
+    shoot_parallel_images: int = 1  # deprecated compatibility knob; queue worker concurrency is the only outer bound
+    # Hard guards. Production should set generation worker concurrency and this rate to provider quota headroom.
+    provider_task_rate_limit: str = "30/m"
+    # Renewed every lease/3 by a keeper thread while the worker lives; a dead worker is reclaimable after this.
+    generation_lease_seconds: int = 90
+    max_workspace_inflight_generations: int = 4
+    # Global ceiling on live generation leases across every worker/replica. This, not worker -c, is the provider-wide
+    # bound: scaling worker replicas cannot exceed it. Set to the provider's concurrent-request headroom.
+    max_global_inflight_generations: int = 8
+    # Discarded provider candidates are kept this long for QA/ML analysis, then deleted by maintenance.
+    candidate_retention_days: int = 30
+    # Per-worker-process cache of immutable input objects (garment clean PNG, brand-model references).
+    artifact_memory_cache_mb: int = 256
+    # Garment analysis: a dispatch with no worker activity for this long is stale (a live analysis holds a row lock
+    # and is never touched). After this many dispatches it fails as "analysis_failed" (retryable by the user).
+    garment_analysis_stale_minutes: int = 10
+    garment_analysis_max_dispatches: int = 3
+    max_realtime_queue_depth: int = 500
+    max_oldest_job_seconds: int = 300
+    db_pool_size: int = 10
+    db_max_overflow: int = 10
     daily_ai_spend_cap_usd: float = 50.0
+    daily_ai_spend_reservation_usd: float = 5.0
     shoot_rate_limit_per_minute: int = 10
 
     # Apparel input checks: below *_hard the upload is rejected, below *_warn it is accepted with a warning

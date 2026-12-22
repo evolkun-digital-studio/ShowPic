@@ -61,6 +61,15 @@ def _no_real_metadata_cleaner(monkeypatch):
     monkeypatch.setattr(cleaning, "clean_image", lambda data, filename: data)
 
 
+@pytest.fixture(autouse=True)
+def _drain_unpublished_outbox():
+    """Tests that deliberately leave outbox rows unpublished (broker down, enqueue suppressed) must not leave them
+    behind: the API sheds new shoots once the oldest unpublished generation job is too old (backpressure)."""
+    yield
+    with sync_engine.begin() as conn:
+        conn.execute(text("UPDATE job_outbox SET published_at = now() WHERE published_at IS NULL"))
+
+
 @pytest.fixture
 async def client():
     from app.main import app

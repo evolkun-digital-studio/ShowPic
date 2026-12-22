@@ -59,6 +59,10 @@ def output_key(workspace_id, shoot_id, position: int) -> str:
     return f"ws/{workspace_id}/outputs/{shoot_id}/{position}-{uuid.uuid4().hex[:8]}.png"
 
 
+def candidate_key(workspace_id, shoot_id, output_id, attempt_id) -> str:
+    return f"ws/{workspace_id}/candidates/{shoot_id}/{output_id}/{attempt_id}.png"
+
+
 def preview_key(workspace_id, shoot_id, position: int) -> str:
     return f"ws/{workspace_id}/previews/{shoot_id}/{position}-{uuid.uuid4().hex[:8]}.jpg"
 
@@ -67,10 +71,13 @@ def display_key(workspace_id, shoot_id, position: int, ext: str = ".jpg") -> str
     return f"ws/{workspace_id}/display/{shoot_id}/{position}-{uuid.uuid4().hex[:8]}{ext}"
 
 
+RAW_PREFIXES = ("outputs", "candidates")
+
+
 def is_raw_output(key: str | None) -> bool:
-    """A full-resolution generated file: never served to the browser."""
+    """A full-resolution generated file (final output or provider candidate): never served to the browser."""
     parts = (key or "").split("/")
-    return len(parts) > 3 and parts[0] == "ws" and parts[2] == "outputs"
+    return len(parts) > 3 and parts[0] == "ws" and parts[2] in RAW_PREFIXES
 
 
 def _proxy_url(token: str) -> str:

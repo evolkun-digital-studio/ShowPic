@@ -49,7 +49,7 @@ async def test_chain_scope_redo_and_cursor(client):
     output = (await client.get(job_url, headers=owner)).json()["outputs"][0]
     oid = output["id"]
     with sync_session() as db:
-        old_seed = db.get(Output, uuid.UUID(oid)).seed
+        old_attempt = db.get(Output, uuid.UUID(oid)).generation_meta["generation_attempt_id"]
     assert (await start(other, source_output_id=oid)).status_code == 404
     assert (await start(other, source_keys=[key])).status_code == 403
     second = await start(owner, source_output_id=oid)
@@ -62,5 +62,7 @@ async def test_chain_scope_redo_and_cursor(client):
     assert redo.status_code == 200
     with sync_session() as db:
         new = db.get(Output, uuid.UUID(oid))
-        assert new.seed != old_seed and new.model == "enhance_image"
+        # A local engine ignores seeds, so none is recorded; the redo is a new, selected generation attempt.
+        assert new.generation_meta["generation_attempt_id"] != old_attempt and new.model == "enhance_image"
+        assert new.redo_count == 1 and new.seed is None
     assert (await client.get(job_url, headers=owner)).json()["params"] == first["params"]

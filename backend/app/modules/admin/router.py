@@ -146,6 +146,48 @@ async def metrics(user: CurrentUser = Depends(require_role("owner", "admin")), d
         )
     ).all()
     kept = row.kept or 0
+    stages = (
+        "queue_wait_ms",
+        "storage_read_ms",
+        "storage_write_ms",
+        "prompt_build_ms",
+        "provider_generation_ms",
+        "segmentation_ms",
+        "qa_ms",
+        "image_decode_ms",
+        "image_encode_ms",
+        "postprocess_ms",
+        "first_preview_ms",
+    )
+    performance = {}
+    for stage in stages:
+        values = (
+            await db.execute(
+                text(f"""
+                    SELECT percentile_cont(0.50) WITHIN GROUP (ORDER BY (timings->>'{stage}')::numeric) AS p50,
+                           percentile_cont(0.95) WITHIN GROUP (ORDER BY (timings->>'{stage}')::numeric) AS p95,
+                           percentile_cont(0.99) WITHIN GROUP (ORDER BY (timings->>'{stage}')::numeric) AS p99
+                    FROM generation_attempts
+                    WHERE workspace_id=:ws AND selected=true AND timings ? '{stage}'
+                """),
+                {"ws": user.workspace_id},
+            )
+        ).one()
+        performance[stage] = {
+            "p50": round(float(values.p50), 1) if values.p50 is not None else None,
+            "p95": round(float(values.p95), 1) if values.p95 is not None else None,
+            "p99": round(float(values.p99), 1) if values.p99 is not None else None,
+        }
+    capacity = (
+        await db.execute(
+            text("""
+                SELECT COUNT(*) FILTER (WHERE published_at IS NULL) AS outbox_ready,
+                       EXTRACT(EPOCH FROM now() - MIN(created_at) FILTER (WHERE published_at IS NULL)) AS oldest_seconds
+                FROM job_outbox WHERE workspace_id=:ws
+            """),
+            {"ws": user.workspace_id},
+        )
+    ).one()
     return {
         "ai_cost_usd": float(row.ai_cost_usd),
         "images_generated": row.generated,
@@ -155,6 +197,14 @@ async def metrics(user: CurrentUser = Depends(require_role("owner", "admin")), d
         "redos": int(row.redos),
         "redo_reasons": {r.reason: r.n for r in reasons},
         "avg_qa_score": round(float(row.avg_qa), 3) if row.avg_qa is not None else None,
+        "stage_latency_ms": performance,
+        "capacity": {
+            "ready_job_count": int(capacity.outbox_ready or 0),
+            "oldest_job_age_seconds": round(float(capacity.oldest_seconds or 0), 1),
+            "workspace_inflight_limit": settings.max_workspace_inflight_generations,
+            "provider_rate_limit": settings.provider_task_rate_limit,
+            "daily_spend_cap_usd": settings.daily_ai_spend_cap_usd,
+        },
     }
 
 

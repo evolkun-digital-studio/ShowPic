@@ -3,8 +3,10 @@
 
 // Relative by default: the Next.js server proxies /api/* to the API container (see next.config.mjs), so the
 // browser only ever talks to the origin it loaded the page from. Set NEXT_PUBLIC_API_URL only to bypass the proxy.
+import { authFetch } from "./http";
+import { session } from "./session";
+
 export const API_URL = process.env.NEXT_PUBLIC_API_URL || "/api";
-const TOKEN_KEY = "studio_token";
 
 export type ApiErrorBody = { error: { code: string; message: string; details?: Record<string, unknown> } };
 
@@ -166,24 +168,23 @@ export type ModelRefMode = "inspiration" | "same_person";
 
 export type RedoReason = "colour" | "logo" | "print" | "fit" | "face" | "pose" | "background" | "other";
 
+/** Compatibility view of the session store. Use `session` (and useSession) for state; never clear the token here on
+ * your own: a 401 expires the session inside authFetch, sign-out goes through session.signOut(). */
 export const tokenStore = {
-  get: () => (typeof window === "undefined" ? null : window.localStorage.getItem(TOKEN_KEY)),
-  set: (t: string) => window.localStorage.setItem(TOKEN_KEY, t),
-  clear: () => window.localStorage.removeItem(TOKEN_KEY),
+  get: () => session.getToken(),
+  set: (t: string) => session.signIn(t),
+  clear: () => session.signOut(),
 };
 
 async function request<T>(path: string, init: RequestInit & { idempotencyKey?: string } = {}): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set("Content-Type", "application/json");
-  const token = tokenStore.get();
-  if (token) headers.set("Authorization", `Bearer ${token}`);
   if (init.idempotencyKey) headers.set("Idempotency-Key", init.idempotencyKey);
-  const res = await fetch(`${API_URL}${path}`, { ...init, headers });
+  const res = await authFetch(session, `${API_URL}${path}`, { ...init, headers });
   if (res.status === 204) return undefined as T;
   const body = await res.json().catch(() => null);
   if (!res.ok) {
     const err = (body as ApiErrorBody | null)?.error;
-    if (res.status === 401) tokenStore.clear();
     throw new ApiError(res.status, err?.code ?? "unknown", err?.message ?? `Request failed (${res.status})`, err?.details);
   }
   return body as T;
@@ -255,7 +256,7 @@ export const api = {
   ) => post<Shoot>("/v1/shoots", d, { idempotencyKey }),
   keep: (shootId: string, outputId: string) => post<Output>(`/v1/shoots/${shootId}/outputs/${outputId}/keep`),
   redo: (shootId: string, outputId: string, reason: RedoReason) =>
-    post<Output>(`/v1/shoots/${shootId}/outputs/${outputId}/redo`, { reason }),
+    post<Output>(`/v1/shoots/${shootId}/outputs/${outputId}/redo`, { reason }, { idempotencyKey: newIdempotencyKey() }),
   finalize: (shootId: string) => post<Shoot>(`/v1/shoots/${shootId}/finalize`),
   /** Saves the metadata-free copy of one kept image (the server cleans it first if needed). */
   downloadOutput: (o: Pick<Output, "download_url" | "position">) => {
@@ -264,18 +265,53 @@ export const api = {
   },
   /** Saves a zip of the metadata-free copies of every kept image in the shoot. */
   downloadKeptZip: (shootId: string) => downloadFile(`${API_URL}/v1/shoots/${shootId}/download-zip`, "POST", "shoot.zip"),
-  eventsUrl: (shootId: string) => `${API_URL}/v1/shoots/${shootId}/events?token=${encodeURIComponent(tokenStore.get() ?? "")}`,
 };
+
+export type ShootEvent =
+  | { type: "snapshot"; shoot: Shoot }
+  | { type: "shoot"; shoot_id: string; status: Shoot["status"]; error?: string }
+  | { type: "output"; shoot_id: string; output_id: string; output: Partial<Output> };
+
+/** Fetch-based SSE keeps bearer credentials in a header instead of a URL and supports AbortController reconnects. */
+export async function streamShootEvents(
+  shootId: string,
+  signal: AbortSignal,
+  onEvent: (event: ShootEvent) => void,
+  onReady: () => void,
+): Promise<void> {
+  const headers = new Headers({ Accept: "text/event-stream" });
+  const response = await authFetch(session, `${API_URL}/v1/shoots/${shootId}/events`, { headers, signal, cache: "no-store" });
+  if (!response.ok || !response.body) throw new ApiError(response.status, "sse_failed", "Live updates unavailable");
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  while (!signal.aborted) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buffer += value;
+    let boundary = buffer.indexOf("\n\n");
+    while (boundary >= 0) {
+      const frame = buffer.slice(0, boundary);
+      buffer = buffer.slice(boundary + 2);
+      const eventName = frame.split("\n").find((line) => line.startsWith("event:"))?.slice(6).trim();
+      const data = frame
+        .split("\n")
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice(5).trimStart())
+        .join("\n");
+      if (data && (eventName === "ready" || eventName === "update")) {
+        onEvent(JSON.parse(data) as ShootEvent);
+        if (eventName === "ready") onReady();
+      }
+      boundary = buffer.indexOf("\n\n");
+    }
+  }
+}
 
 /** Authenticated download: fetches with the bearer token, then saves under the server's attachment filename. */
 async function downloadFile(url: string, method: "GET" | "POST", fallbackName: string): Promise<void> {
-  const headers = new Headers();
-  const token = tokenStore.get();
-  if (token) headers.set("Authorization", `Bearer ${token}`);
-  const res = await fetch(url, { method, headers });
+  const res = await authFetch(session, url, { method });
   if (!res.ok) {
     const err = ((await res.json().catch(() => null)) as ApiErrorBody | null)?.error;
-    if (res.status === 401) tokenStore.clear();
     throw new ApiError(res.status, err?.code ?? "unknown", err?.message ?? `Download failed (${res.status})`, err?.details);
   }
   const name = /filename="?([^";]+)"?/i.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? fallbackName;

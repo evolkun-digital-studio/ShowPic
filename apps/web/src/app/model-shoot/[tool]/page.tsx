@@ -9,6 +9,7 @@ import { api, uploadFiles, newIdempotencyKey, type ToolSpec, type Job } from "@/
 import { useRequireAuth } from "@/lib/auth";
 import { useDrawer } from "@/components/useDrawer";
 import { OutputCard, busy, useShootEvents } from "@/components/OutputCard";
+import { FALLBACK_POLL_MS } from "@/lib/shoot-events";
 import { StudioShell, IconBadge, Img, btnPrimary, cx } from "@/components/studio/StudioShell";
 import { ErrorNote } from "@/components/ui";
 import { ProtectedImage } from "@/components/ProtectedImage";
@@ -293,13 +294,17 @@ function ToolHistory({ name, select }: { name: string; select: (id: string) => v
 }
 
 function ResultsGrid({ id, refresh }: { id: string; refresh: () => void }) {
+  const liveRef = useRef(false);
   const job = useQuery({
     queryKey: ["shoot", id],
     queryFn: () => api.shoot(id),
-    refetchInterval: (q) => (busy(q.state.data) ? 2500 : false),
+    refetchInterval: (q) => (!liveRef.current && busy(q.state.data) ? FALLBACK_POLL_MS : false),
   });
   const s = job.data;
-  useShootEvents(id, busy(s));
+  const live = useShootEvents(id, !s || busy(s));
+  useEffect(() => {
+    liveRef.current = live;
+  }, [live]);
   const finish = useMutation({ mutationFn: () => api.finalize(id), onSuccess: refresh });
   if (!s) return <ErrorNote error={job.error} />;
   return (

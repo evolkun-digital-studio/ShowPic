@@ -1,8 +1,8 @@
 "use client";
 import Link from "next/link";
 import { TOOLS, toolPath } from "@/config/studio";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useMutation } from "@tanstack/react-query";
+import { useState } from "react";
 import { Badge, Button, Card, ErrorNote, Spinner, statusTone } from "@/components/ui";
 import { ImageLightbox, PreviewCaption, ProtectedImage } from "@/components/ProtectedImage";
 import { api, type Output, type RedoReason, type Shoot } from "@/lib/api";
@@ -25,20 +25,7 @@ export const busy = (s?: Shoot) =>
   (["queued", "processing"].includes(s.status) ||
     s.outputs.some((o) => ["pending", "generating"].includes(o.status) || cleaning(o)));
 
-/** Live updates via server-sent events; TanStack polling every 3 s is the fallback. */
-export function useShootEvents(id: string, active: boolean) {
-  const qc = useQueryClient();
-  const [live, setLive] = useState(false);
-  useEffect(() => {
-    if (!active || typeof EventSource === "undefined") return;
-    const es = new EventSource(api.eventsUrl(id));
-    es.addEventListener("ready", () => setLive(true));
-    es.addEventListener("update", () => qc.invalidateQueries({ queryKey: ["shoot", id] }));
-    es.onerror = () => setLive(false);
-    return () => es.close();
-  }, [id, active, qc]);
-  return live;
-}
+export { useShootEvents } from "@/lib/shoot-events";
 
 export function OutputCard({ shoot, output, onChange }: { shoot: Shoot; output: Output; onChange: () => void }) {
   const [split, setSplit] = useState(50);

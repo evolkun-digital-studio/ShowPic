@@ -1,11 +1,12 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { use } from "react";
+import { use, useEffect, useRef } from "react";
 import { Badge, Button, ErrorNote, PageHeader, statusTone } from "@/components/ui";
 import { api, type LookOptions, type Shoot } from "@/lib/api";
 
 import {OutputCard,busy,useShootEvents} from "@/components/OutputCard";
+import { FALLBACK_POLL_MS } from "@/lib/shoot-events";
 /** Human labels for the shoot's chosen look; defaults ("auto"/"any") are left out. */
 function lookBadges(look: Shoot["look"], options?: LookOptions): string[] {
   const label = (field: Exclude<keyof LookOptions, "max_extras">, value: string) =>
@@ -78,14 +79,19 @@ const MODE_SUBTITLE: Record<Shoot["prompt_mode"], string> = {
 export default function ShootPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const qc = useQueryClient();
+  const liveRef = useRef(false);
   const shoot = useQuery({
     queryKey: ["shoot", id],
     queryFn: () => api.shoot(id),
-    refetchInterval: (q) => (busy(q.state.data) ? 3000 : false),
+    // SSE patches this cache; slow polling only while the stream is down
+    refetchInterval: (q) => (!liveRef.current && busy(q.state.data) ? FALLBACK_POLL_MS : false),
   });
   const s = shoot.data;
+  const live = useShootEvents(id, !s || busy(s));
+  useEffect(() => {
+    liveRef.current = live;
+  }, [live]);
   const lookOptions = useQuery({ queryKey: ["look-options"], queryFn: api.lookOptions, staleTime: Infinity });
-  const live = useShootEvents(id, busy(s));
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["shoot", id] });
@@ -109,7 +115,7 @@ export default function ShootPage({ params }: { params: Promise<{ id: string }> 
             {/* Phones: status on its own line; from sm these join the button row (display: contents) */}
             <div className="flex flex-wrap items-center gap-3 sm:contents">
               <Badge tone={statusTone(s.status)}>{s.status}</Badge>
-              {busy(s) && <span className="text-xs text-ink-mute">{live ? "live" : "refreshing every 3 s"}</span>}
+              {busy(s) && <span className="text-xs text-ink-mute">{live ? "live" : "reconnecting · slow fallback"}</span>}
               {s.finalized && (
                 <span className="flex sm:order-last">
                   <Badge>finalised</Badge>

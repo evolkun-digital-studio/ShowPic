@@ -165,7 +165,7 @@ async def test_output_cost_includes_every_qa_attempt(client, monkeypatch):
     h = await signup(client, f"cost-{uuid.uuid4().hex[:6]}@example.com")
     g = await ready_Apparel(client, h)
     studio = next(p for p in (await client.get("/v1/presets", headers=h)).json() if p["slug"] == "studio-white")
-    with mock.patch("app.modules.shoots.router._enqueue_shoot"):
+    with mock.patch("app.workers.outbox.nudge"):
         r = await client.post(
             "/v1/shoots",
             headers={**h, "Idempotency-Key": f"cost-{uuid.uuid4()}"},
@@ -206,8 +206,11 @@ async def test_output_cost_includes_every_qa_attempt(client, monkeypatch):
     assert output_cost == provider_cost == Decimal("0.46000")
 
 
-async def test_sweeper_fails_stuck_shoot_and_refunds(client):
-    """A worker died mid-shoot: after the heartbeat timeout the sweeper fails it and returns every held credit."""
+async def test_sweeper_recovers_stuck_shoot_without_losing_credits(client):
+    """A worker died mid-shoot (stale shoot heartbeat, expired output leases): the sweeper reclaims every output and
+    re-runs the shoot to completion. No credit is lost; nothing is charged until an image is kept."""
+    from unittest import mock
+
     from sqlalchemy import text
 
     from app.db.session import sync_session
@@ -216,43 +219,40 @@ async def test_sweeper_fails_stuck_shoot_and_refunds(client):
     h = await signup(client, f"stuck-{uuid.uuid4().hex[:6]}@example.com")
     g = await ready_Apparel(client, h)
     studio = next(p for p in (await client.get("/v1/presets", headers=h)).json() if p["slug"] == "studio-white")
-    from app.workers.celery_app import app as celery_app
-
-    celery_app.conf.task_always_eager = False  # enqueue only; simulate a worker that claimed it and crashed
-    try:
-        from unittest import mock
-
-        with mock.patch("app.modules.shoots.router._enqueue_shoot"):
-            r = await client.post(
-                "/v1/shoots",
-                headers={**h, "Idempotency-Key": "stuck-shoot-01"},
-                json={"Apparel_id": g["id"], "preset_id": studio["id"], "num_images": 3},
-            )
-    finally:
-        celery_app.conf.task_always_eager = True
+    with mock.patch("app.workers.outbox.nudge"):  # committed, never published: as if the worker took it and died
+        r = await client.post(
+            "/v1/shoots",
+            headers={**h, "Idempotency-Key": f"stuck-shoot-{uuid.uuid4()}"},
+            json={"Apparel_id": g["id"], "preset_id": studio["id"], "num_images": 3},
+        )
     sid = r.json()["id"]
     assert (await client.get("/v1/credits", headers=h)).json()["balance"] == 17
     with sync_session() as db:
+        db.execute(text("UPDATE job_outbox SET published_at = now() WHERE payload->>'shoot_id' = :id"), {"id": sid})
         db.execute(
             text("UPDATE shoots SET status='processing', heartbeat_at = now() - interval '1 hour' WHERE id=:id"),
             {"id": sid},
         )
         db.execute(
             text(
-                "UPDATE outputs SET status='generating', updated_at = now() - interval '1 hour' " "WHERE shoot_id=:id"
+                "UPDATE outputs SET status='generating', claim_owner=gen_random_uuid(), "
+                "lease_expires_at = now() - interval '1 minute', updated_at = now() - interval '1 hour' "
+                "WHERE shoot_id=:id"
             ),
             {"id": sid},
         )
     summary = sweep()
-    assert summary["stuck_shoots"] >= 1 and summary["orphaned_outputs"] == 0
+    assert summary["reclaimed_outputs"] >= 3 and summary["stuck_shoots"] >= 1
     s = (await client.get(f"/v1/shoots/{sid}", headers=h)).json()
-    assert s["status"] == "failed" and s["finalized"]
-    assert all(o["status"] == "failed" for o in s["outputs"])
+    assert s["status"] == "done" and not s["finalized"]
+    assert all(o["status"] in ("ready", "needs_review") for o in s["outputs"])
+    assert (await client.get("/v1/credits", headers=h)).json()["balance"] == 17  # still held, none charged
+    await client.post(f"/v1/shoots/{sid}/finalize", headers=h)
     assert (await client.get("/v1/credits", headers=h)).json()["balance"] == 20
 
 
-async def test_sweeper_does_not_fail_healthy_inflight_output(client):
-    """An old output timestamp is not evidence of failure while its shoot heartbeat is healthy."""
+async def test_sweeper_does_not_touch_healthy_inflight_output(client):
+    """An old output timestamp is not evidence of failure while its lease is live."""
     from unittest import mock
 
     from sqlalchemy import text
@@ -263,7 +263,7 @@ async def test_sweeper_does_not_fail_healthy_inflight_output(client):
     h = await signup(client, f"healthy-{uuid.uuid4().hex[:6]}@example.com")
     g = await ready_Apparel(client, h)
     studio = next(p for p in (await client.get("/v1/presets", headers=h)).json() if p["slug"] == "studio-white")
-    with mock.patch("app.modules.shoots.router._enqueue_shoot"):
+    with mock.patch("app.workers.outbox.nudge"):
         r = await client.post(
             "/v1/shoots",
             headers={**h, "Idempotency-Key": f"healthy-{uuid.uuid4()}"},
@@ -274,11 +274,17 @@ async def test_sweeper_does_not_fail_healthy_inflight_output(client):
     oid = uuid.UUID(r.json()["outputs"][0]["id"])
     with sync_session() as db:
         db.execute(
+            text("UPDATE job_outbox SET published_at = now() WHERE payload->>'shoot_id' = :id"), {"id": str(sid)}
+        )
+        db.execute(
             text("UPDATE shoots SET status='processing', heartbeat_at=now(), updated_at=now() WHERE id=:id"),
             {"id": sid},
         )
         db.execute(
-            text("UPDATE outputs SET status='generating', updated_at=now() - interval '2 hours' WHERE id=:id"),
+            text(
+                "UPDATE outputs SET status='generating', claim_owner=gen_random_uuid(), "
+                "lease_expires_at = now() + interval '1 minute', updated_at=now() - interval '2 hours' WHERE id=:id"
+            ),
             {"id": oid},
         )
 
@@ -286,11 +292,13 @@ async def test_sweeper_does_not_fail_healthy_inflight_output(client):
 
     with sync_session() as db:
         assert db.execute(text("SELECT status FROM outputs WHERE id=:id"), {"id": oid}).scalar_one() == "generating"
+        db.execute(text("UPDATE outputs SET status='failed', credit_state='released' WHERE id=:id"), {"id": oid})
     assert (await client.get("/v1/credits", headers=h)).json()["balance"] == 19
 
 
-async def test_sweeper_fails_orphaned_output_and_refunds_once(client):
-    """A dead regenerate worker leaves a stale generating output under a done shoot."""
+async def test_sweeper_reclaims_orphaned_output_under_done_shoot_once(client):
+    """A dead regenerate worker leaves a generating output with an expired lease under a done shoot: it is reclaimed
+    exactly once and regenerated; the held credit stays held (nothing refunded twice, nothing charged)."""
     from unittest import mock
 
     from sqlalchemy import text
@@ -301,7 +309,7 @@ async def test_sweeper_fails_orphaned_output_and_refunds_once(client):
     h = await signup(client, f"orphan-{uuid.uuid4().hex[:6]}@example.com")
     g = await ready_Apparel(client, h)
     studio = next(p for p in (await client.get("/v1/presets", headers=h)).json() if p["slug"] == "studio-white")
-    with mock.patch("app.modules.shoots.router._enqueue_shoot"):
+    with mock.patch("app.workers.outbox.nudge"):
         r = await client.post(
             "/v1/shoots",
             headers={**h, "Idempotency-Key": f"orphan-{uuid.uuid4()}"},
@@ -311,19 +319,30 @@ async def test_sweeper_fails_orphaned_output_and_refunds_once(client):
     sid = uuid.UUID(r.json()["id"])
     oid = uuid.UUID(r.json()["outputs"][0]["id"])
     with sync_session() as db:
+        db.execute(
+            text("UPDATE job_outbox SET published_at = now() WHERE payload->>'shoot_id' = :id"), {"id": str(sid)}
+        )
         db.execute(text("UPDATE shoots SET status='done', updated_at=now() WHERE id=:id"), {"id": sid})
         db.execute(
-            text("UPDATE outputs SET status='generating', updated_at=now() - interval '2 hours' WHERE id=:id"),
+            text(
+                "UPDATE outputs SET status='generating', claim_owner=gen_random_uuid(), "
+                "lease_expires_at = now() - interval '1 minute', updated_at=now() - interval '2 hours' WHERE id=:id"
+            ),
             {"id": oid},
         )
 
-    assert sweep() == {"stuck_shoots": 0, "orphaned_outputs": 1}
-    assert sweep() == {"stuck_shoots": 0, "orphaned_outputs": 0}
+    assert sweep()["reclaimed_outputs"] >= 1
+    with sync_session() as db:
+        image_key = db.execute(text("SELECT image_key FROM outputs WHERE id=:id"), {"id": oid}).scalar_one()
+    sweep()  # a second pass must not reclaim (or refund) the finished output again
 
     with sync_session() as db:
-        row = db.execute(text("SELECT status, qa_details FROM outputs WHERE id=:id"), {"id": oid}).one()
-        assert row.status == "failed" and row.qa_details["error"] == "timed out (no worker)"
-    assert (await client.get("/v1/credits", headers=h)).json()["balance"] == 20
+        row = db.execute(text("SELECT status, credit_state FROM outputs WHERE id=:id"), {"id": oid}).one()
+        assert row.status in ("ready", "needs_review") and row.credit_state == "held"
+        assert db.execute(text("SELECT image_key FROM outputs WHERE id=:id"), {"id": oid}).scalar_one() == image_key
+        shoot_status = db.execute(text("SELECT status FROM shoots WHERE id=:id"), {"id": sid}).scalar_one()
+    assert shoot_status == "done"
+    assert (await client.get("/v1/credits", headers=h)).json()["balance"] == 19
 
 
 async def test_failed_output_refunds_once_and_ready_outputs_remain_keepable(client):

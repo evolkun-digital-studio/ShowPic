@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
@@ -9,8 +9,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import storage
 from app.core.config import settings
 from app.core.errors import AppError, not_found
+from app.core.redis import rate_limit
 from app.core.security import CurrentUser, current_user
-from app.db.models import Apparel
+from app.core.uploads import verify_upload
+from app.db.models import Apparel, UploadIntent
 from app.db.session import get_db
 
 router = APIRouter(prefix="/v1", tags=["Apparels"])
@@ -35,7 +37,10 @@ class SignedUpload(BaseModel):
 
 
 @router.post("/uploads/sign", response_model=list[SignedUpload])
-async def sign_uploads(body: SignIn, user: CurrentUser = Depends(current_user)):
+async def sign_uploads(
+    body: SignIn, user: CurrentUser = Depends(current_user), db: AsyncSession = Depends(get_db)
+):
+    await rate_limit(f"uploads_sign:{user.workspace_id}", settings.file_put_rate_limit_per_minute)
     out = []
     for f in body.files:
         if f.content_type not in storage.ALLOWED_TYPES:
@@ -43,7 +48,17 @@ async def sign_uploads(body: SignIn, user: CurrentUser = Depends(current_user)):
         if f.size > settings.max_upload_bytes:
             raise AppError("file_too_large", "File exceeds the upload limit", 413, {"max": settings.max_upload_bytes})
         key = storage.upload_key(user.workspace_id, f.content_type)
+        db.add(
+            UploadIntent(
+                object_key=key,
+                workspace_id=user.workspace_id,
+                content_type=f.content_type,
+                max_size=f.size,
+                expires_at=datetime.now(UTC) + timedelta(seconds=settings.presign_expiry_seconds),
+            )
+        )
         out.append(SignedUpload(key=key, url=storage.presign_put(key, f.content_type), content_type=f.content_type))
+    await db.commit()
     return out
 
 
@@ -105,27 +120,34 @@ async def create_Apparel(
 ):
     if body.category not in CATEGORIES:
         raise AppError("invalid_category", f"Category must be one of {sorted(CATEGORIES)}")
-    prefix = f"ws/{user.workspace_id}/uploads/"
-    for key in body.source_keys:
-        if not key.startswith(prefix):
-            raise AppError("forbidden_key", "Upload key does not belong to this workspace", 403)
-        meta = storage.head(key)
-        if meta is None:
-            raise AppError("upload_missing", f"Upload {key} not found; upload the file first", 400)
-        if meta["ContentLength"] > settings.max_upload_bytes:  # presigned PUT cannot enforce size, so check here
-            raise AppError("file_too_large", "File exceeds the upload limit", 413)
+    for key in body.source_keys:  # ownership, intent, type and size (presigned PUT cannot cap size)
+        await verify_upload(db, user.workspace_id, key)
     g = Apparel(
         workspace_id=user.workspace_id,
         name=body.name,
         category=body.category,
         source_keys=body.source_keys,
         status="analysing",
+        analysis_attempts=1,
+        analysis_heartbeat_at=datetime.now(UTC),
     )
     db.add(g)
-    await db.commit()
-    from app.workers.tasks import analyse_Apparel
+    from app.workers import outbox
 
-    analyse_Apparel.delay(str(g.id))
+    await db.flush()
+    logical_key = f"garments.analyse:{g.id}:1"
+    await db.run_sync(
+        lambda s: outbox.add(
+            s,
+            workspace_id=user.workspace_id,
+            job_type="garments.analyse",
+            payload={"garment_id": str(g.id)},
+            queue="analysis-vision-qa",
+            logical_key=logical_key,
+        )
+    )
+    await db.commit()
+    await outbox.nudge_async(logical_key)
     return Apparel_out(g)
 
 
@@ -154,15 +176,27 @@ async def read_Apparel(
 async def reanalyse_Apparel(
     Apparel_id: uuid.UUID, user: CurrentUser = Depends(current_user), db: AsyncSession = Depends(get_db)
 ):
-    """Re-run the input checks on a rejected Apparel (e.g. after thresholds changed) without re-uploading."""
+    """Re-run the input checks on a rejected Apparel (e.g. after thresholds changed, or after analysis could not
+    finish: issues=["analysis_failed"]) without re-uploading."""
     g = await get_Apparel(db, user, Apparel_id)
     if g.status != "rejected":
         raise AppError("Apparel_not_rejected", "Only rejected Apparels can be checked again", 409)
-    g.status = "analysing"
-    await db.commit()
-    from app.workers.tasks import analyse_Apparel
+    from app.workers import garment_analysis, outbox
 
-    analyse_Apparel.delay(str(g.id))
+    await db.run_sync(lambda s: garment_analysis.reset_for_dispatch(s, g))
+    logical_key = outbox.recovery_key(f"garments.analyse:{g.id}")
+    await db.run_sync(
+        lambda s: outbox.add(
+            s,
+            workspace_id=user.workspace_id,
+            job_type="garments.analyse",
+            payload={"garment_id": str(g.id)},
+            queue="analysis-vision-qa",
+            logical_key=logical_key,
+        )
+    )
+    await db.commit()
+    await outbox.nudge_async(logical_key)
     return Apparel_out(g)
 
 

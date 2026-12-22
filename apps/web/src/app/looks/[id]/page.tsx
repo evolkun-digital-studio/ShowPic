@@ -10,6 +10,7 @@ import { ANGLES, POSES, SCENES } from "@/config/studio";
 import { api } from "@/lib/api";
 import { ProtectedImage } from "@/components/ProtectedImage";
 import { editLook, getShoot, isLookSaved, toggleSavedLook } from "@/lib/studio-api";
+import { isDemoId } from "@/lib/studio-mode";
 import type { Angle, Pose, Scene } from "@/lib/types";
 
 type View = "Apparel" | "On model" | "Compare";
@@ -36,6 +37,9 @@ function Look() {
 
   const data = shoot.data;
   const current = data?.images.find((i) => i.id === selected) ?? data?.images[0];
+  // Demo shoots show canned sample images: never place them next to the user's garment as if generated from it.
+  const demo = isDemoId(id);
+  const shownView: View = demo ? "On model" : view;
 
   useEffect(() => {
     if (current) { setPose(current.pose); setAngle(current.angle); setScene(current.scene); setSaved(isLookSaved(current.id)); }
@@ -118,21 +122,27 @@ function Look() {
       <div className="mb-6 flex flex-wrap items-end gap-4">
         <div className="mr-auto min-w-0">
           <p className="text-[12px] font-semibold tracking-wider text-sp-text3">STEP 3 · THE LOOK</p>
-          <h1 className="mt-1 break-words text-[24px] font-normal sm:text-[30px]"><span className="text-sp-text">{data.apparel.name} on {data.modelName}</span> <span className="text-sp-text3">· {current.scene}</span></h1>
+          <h1 className="mt-1 break-words text-[24px] font-normal sm:text-[30px]"><span className="text-sp-text">{demo ? "Sample look" : `${data.apparel.name} on ${data.modelName}`}</span> <span className="text-sp-text3">· {current.scene}</span></h1>
         </div>
-        <div role="group" aria-label="View" className="flex w-full rounded-full border border-white bg-sp-card p-1 sm:w-auto">
+        {!demo && <div role="group" aria-label="View" className="flex w-full rounded-full border border-white bg-sp-card p-1 sm:w-auto">
           {(["Apparel", "On model", "Compare"] as View[]).map((v) => (
             <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}
               className={cx("min-h-[44px] flex-1 rounded-full px-3 text-[13px] font-semibold sm:flex-none sm:px-5", view === v ? "bg-white on-white text-[#0B0B0D]" : "text-sp-text2 hover:text-sp-text")}>
               {v}
             </button>
           ))}
-        </div>
+        </div>}
       </div>
+      {demo && (
+        <p role="note" className="mb-6 rounded-[14px] bg-[#FFF4E5] px-4 py-3 text-[13.5px] font-semibold text-[#7A4B00]">
+          Demo: this is a sample image from our gallery. It was not generated from your garment.{" "}
+          <Link href="/shoot" className="underline underline-offset-2">Sign in to shoot your own</Link>
+        </p>
+      )}
 
       <div className="flex flex-wrap gap-6">
         <div className="min-w-0 flex-1 basis-full lg:basis-0">
-          {view === "Compare" ? (
+          {shownView === "Compare" ? (
             <div className="grid grid-cols-2 gap-3 sm:gap-4">
               <figure><ApparelStage /><figcaption className="mt-2 text-[12px] text-sp-text2">Apparel</figcaption></figure>
               <figure>
@@ -142,7 +152,7 @@ function Look() {
             </div>
           ) : (
             <div className="mx-auto max-h-[760px] max-w-[608px]">
-              {view === "Apparel" ? <ApparelStage big /> : (
+              {shownView === "Apparel" ? <ApparelStage big /> : (
                 <>
                   <ProtectedImage src={current.url} alt="On model" preview={!!current.preview} ratio="4/5" className="rounded-[14px] bg-sp-inset" />
                 </>

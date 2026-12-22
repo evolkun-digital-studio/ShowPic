@@ -1,9 +1,8 @@
 import logging
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 
 from app.ai.providers.base import PermanentProviderError, ProviderError
 from app.core import storage
@@ -20,12 +19,27 @@ log = logging.getLogger("tasks")
 MAX_RETRIES = 3
 
 
-@app.task(name="Apparels.analyse", bind=True, max_retries=MAX_RETRIES)
-def analyse_Apparel(self, Apparel_id: str):
+@app.task(name="garments.analyse", bind=True, max_retries=MAX_RETRIES)
+def analyse_Apparel(self, garment_id: str):
+    """Always ends in a terminal garment state: ready/rejected from the analysis, or rejected+analysis_failed once
+    temporary errors exhausted their retries or anything unexpected happened (see workers/garment_analysis.py)."""
+    from app.workers import garment_analysis
+
+    gid = uuid.UUID(garment_id)
+    if not garment_analysis.start(gid):
+        return "not-analysing"  # finished already (duplicate delivery) or re-uploaded
     try:
-        pipeline.analyse_Apparel(uuid.UUID(Apparel_id))
+        pipeline.analyse_Apparel(gid)
     except ProviderError as exc:
-        raise self.retry(exc=exc, countdown=2**self.request.retries * 5) from exc
+        if self.request.retries < MAX_RETRIES:
+            raise self.retry(exc=exc, countdown=2**self.request.retries * 5) from exc
+        garment_analysis.mark_failed(gid, garment_analysis.failure_code(exc))
+        return "failed"
+    except Exception as exc:
+        log.exception("garment %s analysis crashed", gid)
+        garment_analysis.mark_failed(gid, garment_analysis.failure_code(exc))
+        return "failed"
+    return "analysed"
 
 
 @app.task(name="shoots.run", bind=True, max_retries=MAX_RETRIES)
@@ -36,71 +50,79 @@ def run_shoot(self, shoot_id: str):
         return
     pipeline.emit(sid, type="shoot", status="processing")
 
+    from app.workers import outbox
+
+    keys = []
     with sync_session() as db:
+        shoot = db.get(Shoot, sid)
         pending = db.scalars(
-            select(Output.id).where(Output.shoot_id == sid, Output.status == "pending").order_by(Output.position)
+            select(Output).where(Output.shoot_id == sid, Output.status == "pending").order_by(Output.position)
         ).all()
+        for output in pending:
+            key = f"shoots.generate_output:{output.id}:{output.redo_count}:shoot{shoot.attempts}"
+            outbox.add(
+                db,
+                workspace_id=shoot.workspace_id,
+                job_type="shoots.generate_output",
+                payload={"output_id": str(output.id)},
+                queue="postprocess-exports" if shoot.priority == "exports" else "realtime-generation",
+                logical_key=key,
+            )
+            keys.append(key)
+    for key in keys:
+        outbox.nudge(key)
+    if not keys:
+        pipeline.finish_shoot(sid)
 
-    # Per-image checkpoints: images already finished are never regenerated on retry.
-    # Images are independent provider calls, so they run in parallel (SHOOT_PARALLEL_IMAGES at a time):
-    # a shoot takes about as long as its slowest image instead of the sum of all of them.
-    def run_one(output_id):
+
+def _run_generation_task(task, output_id: str):
+    oid = uuid.UUID(output_id)
+    owner = uuid.UUID(task.request.id)
+    with sync_session() as db:
+        out = db.get(Output, oid)
+        if not out:
+            return "missing"
+        shoot_id = out.shoot_id
+        claim = pipeline.claim_output(db, oid, owner)
+    if not claim:
         with sync_session() as db:
-            if not pipeline.claim_output(db, output_id):
-                return None
-        try:
-            pipeline.generate_output(sid, output_id)
-        except ProviderError as exc:  # temporary: the output stays 'generating' until requeue or fail below
-            return ("retry", output_id, exc)
-        except PermanentProviderError as exc:
-            pipeline.fail_output(output_id, str(exc))
-            return ("spend_cap", output_id, exc) if "spend cap" in str(exc) else None
-        except Exception as exc:  # unexpected bug: fail this image, keep going, surface in logs/Sentry
-            log.exception("output %s crashed", output_id)
-            pipeline.fail_output(output_id, f"internal error: {type(exc).__name__}: {str(exc)[:200]}")
-        return None
+            state = db.get(Output, oid)
+            if not state or state.status not in ("pending", "generating"):
+                return "already-finished"
+        raise task.retry(countdown=min(60, 5 + task.request.retries * 5))
+    try:
+        # The keeper renews the lease while this process is alive (including during a long provider call). If the
+        # process dies the renewals stop, the lease expires, and maintenance.sweep hands the output to a new owner.
+        with pipeline.lease_keeper(oid, owner, shoot_id):
+            result = pipeline.generate_output(shoot_id, oid, lease_owner=owner, request=task.request)
+    except ProviderError as exc:
+        pipeline.requeue_output(oid, owner)
+        if task.request.retries < MAX_RETRIES:
+            raise task.retry(exc=exc, countdown=2**task.request.retries * 10) from exc
+        with sync_session() as db:
+            claim = pipeline.claim_output(db, oid, owner)
+        pipeline.fail_output(oid, f"provider error: {exc}", lease_owner=owner)
+        result = "failed"
+    except PermanentProviderError as exc:
+        pipeline.fail_output(oid, str(exc), lease_owner=owner)
+        result = "failed"
+    except Exception as exc:
+        log.exception("output %s crashed", oid)
+        pipeline.fail_output(oid, f"internal error: {type(exc).__name__}: {str(exc)[:200]}", lease_owner=owner)
+        result = "failed"
+    pipeline.finish_shoot(shoot_id)
+    return result
 
-    workers = max(1, min(settings.shoot_parallel_images, len(pending)))
-    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix=f"shoot-{sid.hex[:8]}") as pool:
-        problems = [r for r in pool.map(run_one, pending) if r]
 
-    if any(kind == "spend_cap" for kind, _, _ in problems):
-        pipeline.fail_shoot(sid, str(next(exc for kind, _, exc in problems if kind == "spend_cap")))
-        return
-    retryable = [(oid, exc) for kind, oid, exc in problems if kind == "retry"]
-    if retryable:
-        if self.request.retries < MAX_RETRIES:
-            pipeline.requeue_shoot(sid)  # only the failed images go back to pending; finished ones are kept
-            exc = retryable[0][1]
-            raise self.retry(exc=exc, countdown=2**self.request.retries * 10) from exc
-        for oid, exc in retryable:
-            pipeline.fail_output(oid, f"provider error: {exc}")
-
-    pipeline.finish_shoot(sid)
+@app.task(name="shoots.generate_output", bind=True, max_retries=MAX_RETRIES + 8)
+def generate_output_task(self, output_id: str):
+    return _run_generation_task(self, output_id)
 
 
 @app.task(name="shoots.regenerate_output", bind=True, max_retries=MAX_RETRIES)
 def regenerate_output(self, output_id: str):
-    oid = uuid.UUID(output_id)
-    with sync_session() as db:
-        out = db.get(Output, oid)
-        if not out or not pipeline.claim_output(db, oid):
-            return
-        shoot_id = out.shoot_id
-    try:
-        pipeline.generate_output(shoot_id, oid)
-    except ProviderError as exc:
-        with sync_session() as db:
-            db.execute(text("UPDATE outputs SET status='pending' WHERE id=:id AND status='generating'"), {"id": oid})
-        if self.request.retries < MAX_RETRIES:
-            raise self.retry(exc=exc, countdown=2**self.request.retries * 10) from exc
-        with sync_session() as db:
-            pipeline.claim_output(db, oid)
-        pipeline.fail_output(oid, f"provider error: {exc}")
-    except Exception as exc:
-        log.exception("regenerate %s failed", oid)
-        pipeline.fail_output(oid, str(exc))
-    pipeline.emit(shoot_id, type="output", output_id=output_id)
+    # Compatibility task name for already-published jobs; all work uses the same lease-aware consumer.
+    return _run_generation_task(self, output_id)
 
 
 # ---------------------------------------------------------------- exports
@@ -126,35 +148,175 @@ def clean_output(self, output_id: str):
     return "clean"
 
 
-def enqueue_clean(output_id) -> None:
-    clean_output.apply_async(args=[str(output_id)], queue="exports")
+@app.task(name="exports.build_display", bind=True, max_retries=MAX_RETRIES)
+def build_display(self, output_id: str):
+    oid = uuid.UUID(output_id)
+    display_ready = False
+    try:
+        made = previews.ensure(oid)
+    except Exception as exc:
+        if self.request.retries < MAX_RETRIES:
+            raise self.retry(exc=exc, countdown=2**self.request.retries * 5) from exc
+        raise
+    with sync_session() as db:
+        out = db.get(Output, oid)
+        if out:
+            display_ready = bool(out.display_key)
+    pipeline.emit_output(oid, display_ready=display_ready)
+    return made
+
+
+def enqueue_clean(output_id, *, recovery: bool = False) -> None:
+    """recovery=True re-publishes after an earlier job was lost: the original logical key is already published."""
+    from app.workers import outbox
+
+    oid = uuid.UUID(str(output_id))
+    with sync_session() as db:
+        row = db.get(Output, oid)
+        key = outbox.recovery_key(f"exports.clean_output:{oid}") if recovery else f"exports.clean_output:{oid}"
+        outbox.add(
+            db,
+            workspace_id=row.workspace_id if row else None,
+            job_type="exports.clean_output",
+            payload={"output_id": str(oid)},
+            queue="postprocess-exports",
+            logical_key=key,
+        )
+    outbox.nudge(key)
 
 
 # ---------------------------------------------------------------- maintenance (Celery beat)
+@app.task(name="maintenance.dispatch_outbox")
+def dispatch_outbox():
+    from app.workers.outbox import dispatch_ready
+
+    return dispatch_ready()
+
+
+MAX_LEASE_RECLAIMS = 3  # an output whose worker keeps dying (e.g. OOM on this input) fails instead of looping
+
+
+def _generation_queue(shoot: Shoot | None) -> str:
+    return "postprocess-exports" if shoot and shoot.priority == "exports" else "realtime-generation"
+
+
 @app.task(name="maintenance.sweep")
 def sweep():
-    """Any shoot with no heartbeat for HEARTBEAT_TIMEOUT_MINUTES is failed (keeping finished images) and refunded.
-    Also fails stale outputs orphaned by a dead regenerate worker, and re-enqueues stuck metadata cleaning."""
-    cutoff = datetime.now(UTC) - timedelta(minutes=settings.heartbeat_timeout_minutes)
-    orphan_cutoff = datetime.now(UTC) - timedelta(seconds=2 * settings.provider_timeout_seconds + 300)
+    """Recover durable work left behind by dead workers or lost broker messages. Everything re-published here uses a
+    fresh outbox key; duplicates are harmless because every consumer claims with compare-and-set."""
+    from app.workers import outbox
+
+    stale = datetime.now(UTC) - timedelta(minutes=settings.heartbeat_timeout_minutes)
+    keys: list[str] = []
+    to_fail: list[uuid.UUID] = []
+    failed_shoots: set[uuid.UUID] = set()
     with sync_session() as db:
-        stuck = db.scalars(select(Shoot.id).where(Shoot.status == "processing", Shoot.heartbeat_at < cutoff)).all()
-        orphaned = db.scalars(
-            select(Output.id)
+        # 1. expired generation leases: the owner stopped renewing (dead worker) -> back to pending, new job
+        expired = db.scalars(
+            select(Output)
+            .where(Output.status == "generating", Output.lease_expires_at < func.now())
+            .with_for_update(skip_locked=True)
+        ).all()
+        for output in expired:
+            # The dead owner's attempts can never be selected: in-flight ones are abandoned, finished ones discarded.
+            db.execute(
+                text(
+                    "UPDATE generation_attempts SET provider_status='abandoned', completed_at=now(), "
+                    "error=COALESCE(error, 'worker lease expired') "
+                    "WHERE output_id=:oid AND provider_status='started'"
+                ),
+                {"oid": output.id},
+            )
+            db.execute(
+                text(
+                    "UPDATE generation_attempts SET discarded=true "
+                    "WHERE output_id=:oid AND worker_owner IS NOT DISTINCT FROM :owner AND NOT selected"
+                ),
+                {"oid": output.id, "owner": output.claim_owner},
+            )
+            reclaims = int((output.generation_meta or {}).get("lease_reclaims", 0)) + 1
+            shoot = db.get(Shoot, output.shoot_id)
+            # A finalised shoot already returned its credits and nothing in it can be kept: never pay to regenerate.
+            if reclaims > MAX_LEASE_RECLAIMS or (shoot and shoot.finalized_at is not None):
+                to_fail.append(output.id)
+                failed_shoots.add(output.shoot_id)
+                continue
+            output.generation_meta = {**(output.generation_meta or {}), "lease_reclaims": reclaims}
+            output.status = "pending"
+            output.claim_owner = output.claimed_at = output.heartbeat_at = output.lease_expires_at = None
+            if shoot and shoot.status in ("done", "failed"):
+                shoot.status = "processing"
+            key = outbox.recovery_key(f"shoots.generate_output:{output.id}")
+            outbox.add(
+                db,
+                workspace_id=output.workspace_id,
+                job_type="shoots.generate_output",
+                payload={"output_id": str(output.id)},
+                queue=_generation_queue(shoot),
+                logical_key=key,
+            )
+            keys.append(key)
+
+        # 2. pending outputs nobody is working on (job lost from the broker, or retries exhausted while the
+        #    workspace/global capacity was full)
+        orphan_pending = db.scalars(
+            select(Output)
             .join(Shoot, Output.shoot_id == Shoot.id)
-            .where(
-                Output.status == "generating",
-                Shoot.status != "processing",
-                Output.updated_at < orphan_cutoff,
+            .where(Output.status == "pending", Output.updated_at < stale, Shoot.status == "processing")
+            .with_for_update(of=Output, skip_locked=True)
+        ).all()
+        for output in orphan_pending:
+            shoot = db.get(Shoot, output.shoot_id)
+            output.updated_at = datetime.now(UTC)  # one recovery per stale window
+            key = outbox.recovery_key(f"shoots.generate_output:{output.id}")
+            outbox.add(
+                db,
+                workspace_id=output.workspace_id,
+                job_type="shoots.generate_output",
+                payload={"output_id": str(output.id)},
+                queue=_generation_queue(shoot),
+                logical_key=key,
+            )
+            keys.append(key)
+
+        # 3. shoots whose run job never started (lost message) or whose worker heartbeat went stale
+        n_expired, n_orphans = len(expired), len(orphan_pending)
+        stuck = db.scalars(
+            select(Shoot).where(
+                ((Shoot.status == "processing") & (Shoot.heartbeat_at < stale))
+                | ((Shoot.status == "queued") & (Shoot.created_at < stale))
             )
         ).all()
-    for sid in stuck:
-        pipeline.fail_shoot(sid, "timed out (no worker heartbeat)")
-    for oid in orphaned:
-        pipeline.fail_output(oid, "timed out (no worker)")
+        for shoot in stuck:
+            key = outbox.recovery_key(f"shoots.run:{shoot.id}")
+            outbox.add(
+                db,
+                workspace_id=shoot.workspace_id,
+                job_type="shoots.run",
+                payload={"shoot_id": str(shoot.id)},
+                queue=_generation_queue(shoot),
+                logical_key=key,
+            )
+            keys.append(key)
+        n_stuck = len(stuck)
+    for oid in to_fail:
+        pipeline.fail_output(oid, "worker lost repeatedly while generating this image")
+    outbox.nudge(*keys)
+    for sid in failed_shoots:
+        pipeline.finish_shoot(sid)
     for oid in cleaning.stuck_outputs():
-        enqueue_clean(oid)
-    return {"stuck_shoots": len(stuck), "orphaned_outputs": len(orphaned)}
+        enqueue_clean(oid, recovery=True)
+    from app.workers import garment_analysis
+
+    garments = garment_analysis.recover_stale()
+    return {
+        "garments_redispatched": garments["redispatched"],
+        "garments_failed": garments["failed"],
+        "stuck_shoots": n_stuck,
+        "reclaimed_outputs": n_expired - len(to_fail),
+        "failed_after_reclaims": len(to_fail),
+        "orphan_pending": n_orphans,
+    }
 
 
 @app.task(name="maintenance.auto_finalize")
@@ -170,6 +332,10 @@ def auto_finalize(days: int = 7):
         ).all()
         for s in shoots:
             ledger.release_remaining(db, s.workspace_id, s.id, note="auto-finalised")
+            db.execute(
+                text("UPDATE outputs SET credit_state='released' WHERE shoot_id=:sid AND credit_state='held'"),
+                {"sid": s.id},
+            )
             s.finalized_at = datetime.now(UTC)
             n += 1
     return n
@@ -228,6 +394,39 @@ def cleanup_uploads(days: int = 30):
                 except Exception:
                     log.warning("could not delete %s", key)
             g.source_keys = [g.clean_key]
+
+
+@app.task(name="maintenance.cleanup_candidates")
+def cleanup_candidates(days: int | None = None, limit: int = 1000):
+    """Delete discarded provider candidates after CANDIDATE_RETENTION_DAYS. The lineage row stays; its candidate_key
+    is cleared. A candidate that is some output's image_key is never deleted."""
+    from app.db.models import GenerationAttempt
+
+    cutoff = datetime.now(UTC) - timedelta(days=settings.candidate_retention_days if days is None else days)
+    with sync_session() as db:
+        rows = db.execute(
+            select(GenerationAttempt.id, GenerationAttempt.candidate_key)
+            .where(
+                GenerationAttempt.discarded.is_(True),
+                GenerationAttempt.candidate_key.is_not(None),
+                GenerationAttempt.started_at < cutoff,
+                ~select(Output.id).where(Output.image_key == GenerationAttempt.candidate_key).exists(),
+            )
+            .limit(limit)
+        ).all()
+    deleted = []
+    for attempt_id, key in rows:
+        try:
+            storage.delete_key(key)
+            deleted.append(attempt_id)
+        except Exception:
+            log.warning("could not delete candidate %s", key, exc_info=True)
+    if deleted:
+        with sync_session() as db:
+            db.execute(
+                text("UPDATE generation_attempts SET candidate_key = NULL WHERE id = ANY(:ids)"), {"ids": deleted}
+            )
+    return {"deleted": len(deleted)}
 
 
 @app.task(name="maintenance.build_previews")

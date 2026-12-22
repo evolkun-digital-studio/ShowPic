@@ -11,8 +11,14 @@ import {
   CAMERA_ANGLES, GENDERS, LIGHTS, PHOTO_COUNTS, SCENE_GROUPS, SITUATIONS, TONE_IMAGES, TONES, UPLOAD_EXAMPLES,
   type CameraAngle, type Gender, type Light, type SceneGroup, type SkinTone,
 } from "@/config/shoot-flow";
-import { createShoot, getCredits, getShoot, uploadApparel, waitForApparel } from "@/lib/studio-api";
-import { tokenStore } from "@/lib/api";
+import {
+  createShoot, fromLive, getApparelSummary, getCredits, getShoot, isMockShoot, retryApparelAnalysis, uploadApparel,
+  waitForApparel,
+} from "@/lib/studio-api";
+import { api } from "@/lib/api";
+import { modeFromSearch, type StudioMode } from "@/lib/studio-mode";
+import { loginHref, useSession } from "@/lib/use-session";
+import { FALLBACK_POLL_MS, useShootEvents } from "@/lib/shoot-events";
 import type { ApparelCategory, ApparelCheck, UploadedApparel } from "@/lib/types";
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
@@ -144,10 +150,12 @@ const solidBtn =
 
 export function ShootFlow() {
   const params = useSearchParams();
-  const [signedIn, setSignedIn] = useState(false);
-  useEffect(() => {
-    setSignedIn(!!tokenStore.get());
-  }, []);
+  // Demo is an explicit choice (?demo=1). Otherwise this is the real flow and needs a valid session: a missing or
+  // expired token shows the sign-in / session-expired screen below, never sample results.
+  const mode: StudioMode = modeFromSearch(params);
+  const demo = mode === "demo";
+  const session = useSession(); // live: any 401 anywhere (e.g. the credits poll) flips this to "expired"
+  const signedIn = session === "authenticated";
 
   const [step, setStep] = useState<Step>(params.get("shoot") ? 3 : 0);
 
@@ -179,15 +187,48 @@ export function ShootFlow() {
 
   const situation = SITUATIONS.find((s) => s.id === situationId) ?? null;
   const cost = (situation?.credits ?? 1) * count;
-  const credits = useQuery({ queryKey: ["studio-credits"], queryFn: getCredits, enabled: signedIn, refetchInterval: 20_000 });
-  const lowCredits = signedIn && credits.data !== undefined && credits.data < cost;
+  const credits = useQuery({
+    queryKey: ["studio-credits"], queryFn: getCredits, enabled: signedIn && !demo, refetchInterval: 20_000,
+  });
+  const lowCredits = signedIn && !demo && credits.data !== undefined && credits.data < cost;
 
-  const shoot = useQuery({
+  // Live shoots: SSE patches the raw shoot (["shoot", id]); the garment is fetched once. Slow polling only while the
+  // stream is down. Demo shoots (no back end) keep their local timer-based polling.
+  const liveShoot = !!shootId && !isMockShoot(shootId) && signedIn;
+  const streamLive = useRef(false);
+  const rawShoot = useQuery({
+    queryKey: ["shoot", shootId],
+    queryFn: () => api.shoot(shootId!),
+    enabled: liveShoot,
+    refetchInterval: (q) =>
+      !streamLive.current && !(q.state.data && ["done", "failed"].includes(q.state.data.status)) ? FALLBACK_POLL_MS : false,
+  });
+  const live = useShootEvents(
+    liveShoot ? shootId : null,
+    !rawShoot.data || !["done", "failed"].includes(rawShoot.data.status),
+  );
+  useEffect(() => {
+    streamLive.current = live;
+  }, [live]);
+  const apparelSummary = useQuery({
+    queryKey: ["apparel-summary", rawShoot.data?.Apparel_id ?? null],
+    queryFn: () => getApparelSummary(rawShoot.data?.Apparel_id),
+    enabled: liveShoot && !!rawShoot.data,
+    staleTime: Infinity,
+  });
+  const demoShoot = useQuery({
     queryKey: ["studio-shoot", shootId],
     queryFn: () => getShoot(shootId!),
-    enabled: !!shootId,
+    enabled: !!shootId && !liveShoot,
     refetchInterval: (q) => (q.state.data && ["done", "failed"].includes(q.state.data.status) ? false : 1500),
   });
+  const liveResult = useMemo(
+    () => (rawShoot.data && apparelSummary.data ? fromLive(rawShoot.data, apparelSummary.data) : undefined),
+    [rawShoot.data, apparelSummary.data],
+  );
+  const shoot = liveShoot
+    ? { data: liveResult, error: rawShoot.error ?? apparelSummary.error }
+    : { data: demoShoot.data, error: demoShoot.error };
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -204,7 +245,7 @@ export function ShootFlow() {
     setCheck(null);
     setStep(1); // the model screen shows as a skeleton while the garment uploads and is read
     try {
-      const a = await uploadApparel(file, category);
+      const a = await uploadApparel(file, category, mode);
       if (run !== uploadRun.current) return;
       setApparel(a);
       const c = await waitForApparel(a.id);
@@ -212,7 +253,7 @@ export function ShootFlow() {
     } catch (e) {
       if (run !== uploadRun.current) return;
       setUploadError(e instanceof Error ? e.message : "Upload failed. Try again.");
-      setStep(0);
+      setStep(0); // an auth failure also lands here; the session gate below takes over the screen
     }
   }
 
@@ -229,7 +270,7 @@ export function ShootFlow() {
         scene: situation.group === "studio" ? "Studio" : "Street", shots: count, tool: "try-on",
         presetSlug: situation.preset, styleId: situation.styleId, camera, light, gender, skinTone: tone,
         sceneLabel: situation.label,
-      });
+      }, mode);
       setShootId(id);
     } catch (e) {
       setStartError(e instanceof Error ? e.message : "Could not start the shoot.");
@@ -242,7 +283,21 @@ export function ShootFlow() {
     uploadRun.current++;
     setStep(0); setPreview(null); setApparel(null); setCheck(null); setShootId(null); setStartError(null);
     setGender(null); setTone(null); setSituationId(null); setLight("auto"); setCamera("auto");
-    window.history.replaceState(null, "", "/shoot");
+    window.history.replaceState(null, "", demo ? "/shoot?demo=1" : "/shoot");
+  }
+
+  async function retryAnalysis() {
+    if (!apparel) return;
+    const run = ++uploadRun.current;
+    setCheck(null);
+    try {
+      const c = check?.status === "timed_out" ? await waitForApparel(apparel.id) : await retryApparelAnalysis(apparel.id);
+      if (run === uploadRun.current) setCheck(c);
+    } catch (e) {
+      if (run !== uploadRun.current) return;
+      setCheck({ status: "analysis_failed", issues: ["analysis_failed"], warnings: [] });
+      setUploadError(e instanceof Error ? e.message : null);
+    }
   }
 
   const ready = check?.status === "ready";
@@ -258,14 +313,24 @@ export function ShootFlow() {
     return parts.join(" · ");
   }, [gender, tone, situation, light, camera]);
 
+  if (!demo && session !== "authenticated") {
+    return <SessionGate status={session} next={typeof window === "undefined" ? "/shoot" : window.location.pathname + window.location.search} />;
+  }
+
   return (
     <div className="flex min-h-[100dvh] flex-col bg-white font-jakarta text-[#0A0A0A]">
       <TopBar
         step={step}
         onBack={step > 0 && step < 3 ? () => setStep((step - 1) as Step) : undefined}
-        credits={signedIn ? credits.data : undefined}
-        demo={!signedIn}
+        credits={demo ? undefined : credits.data}
+        demo={demo}
       />
+      {demo && (
+        <div role="note" className="bg-[#FFF4E5] px-5 py-2.5 text-center text-[13px] font-semibold text-[#7A4B00]">
+          Demo mode: every result is a sample image. Nothing is generated from your photo.{" "}
+          <Link href="/shoot" className="underline underline-offset-2">Use the real studio</Link>
+        </div>
+      )}
 
       <main className="mx-auto w-full max-w-[1120px] flex-1 px-5 pb-40 pt-8 md:px-8 md:pt-12">
         {step === 0 && (
@@ -282,7 +347,7 @@ export function ShootFlow() {
 
         {step === 1 && (
           !ready ? (
-            <ModelSkeleton preview={preview} check={check} onRetry={restart} />
+            <ModelSkeleton preview={preview} check={check} onRetry={restart} onRetryAnalysis={retryAnalysis} />
           ) : (
             <>
               <Heading title="Who should wear it?" text="Pick a model and skin tone. Every model is generated fresh, never a real person." />
@@ -364,6 +429,7 @@ export function ShootFlow() {
             count={count}
             summary={summary}
             onRetry={generate}
+            demo={demo}
           />
         )}
       </main>
@@ -374,13 +440,13 @@ export function ShootFlow() {
       {step > 0 && (
         <BottomBar>
           <div className="flex min-w-0 flex-1 items-center gap-3">
-            {preview && (
+            {preview && !(demo && step === 3) && (
               <span className="relative hidden h-12 w-12 shrink-0 overflow-hidden rounded-xl bg-[#F3F3F1] sm:block">
                 <Image src={preview} alt="" fill sizes="48px" className="object-contain" />
               </span>
             )}
             <div className="min-w-0">
-              <p className="truncate text-[14px] font-semibold">{step === 3 ? "Your photoshoot" : apparel?.name ?? "Your garment"}</p>
+              <p className="truncate text-[14px] font-semibold">{step === 3 ? (demo ? "Sample photoshoot" : "Your photoshoot") : apparel?.name ?? "Your garment"}</p>
               <p className="truncate text-[12.5px] text-[#8A8A86]">
                 {lowCredits && step === 2 ? (
                   <>Needs {cost} credits, you have {credits.data}. <Link href="/credits" className="font-semibold text-[var(--accent)] underline-offset-2 hover:underline">Get credits</Link></>
@@ -391,7 +457,7 @@ export function ShootFlow() {
           {step === 1 && <button type="button" disabled={!canContinue} onClick={() => setStep(2)} className={solidBtn}>Continue <ArrowRight size={16} aria-hidden /></button>}
           {step === 2 && (
             <button type="button" disabled={!canContinue} onClick={generate} className={solidBtn}>
-              Generate<span className="hidden sm:inline"> · {cost} credit{cost > 1 ? "s" : ""}</span>
+              {demo ? "Show samples" : <>Generate<span className="hidden sm:inline"> · {cost} credit{cost > 1 ? "s" : ""}</span></>}
             </button>
           )}
           {step === 3 && (
@@ -402,6 +468,40 @@ export function ShootFlow() {
           )}
         </BottomBar>
       )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ session gate */
+
+/** Shown instead of the studio when there is no valid session. Never falls back to sample results: the demo is a
+ * separate, clearly labelled choice. */
+function SessionGate({ status, next }: { status: "loading" | "unauthenticated" | "expired"; next: string }) {
+  if (status === "loading") {
+    return (
+      <div className="flex min-h-[100dvh] items-center justify-center bg-white" aria-busy="true">
+        <Loader2 className="animate-spin text-[#8A8A86]" aria-label="Loading" />
+      </div>
+    );
+  }
+  const expired = status === "expired";
+  return (
+    <div className="flex min-h-[100dvh] items-center justify-center bg-white px-6 font-jakarta text-[#0A0A0A]">
+      <div className="w-full max-w-md text-center" role={expired ? "alert" : undefined}>
+        <h1 className="text-[28px] font-bold tracking-tight">{expired ? "Your session expired" : "Sign in to start a shoot"}</h1>
+        <p className="mt-3 text-[15px] text-[#5C5C58]">
+          {expired
+            ? "Sign in again to continue. Nothing was generated or charged while you were signed out."
+            : "Your photos are generated from your own garment, so the studio needs your account."}
+        </p>
+        <div className="mt-8 flex flex-col items-center gap-3">
+          <Link href={loginHref(next, expired)} className={solidBtn}>Sign in{expired ? " again" : ""}</Link>
+          {!expired && <Link href={`/signup?next=${encodeURIComponent(next)}`} className={ghostBtn}>Create an account</Link>}
+          <Link href="/shoot?demo=1" className="mt-2 text-[13.5px] font-semibold text-[#5C5C58] underline underline-offset-4">
+            Or try the demo with sample images
+          </Link>
+        </div>
+      </div>
     </div>
   );
 }
@@ -444,7 +544,10 @@ function TopBar({ step, onBack, credits, demo }: { step: Step; onBack?: () => vo
 
         <div className="flex justify-end">
           {demo ? (
-            <Link href="/login" className="rounded-full bg-[#F3F3F1] px-4 py-2 text-[13px] font-semibold hover:bg-[#EAEAE6]">Sign in</Link>
+            <span className="flex items-center gap-2">
+              <span className="rounded-full bg-[#FFF4E5] px-3 py-1.5 text-[12px] font-bold uppercase tracking-wide text-[#7A4B00]">Demo</span>
+              <Link href={loginHref("/shoot")} className="rounded-full bg-[#F3F3F1] px-4 py-2 text-[13px] font-semibold hover:bg-[#EAEAE6]">Sign in</Link>
+            </span>
           ) : (
             <Link href="/credits" className="flex items-center gap-2 rounded-full bg-[#F3F3F1] px-4 py-2 text-[13px] font-semibold hover:bg-[#EAEAE6]">
               <span aria-hidden className="h-2 w-2 rounded-full bg-[var(--accent)]" />
@@ -538,7 +641,29 @@ function GarmentCard({ preview, warnings }: { preview: string | null; warnings: 
 }
 
 /** Shown in place of the model screen while the upload and garment check run. */
-function ModelSkeleton({ preview, check, onRetry }: { preview: string | null; check: ApparelCheck | null; onRetry: () => void }) {
+function ModelSkeleton({ preview, check, onRetry, onRetryAnalysis }: {
+  preview: string | null; check: ApparelCheck | null; onRetry: () => void; onRetryAnalysis: () => void;
+}) {
+  if (check?.status === "analysis_failed" || check?.status === "timed_out") {
+    const timedOut = check.status === "timed_out";
+    return (
+      <>
+        <Heading
+          title={timedOut ? "This is taking longer than usual" : "Garment analysis couldn't finish"}
+          text={timedOut ? "We're still reading your garment. You can keep waiting or try another photo." : "Something went wrong on our side while reading your garment. Nothing was charged."}
+        />
+        <Problem
+          text={timedOut ? "Still working on it." : "Try again, or upload another photo."}
+          action={
+            <span className="flex flex-wrap gap-2">
+              <button type="button" onClick={onRetryAnalysis} className={solidBtn}>{timedOut ? "Keep waiting" : "Try again"}</button>
+              <button type="button" onClick={onRetry} className={ghostBtn}>Upload another photo</button>
+            </span>
+          }
+        />
+      </>
+    );
+  }
   if (check?.status === "rejected") {
     return (
       <>
@@ -579,9 +704,9 @@ function ModelSkeleton({ preview, check, onRetry }: { preview: string | null; ch
   );
 }
 
-function ResultStep({ starting, startError, shoot, shootError, count, summary, onRetry }: {
+function ResultStep({ starting, startError, shoot, shootError, count, summary, onRetry, demo }: {
   starting: boolean; startError: string | null; shoot?: Awaited<ReturnType<typeof getShoot>>; shootError: unknown;
-  count: number; summary: string; onRetry: () => void;
+  count: number; summary: string; onRetry: () => void; demo: boolean;
 }) {
   const done = shoot?.status === "done";
   const failed = shoot?.status === "failed";
@@ -590,8 +715,14 @@ function ResultStep({ starting, startError, shoot, shootError, count, summary, o
   return (
     <>
       <Heading
-        title={done ? "Your photos are ready" : failed || startError ? "Something went wrong" : "Shooting your photos"}
-        text={done ? "Tap a photo to open it, edit or download." : summary || "This usually takes under a minute."}
+        title={
+          demo ? (done ? "Sample photos" : "Loading sample photos")
+          : done ? "Your photos are ready" : failed || startError ? "Something went wrong" : "Shooting your photos"
+        }
+        text={
+          demo ? "These are sample images from our gallery. They were not generated from your garment. Sign in to shoot your own."
+          : done ? "Tap a photo to open it, edit or download." : summary || "This usually takes under a minute."
+        }
       />
       {startError && <Problem text={startError} action={<button type="button" onClick={onRetry} className={solidBtn}>Try again</button>} />}
       {failed && <Problem text={shoot?.error || "The shoot failed. Your credits were returned."} action={<button type="button" onClick={onRetry} className={solidBtn}>Try again</button>} />}
@@ -618,7 +749,10 @@ function ResultStep({ starting, startError, shoot, shootError, count, summary, o
               {shoot.images.map((im, i) => (
                 <Link key={im.id} href={`/looks/${shoot.id}?image=${im.id}`} aria-label={`Open photo ${i + 1}`}
                   className="group relative block aspect-[3/4] overflow-hidden rounded-[20px] bg-[#F3F3F1]">
-                  <Image src={im.url} alt={`Photo ${i + 1}`} fill sizes="(max-width: 768px) 50vw, 280px" className="object-cover transition-transform duration-500 group-hover:scale-[1.03]" />
+                  <Image src={im.url} alt={demo ? `Sample photo ${i + 1}` : `Photo ${i + 1}`} fill sizes="(max-width: 768px) 50vw, 280px" className="object-cover transition-transform duration-500 group-hover:scale-[1.03]" />
+                  {demo && (
+                    <span className="absolute left-3 top-3 rounded-full bg-black/70 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-white">Sample</span>
+                  )}
                 </Link>
               ))}
             </div>

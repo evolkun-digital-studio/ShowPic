@@ -11,8 +11,8 @@ from app.core.config import settings
 
 async_engine = create_async_engine(
     settings.database_url,
-    pool_size=10,
-    max_overflow=10,
+    pool_size=settings.db_pool_size,
+    max_overflow=settings.db_max_overflow,
     pool_pre_ping=True,
     # statement_cache_size=0 is required behind transaction-mode poolers (Supabase Supavisor, PgBouncer)
     connect_args={"statement_cache_size": settings.db_statement_cache_size},
@@ -21,9 +21,8 @@ AsyncSessionLocal = async_sessionmaker(async_engine, expire_on_commit=False, cla
 
 sync_engine = create_engine(
     settings.sync_database_url,
-    # 8 worker threads, each running up to SHOOT_PARALLEL_IMAGES images in parallel
-    pool_size=10,
-    max_overflow=20,
+    pool_size=settings.db_pool_size,
+    max_overflow=settings.db_max_overflow,
     pool_pre_ping=True,
     connect_args={"prepare_threshold": None} if settings.db_statement_cache_size == 0 else {},
 )

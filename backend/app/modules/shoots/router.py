@@ -25,7 +25,7 @@ from app.core.config import settings
 from app.core.errors import AppError, not_found
 from app.core.redis import async_redis, rate_limit, shoot_channel
 from app.core.security import CurrentUser, current_user, current_user_sse
-from app.db.models import Apparel, BrandModel, Output, Preset, ProviderCall, Shoot
+from app.db.models import Apparel, BrandModel, JobOutbox, Output, Preset, ProviderCall, Shoot
 from app.db.session import get_db
 from app.modules.credits import ledger
 from app.modules.shoots import cleaning
@@ -156,11 +156,9 @@ FINISHED = ("ready", "needs_review")
 async def _ensure_shown(db: AsyncSession, rows: list[Output]) -> list[Output]:
     """A finished image always has something to show. Missing renditions are built now (synchronously, once); a
     preview from an older PREVIEW_VERSION is still served while a worker rebuilds it in the background."""
-    missing = [
-        o.id
-        for o in rows
-        if o.status in FINISHED and o.image_key and not (o.display_key if o.kept_at else o.preview_key)
-    ]
+    # Only an image with nothing at all to show is built inline. A kept image whose display copy is still being made
+    # by exports.build_display keeps showing its protected preview meanwhile (shown_key), so reads never block on it.
+    missing = [o.id for o in rows if o.status in FINISHED and o.image_key and not o.preview_key]
     for output_id in missing:
         try:
             await run_in_threadpool(previews.ensure, output_id)
@@ -173,17 +171,29 @@ async def _ensure_shown(db: AsyncSession, rows: list[Output]) -> list[Output]:
         rows = [by_id.get(o.id, o) for o in rows]
     for o in rows:
         if o.status in FINISHED and o.kept_at is None and o.preview_key and previews.outdated(o):
-            _enqueue_preview_refresh(o.id)
+            await run_in_threadpool(_enqueue_preview_refresh, o.id)
     return rows
 
 
 def _enqueue_preview_refresh(output_id: uuid.UUID) -> None:
     from app.core.redis import sync_redis
-    from app.workers.tasks import refresh_preview
+    from app.db.session import sync_session
+    from app.workers import outbox
 
     try:  # once per output per 10 minutes, however often the page polls
         if sync_redis.set(f"preview-refresh:{output_id}", 1, nx=True, ex=600):
-            refresh_preview.apply_async(args=[str(output_id)], queue="maintenance")
+            logical_key = f"maintenance.refresh_preview:{output_id}:{int(datetime.now(UTC).timestamp() // 600)}"
+            with sync_session() as db:
+                row = db.get(Output, output_id)
+                outbox.add(
+                    db,
+                    workspace_id=row.workspace_id if row else None,
+                    job_type="maintenance.refresh_preview",
+                    payload={"output_id": str(output_id)},
+                    queue="maintenance",
+                    logical_key=logical_key,
+                )
+            outbox.nudge(logical_key)
     except Exception:
         log.warning("could not enqueue preview refresh for %s", output_id, exc_info=True)
 
@@ -234,8 +244,32 @@ async def _check_spend_cap(db: AsyncSession) -> None:
     spent = await db.scalar(
         select(func.coalesce(func.sum(ProviderCall.cost_usd), 0)).where(ProviderCall.created_at >= today)
     )
-    if float(spent) >= settings.daily_ai_spend_cap_usd:
+    if float(spent) + settings.daily_ai_spend_reservation_usd > settings.daily_ai_spend_cap_usd:
         raise AppError("spend_cap_reached", "Daily AI spend cap reached; new shoots are paused until tomorrow", 503)
+
+
+async def _check_generation_capacity(db: AsyncSession) -> None:
+    ready = await db.scalar(
+        select(func.count())
+        .select_from(JobOutbox)
+        .where(
+            JobOutbox.published_at.is_(None),
+            JobOutbox.queue == "realtime-generation",
+        )
+    )
+    oldest = await db.scalar(
+        select(func.min(JobOutbox.created_at)).where(
+            JobOutbox.published_at.is_(None), JobOutbox.queue == "realtime-generation"
+        )
+    )
+    too_old = oldest is not None and (datetime.now(UTC) - oldest).total_seconds() >= settings.max_oldest_job_seconds
+    if int(ready or 0) >= settings.max_realtime_queue_depth or too_old:
+        raise AppError(
+            "generation_busy",
+            "Generation capacity is temporarily full; retry shortly",
+            503,
+            {"retry_after_seconds": 30},
+        )
 
 
 async def _moderate_text(text_: str) -> None:
@@ -253,10 +287,8 @@ async def _moderate_text(text_: str) -> None:
         )
 
 
-def _enqueue_shoot(shoot: Shoot) -> None:
-    from app.workers.tasks import run_shoot
-
-    run_shoot.apply_async(args=[str(shoot.id)], queue=shoot.priority)
+def _job_queue(shoot: Shoot) -> str:
+    return "postprocess-exports" if shoot.priority == "exports" else "realtime-generation"
 
 
 @router.get("/look-options")
@@ -282,6 +314,7 @@ async def create_shoot(
     if body.num_images > settings.max_images_per_shoot:
         raise AppError("too_many_images", f"Max {settings.max_images_per_shoot} images per shoot")
     await _check_spend_cap(db)
+    await _check_generation_capacity(db)
 
     apparel = await db.get(Apparel, body.Apparel_id)
     if not apparel or apparel.workspace_id != user.workspace_id:
@@ -333,14 +366,28 @@ async def create_shoot(
 
 
 async def save_job(db, user, shoot):
+    from app.workers import outbox
+
     cost, idempotency_key = shoot.credits_held, shoot.idempotency_key
     db.add(shoot)
     try:
         await db.flush()
         # hold + shoot + outputs commit together, or not at all
         await db.run_sync(lambda s: ledger.hold_for_shoot(s, user.workspace_id, shoot.id, cost))
-        db.add_all(
-            [Output(workspace_id=user.workspace_id, shoot_id=shoot.id, position=i) for i in range(shoot.num_images)]
+        db.add_all([
+            Output(workspace_id=user.workspace_id, shoot_id=shoot.id, position=i, trace_id=shoot.trace_id)
+            for i in range(shoot.num_images)
+        ])
+        logical_key = f"shoots.run:{shoot.id}:initial"
+        await db.run_sync(
+            lambda s: outbox.add(
+                s,
+                workspace_id=user.workspace_id,
+                job_type="shoots.run",
+                payload={"shoot_id": str(shoot.id)},
+                queue=_job_queue(shoot),
+                logical_key=logical_key,
+            )
         )
         await db.commit()
     except IntegrityError:
@@ -354,7 +401,7 @@ async def save_job(db, user, shoot):
         await db.rollback()
         raise
 
-    _enqueue_shoot(shoot)
+    await outbox.nudge_async(logical_key)
     return await shoot_out(db, shoot)
 
 
@@ -386,20 +433,29 @@ async def shoot_events(
     user: CurrentUser = Depends(current_user_sse),
     db: AsyncSession = Depends(get_db),
 ):
-    """Server-sent events. Sends a keep-alive comment every 15 s so proxies (Cloudflare ~100 s) keep it open.
-    Clients refetch GET /shoots/{id} on each event; polling every 3 s is the fallback."""
-    await get_shoot(db, user, shoot_id)
+    """Authenticated SSE with an authoritative snapshot on every connect/reconnect. The subscription starts before
+    the snapshot is read, so an event published in between is delivered (at worst twice), never lost."""
+    shoot = await get_shoot(db, user, shoot_id)
+    pubsub = async_redis.pubsub()
+    await pubsub.subscribe(shoot_channel(shoot_id))
+    try:
+        snapshot = (await shoot_out(db, shoot)).model_dump(mode="json")
+    except BaseException:
+        await pubsub.unsubscribe()
+        await pubsub.aclose()
+        raise
 
     async def stream():
-        pubsub = async_redis.pubsub()
-        await pubsub.subscribe(shoot_channel(shoot_id))
         try:
-            yield "event: ready\ndata: {}\n\n"
+            import json
+
+            yield f"event: ready\ndata: {json.dumps({'type': 'snapshot', 'shoot': snapshot})}\n\n"
             started = asyncio.get_running_loop().time()
             while not await request.is_disconnected():
                 msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=15)
                 if msg:
-                    yield f"event: update\ndata: {msg['data']}\n\n"
+                    event_id = str(int(datetime.now(UTC).timestamp() * 1000))
+                    yield f"id: {event_id}\nevent: update\ndata: {msg['data']}\n\n"
                 else:
                     yield ": keep-alive\n\n"
                 if asyncio.get_running_loop().time() - started > 600:
@@ -439,27 +495,40 @@ async def keep_output(
         raise AppError("shoot_finalised", "This shoot is finalised; unkept credits were already returned", 409)
     if out.status not in ("ready", "needs_review"):
         raise AppError("output_not_ready", "Only finished images can be kept", 409)
+    if out.credit_state != "held":
+        raise AppError("hold_exhausted", "This image does not have an active credit reservation", 409)
     cost = int(shoot.preset_snapshot.get("credits_per_image", 1))
     await db.run_sync(lambda s: ledger.capture_for_output(s, user.workspace_id, shoot.id, out.id, cost))
     out.kept_at = datetime.now(UTC)
+    out.credit_state = "captured"
+    from app.workers import outbox
+
+    clean_key = f"exports.clean_output:{out.id}"
+    await db.run_sync(
+        lambda s: outbox.add(
+            s,
+            workspace_id=user.workspace_id,
+            job_type="exports.clean_output",
+            payload={"output_id": str(out.id)},
+            queue="postprocess-exports",
+            logical_key=clean_key,
+        )
+    )
+    display_key = f"exports.build_display:{out.id}"
+    await db.run_sync(
+        lambda s: outbox.add(
+            s,
+            workspace_id=user.workspace_id,
+            job_type="exports.build_display",
+            payload={"output_id": str(out.id)},
+            queue="postprocess-exports",
+            logical_key=display_key,
+        )
+    )
     await db.commit()
-    _enqueue_clean(out.id)  # after the commit, so keeping stays instant; the sweep re-enqueues if this is lost
-    if not out.display_key:  # made before previews existed: build its clean display copy now (one resize)
-        try:
-            await run_in_threadpool(previews.ensure, out.id)
-            await db.refresh(out)
-        except Exception:
-            log.warning("could not build display copy for %s", out.id, exc_info=True)
+    await outbox.nudge_async(clean_key, display_key)
+    await db.refresh(out)  # the display copy may already exist; otherwise the preview shows until it is published
     return output_out(out)
-
-
-def _enqueue_clean(output_id: uuid.UUID) -> None:
-    from app.workers.tasks import enqueue_clean
-
-    try:
-        enqueue_clean(output_id)
-    except Exception:  # broker hiccup: the keep is committed; maintenance.sweep or the download will clean it
-        log.warning("could not enqueue clean for %s", output_id, exc_info=True)
 
 
 # ---------------------------------------------------------------- downloads (metadata-free copies only)
@@ -563,11 +632,16 @@ async def redo_output(
     shoot_id: uuid.UUID,
     output_id: uuid.UUID,
     body: RedoIn,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key", min_length=8, max_length=200),
     user: CurrentUser = Depends(current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Regenerate one image. Free up to MAX_FREE_REDOS_PER_OUTPUT; the reason is stored as a labelled failure."""
     shoot, out = await _get_output_locked(db, user, shoot_id, output_id)
+    if idempotency_key and any(
+        r.get("idempotency_key") == idempotency_key for r in (out.redo_reasons or [])
+    ):
+        return output_out(out)
     if shoot.finalized_at is not None:
         raise AppError("shoot_finalised", "This shoot is finalised", 409)
     if out.kept_at is not None:
@@ -579,16 +653,43 @@ async def redo_output(
     await rate_limit(f"redo:{user.workspace_id}", settings.shoot_rate_limit_per_minute * 3)
     if not shoot.preset_snapshot.get("local"):
         await _check_spend_cap(db)
+    cost = int(shoot.preset_snapshot.get("credits_per_image", 1))
+    if out.credit_state == "released":
+        await db.run_sync(lambda s: ledger.reserve_redo(s, user.workspace_id, shoot.id, out.id, cost))
+        out.credit_state = "held"
+    elif out.credit_state != "held":
+        raise AppError("invalid_credit_state", "This image cannot be regenerated", 409)
     out.redo_count += 1
     out.redo_reasons = [
         *out.redo_reasons,
-        {"reason": body.reason, "note": body.note, "previous_key": out.image_key, "at": datetime.now(UTC).isoformat()},
+        {
+            "reason": body.reason,
+            "note": body.note,
+            "previous_key": out.image_key,
+            "at": datetime.now(UTC).isoformat(),
+            "idempotency_key": idempotency_key,
+        },
     ]
     out.status = "pending"
-    await db.commit()
-    from app.workers.tasks import regenerate_output
+    out.claim_owner = out.claimed_at = out.heartbeat_at = out.lease_expires_at = None
+    shoot.status = "processing"
+    shoot.error = None
+    shoot.heartbeat_at = datetime.now(UTC)
+    from app.workers import outbox
 
-    regenerate_output.apply_async(args=[str(out.id)], queue="exports" if shoot.priority == "exports" else "realtime")
+    logical_key = f"shoots.regenerate_output:{out.id}:{out.redo_count}"
+    await db.run_sync(
+        lambda s: outbox.add(
+            s,
+            workspace_id=user.workspace_id,
+            job_type="shoots.regenerate_output",
+            payload={"output_id": str(out.id)},
+            queue=_job_queue(shoot),
+            logical_key=logical_key,
+        )
+    )
+    await db.commit()
+    await outbox.nudge_async(logical_key)
     return output_out(out)
 
 
@@ -607,6 +708,11 @@ async def finalize_shoot(
         if busy:
             raise AppError("shoot_busy", "Wait for all images to finish before finalising", 409)
         await db.run_sync(lambda s: ledger.release_remaining(s, user.workspace_id, shoot.id))
+        await db.execute(
+            update(Output)
+            .where(Output.shoot_id == shoot.id, Output.credit_state == "held")
+            .values(credit_state="released")
+        )
         await db.execute(update(Shoot).where(Shoot.id == shoot.id).values(finalized_at=func.now()))
         await db.commit()
         await db.refresh(shoot)
@@ -724,6 +830,7 @@ async def start_job(
     await rate_limit(f"shoots:{ws}", settings.shoot_rate_limit_per_minute)
     if not engine.local:
         await _check_spend_cap(db)
+        await _check_generation_capacity(db)
     source = list(body.source_keys)
     source_output_id = None
     garment_id = body.garment_id

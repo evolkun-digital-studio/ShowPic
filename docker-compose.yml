@@ -89,14 +89,44 @@ services:
       timeout: 3s
       retries: 10
 
-  worker:
+  worker-generation:
     <<: *backend
-    # threads pool: AI calls are I/O bound, so threads beat prefork processes on memory
-    command: celery -A app.workers.celery_app worker -Q realtime,batch,exports,maintenance -P threads -c 8 --loglevel=INFO
+    command: celery -A app.workers.celery_app worker -Q realtime-generation -P threads -c ${GENERATION_WORKER_CONCURRENCY:-2} --loglevel=INFO
     volumes: ["./backend/app:/app/app"]
     depends_on:
       migrate: { condition: service_completed_successfully }
       metadata-cleaner: { condition: service_healthy }
+
+  worker-analysis:
+    <<: *backend
+    command: celery -A app.workers.celery_app worker -Q analysis-vision-qa -P threads -c ${ANALYSIS_WORKER_CONCURRENCY:-2} --loglevel=INFO
+    volumes: ["./backend/app:/app/app"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  worker-postprocess:
+    <<: *backend
+    command: celery -A app.workers.celery_app worker -Q postprocess-exports -P threads -c ${POSTPROCESS_WORKER_CONCURRENCY:-2} --loglevel=INFO
+    volumes: ["./backend/app:/app/app"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      metadata-cleaner: { condition: service_healthy }
+
+  worker-maintenance:
+    <<: *backend
+    command: celery -A app.workers.celery_app worker -Q maintenance -P solo --loglevel=INFO
+    volumes: ["./backend/app:/app/app"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  # Publishes committed job_outbox rows to Celery (SKIP LOCKED: safe to run more than one).
+  # beat's maintenance.dispatch_outbox is a 1 s backstop if this process is down.
+  outbox-dispatcher:
+    <<: *backend
+    command: python -m app.workers.outbox
+    volumes: ["./backend/app:/app/app"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
 
   beat:
     <<: *backend

@@ -68,9 +68,18 @@ async def current_user(
     return await _resolve(authorization.split(" ", 1)[1], db)
 
 
-async def current_user_sse(token: str = Query(...), db: AsyncSession = Depends(get_db)) -> CurrentUser:
-    """EventSource cannot send headers, so the SSE endpoint takes the token as a query parameter."""
-    return await _resolve(token, db)
+async def current_user_sse(
+    authorization: str | None = Header(default=None),
+    token: str | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> CurrentUser:
+    """Prefer an Authorization header (fetch-based SSE); query tokens remain a compatibility fallback."""
+    bearer = None
+    if authorization and authorization.lower().startswith("bearer "):
+        bearer = authorization.split(" ", 1)[1]
+    if not (bearer or token):
+        raise AppError("unauthorized", "Missing bearer token", 401)
+    return await _resolve(bearer or token, db)
 
 
 def require_role(*roles: str):
