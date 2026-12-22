@@ -384,6 +384,20 @@ def _resolve_look(look: dict | None, position: int) -> dict:
     return out
 
 
+APPEARANCE_FIELDS = ("region", "skin_tone", "gender", "age", "body_type", "hair")
+
+
+def resolve_look(look: dict | None, position: int, *, brand_model: bool = False, flat: bool = False) -> dict:
+    """The look actually used for the image at this position, as recorded in generation_meta.resolved_look:
+    _resolve_look (vary_model applied, unknown values -> 'any'). Appearance fields are 'brand_model' when a brand
+    model's photos set the person instead, and 'no_model' for flat lays. 'any' means the prompt left it open."""
+    out = _resolve_look(look, position)
+    if flat or brand_model:
+        for f in APPEARANCE_FIELDS:
+            out[f] = "no_model" if flat else "brand_model"
+    return out
+
+
 def _model_line(look: dict) -> str:
     subject = " ".join(p for p in (REGIONS[look["region"]], GENDERS[look["gender"]] or "person") if p)
     details = [

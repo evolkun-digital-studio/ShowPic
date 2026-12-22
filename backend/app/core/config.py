@@ -1,7 +1,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -82,6 +82,14 @@ class Settings(BaseSettings):
     forensic_watermark: bool = True  # invisible id (output + workspace owner) for leak tracing
     display_max_side: int = 1600  # clean on-screen copy of a kept image; full resolution only via download
 
+    # Version of the "use my generated images to improve ShowPic's models" text shown in Settings. Raise it when the
+    # wording changes; workspaces.consent_policy_version records which text an owner agreed to.
+    ml_consent_policy_version: str = "2026-12-22"
+    # Dataset exports (exports.build_dataset writes, GET /v1/admin/datasets lists); relative to the working dir (/app)
+    dataset_dir: str = "datasets"
+    # MLflow tracking server (app.ml.tracking); empty = MLflow's own default (MLFLOW_TRACKING_URI or ./mlruns)
+    mlflow_tracking_uri: str = ""
+
     @property
     def cors_origin_list(self) -> list[str]:
         # Never a wildcard: the API sends credentials, and the web app is same-origin through /api anyway
@@ -92,9 +100,33 @@ class Settings(BaseSettings):
         return not self.openai_api_key
 
 
+class DatasetSettings(BaseSettings):
+    """Settings only the dataset exporter needs (app.scripts.export_dataset). Kept out of Settings on purpose: a
+    required field there would stop the API and the workers from starting wherever the salt is not configured.
+    No default: building this without DATASET_EXPORT_SALT raises a ValidationError naming the variable."""
+
+    # hide_input_in_errors: a validation error must never echo the salt into a log or terminal
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
+
+    # Salts the workspace hash and the split bucket. Changing it re-shuffles every split: a major dataset version.
+    dataset_export_salt: str = Field(min_length=16)
+
+    @field_validator("dataset_export_salt")
+    @classmethod
+    def _not_the_placeholder(cls, v: str) -> str:
+        if v.startswith("change-me"):  # the .env.example value is public: it would salt nothing
+            raise ValueError("DATASET_EXPORT_SALT is still the .env.example placeholder; set a random value")
+        return v
+
+
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+@lru_cache
+def get_dataset_settings() -> DatasetSettings:
+    return DatasetSettings()
 
 
 settings = get_settings()

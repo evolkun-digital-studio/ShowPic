@@ -5,6 +5,7 @@ import io
 import json
 import re
 import uuid
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -17,6 +18,7 @@ from app.core.config import settings
 from app.core.filetokens import make_file_token, read_file_token
 from app.db.models import Member, Output
 from app.db.session import sync_session
+from app.workers import pipeline
 from app.workers.tasks import build_previews
 from tests.conftest import get_url, signup, upload
 from tests.test_cleaning import db_output, keep, make_shoot
@@ -55,7 +57,13 @@ def assert_no_raw(payload, raw_keys: set[str]) -> None:
         assert not storage.is_raw_output(key), f"signed raw file {key}"
 
 
-async def test_unkept_output_is_a_watermarked_forensically_marked_preview(client):
+FIXED_SEED = 424242  # not a multiple of 5: the mock provider shifts the hue of every 5th seed on purpose
+
+
+async def test_unkept_output_is_a_watermarked_forensically_marked_preview(client, monkeypatch):
+    # Deterministic picture: the mock draws "seed N" and jitters the garment by seed. One constant seed for every
+    # image, because a shoot's images are generated in parallel threads in no fixed order.
+    monkeypatch.setattr(pipeline, "random", SimpleNamespace(randint=lambda a, b: FIXED_SEED))
     h, shoot, usable = await make_shoot(client, n=2)
     o = usable[0]
     row = db_output(o["id"])
@@ -69,11 +77,17 @@ async def test_unkept_output_is_a_watermarked_forensically_marked_preview(client
     preview = Image.open(io.BytesIO(r.content))
     assert preview.format == "JPEG" and max(preview.size) <= settings.preview_max_side == 1024
 
-    # Visible watermark: same picture, scaled the same way, with no watermark -> the tiles and the badge differ
-    original = Image.open(io.BytesIO(storage.get_bytes(row.image_key))).convert("RGB")
+    # Visible watermark: the same preview rendered with the same forensic mark but no visible watermark -> only the
+    # tiles and the badge differ. (Comparing against a plain resize also counted the forensic mark, whose bits come
+    # from the random output and owner ids: in the untouched corner it crossed the threshold in ~1 run of 7.)
+    raw = storage.get_bytes(row.image_key)
+    original = Image.open(io.BytesIO(raw)).convert("RGB")
     assert max(original.size) > 1024  # the raw file is full resolution; the browser never gets it
-    plain = original.resize(preview.size, Image.LANCZOS)
-    diff = np.abs(rgb(r.content) - rgb(jpeg(plain, protection.PREVIEW_QUALITY))).max(axis=2)
+    mark = protection.payload(uuid.UUID(o["id"]), owner_of(row.workspace_id))
+    monkeypatch.setattr(settings, "preview_watermark", False)
+    plain = protection.render_preview(raw, mark=mark)
+    monkeypatch.setattr(settings, "preview_watermark", True)
+    diff = np.abs(rgb(r.content) - rgb(plain)).max(axis=2)
     w, ht = preview.size
     centers = protection.tile_centers(w, ht)
     assert len(centers) == 12  # 3 x 4 grid

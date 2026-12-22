@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import select
@@ -107,3 +109,57 @@ async def delete_account(user: CurrentUser = Depends(require_role("owner")), db:
     if not others:
         await db.delete(await db.get(User, user.user_id))
     await db.commit()
+
+
+# ---------------------------------------------------------------- ML consent
+class MlConsentIn(BaseModel):
+    ml_consent: bool
+
+
+class MlConsentOut(BaseModel):
+    ml_consent: bool
+    ml_consent_at: datetime | None
+    consent_policy_version: str | None
+    current_policy_version: str
+
+
+def _consent_out(ws: Workspace) -> MlConsentOut:
+    return MlConsentOut(
+        ml_consent=ws.ml_consent,
+        ml_consent_at=ws.ml_consent_at,
+        consent_policy_version=ws.consent_policy_version,
+        current_policy_version=settings.ml_consent_policy_version,
+    )
+
+
+@account_router.get("/workspace/ml-consent", response_model=MlConsentOut)
+async def get_ml_consent(user: CurrentUser = Depends(current_user), db: AsyncSession = Depends(get_db)):
+    return _consent_out(await db.get(Workspace, user.workspace_id))
+
+
+@account_router.patch("/workspace/ml-consent", response_model=MlConsentOut)
+async def set_ml_consent(
+    body: MlConsentIn, user: CurrentUser = Depends(require_role("owner")), db: AsyncSession = Depends(get_db)
+):
+    """Opt in to (or out of) using this workspace's generated images to improve ShowPic's models. Only the dataset
+    views read it; turning it off removes the workspace from every export made afterwards. Every change is audited."""
+    ws = await db.get(Workspace, user.workspace_id, with_for_update=True)
+    before = {"ml_consent": ws.ml_consent, "consent_policy_version": ws.consent_policy_version}
+    if body.ml_consent != ws.ml_consent:
+        ws.ml_consent = body.ml_consent
+        ws.ml_consent_at = datetime.now(UTC) if body.ml_consent else None
+        ws.consent_policy_version = settings.ml_consent_policy_version if body.ml_consent else None
+        db.add(
+            AuditLog(
+                actor_id=user.user_id,
+                workspace_id=user.workspace_id,
+                action="ml_consent_on" if body.ml_consent else "ml_consent_off",
+                entity="workspace",
+                entity_id=str(user.workspace_id),
+                before=before,
+                after={"ml_consent": ws.ml_consent, "consent_policy_version": ws.consent_policy_version},
+            )
+        )
+        await db.commit()
+        await db.refresh(ws)
+    return _consent_out(ws)

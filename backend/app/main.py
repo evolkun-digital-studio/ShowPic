@@ -16,6 +16,7 @@ from app.modules.auth.router import account_router
 from app.modules.auth.router import router as auth_router
 from app.modules.brand_models.router import router as brand_models_router
 from app.modules.credits.router import router as credits_router
+from app.modules.datasets.router import router as datasets_router
 from app.modules.files.router import router as files_router
 from app.modules.garments.router import router as Apparels_router
 from app.modules.presets.router import router as presets_router
@@ -65,6 +66,7 @@ for r in (
     credits_router,
     files_router,
     admin_router,
+    datasets_router,
     homepage_router,
 ):
     app.include_router(r)

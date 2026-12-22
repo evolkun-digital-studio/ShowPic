@@ -3,6 +3,7 @@ task can never overwrite each other's work or charge twice."""
 
 import logging
 import random
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -10,13 +11,13 @@ from decimal import Decimal
 from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 
-from app.ai import imaging, prompts, qa, style_library
+from app.ai import fingerprint, imaging, prompts, qa, style_library
 from app.ai.providers.base import GenerationRequest, PermanentProviderError, ProviderError
 from app.ai.router import route
 from app.core import storage
 from app.core.config import settings
 from app.core.redis import publish_shoot_event
-from app.db.models import Apparel, BrandModel, Output, ProviderCall, Shoot
+from app.db.models import Apparel, BrandModel, Output, OutputAttempt, ProviderCall, Shoot
 from app.db.session import sync_session
 from app.modules.credits import ledger
 from app.workers import previews
@@ -243,11 +244,30 @@ def provider_inputs(brand_model_pngs: list[bytes], style_entry: dict | None):
     return pngs, labels
 
 
+def record_attempt(db: Session, output_id: uuid.UUID, *, redo_count: int, redo_reasons: list, **fields) -> None:
+    """Append this generation to output_attempts. The attempt it replaces (if any) becomes 'replaced_by_redo' with
+    the reason of the latest redo. Call inside the transaction that wrote outputs.image_key: that UPDATE holds the
+    output's row lock, so attempt numbers cannot race."""
+    last = redo_reasons[-1] if redo_count and redo_reasons else None
+    reason = last.get("reason") if isinstance(last, dict) else None
+    db.execute(
+        update(OutputAttempt)
+        .where(OutputAttempt.output_id == output_id, OutputAttempt.outcome == "current")
+        .values(outcome="replaced_by_redo", redo_reason=reason)
+        .execution_options(synchronize_session=False)
+    )
+    last_no = db.scalar(
+        select(func.coalesce(func.max(OutputAttempt.attempt_no), 0)).where(OutputAttempt.output_id == output_id)
+    )
+    db.add(OutputAttempt(output_id=output_id, attempt_no=last_no + 1, outcome="current", **fields))
+
+
 def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
     """Generate one image, QA it, retry once with a new seed if it fails QA. Returns final output status.
     Caller must already have claimed the output (status 'generating').
     Redo goes through here too, so it reuses the shoot's mode and the same style library entry."""
     style_entry = None
+    resolved_look = None  # photoshoots: the look used for this image (dataset bias report)
     with sync_session() as db:
         shoot = db.get(Shoot, shoot_id)
         from app.ai.tools import registry
@@ -305,6 +325,12 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
                 image_labels=image_labels,
                 style={"guide": style_library.style_guide(), "entry": style_entry} if style_entry else None,
             )
+            resolved_look = prompts.resolve_look(
+                shoot.look,
+                output.position,
+                brand_model=bm is not None,
+                flat=shoot.preset_snapshot.get("kind") == "flatlay",
+            )
             refs_used = []
             direction = prompts.direction_lines(shoot.params.get("camera"), shoot.params.get("light"))
             if direction:
@@ -317,6 +343,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
             preset_kind = shoot.preset_snapshot.get("kind", "studio")
 
     best = None
+    started = time.perf_counter()
     for attempt in range(1 if engine and engine.local else 2):  # first try + one QA retry with a new seed
         heartbeat(shoot_id)
         seed = random.randint(1, 2**31 - 1)
@@ -351,6 +378,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
 
     score, result, report, seed, attempt = best
     status = qa_status(score)
+    generate_ms = int((time.perf_counter() - started) * 1000)
 
     with sync_session() as db:
         position = db.scalar(select(Output.position).where(Output.id == output_id))
@@ -360,6 +388,12 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
         result.image_png, workspace_id=shoot.workspace_id, shoot_id=shoot.id, position=position,
         output_id=output_id, name=ws_name, owner=ws_owner,
     )  # fmt: skip
+
+    try:  # dataset dedup hashes; a failure here never fails the image (the backfill script fills NULLs later)
+        image_sha256, image_phash = fingerprint.fingerprint(result.image_png)
+    except Exception:
+        log.exception("fingerprint of output %s failed", output_id)
+        image_sha256, image_phash = None, None
 
     with sync_session() as db:
         out = db.get(Output, output_id)
@@ -372,6 +406,8 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
             .values(
                 status=status,
                 image_key=key,
+                image_sha256=image_sha256,
+                image_phash=image_phash,
                 preview_key=shown["preview_key"],
                 display_key=shown["display_key"],
                 qa_score=score,
@@ -387,6 +423,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
                     "preset_version": shoot.preset_snapshot.get("version"),
                     "prompt_mode": shoot.prompt_mode,
                     "look": shoot.look,
+                    **({"resolved_look": resolved_look} if resolved_look is not None else {}),
                     "references": refs_used,
                     "style_reference": style_entry["id"] if style_entry else None,
                     "input_images": image_labels,
@@ -396,10 +433,36 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
                 cost_usd=Output.cost_usd + Decimal(str(result.cost_usd)),
                 updated_at=func.now(),
             )
+            .returning(Output.redo_count, Output.redo_reasons)
             .execution_options(synchronize_session=False)
         )
-        if res.rowcount == 0:
+        row = res.first()
+        if row is None:
             return "discarded"
+        # Same transaction as image_key: the attempt history can never disagree with the output
+        record_attempt(
+            db,
+            output_id,
+            redo_count=row.redo_count,
+            redo_reasons=row.redo_reasons,
+            image_key=key,
+            image_sha256=image_sha256,
+            image_phash=image_phash,
+            qa_score=score,
+            qa_details=qa_details(report, attempts=attempt + 1),
+            prompt=prompt,
+            prompt_version=prompts.PROMPT_VERSION,
+            seed=seed,
+            model=result.model,
+            provider=result.provider,
+            cost_usd=Decimal(str(result.cost_usd)),
+            timings={
+                "generate_ms": generate_ms,  # all tries incl. the QA retry
+                "provider_latency_ms": getattr(result, "latency_ms", None),
+                "qa_tries": attempt + 1,
+                "total_ms": int((time.perf_counter() - started) * 1000),
+            },
+        )
     emit(shoot_id, type="output", output_id=str(output_id), status=status, qa_score=score)
     return status
 

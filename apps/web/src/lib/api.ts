@@ -192,6 +192,13 @@ async function request<T>(path: string, init: RequestInit & { idempotencyKey?: s
 const post = <T>(path: string, data?: unknown, opts: { idempotencyKey?: string } = {}) =>
   request<T>(path, { method: "POST", body: data === undefined ? undefined : JSON.stringify(data), ...opts });
 
+export type MlConsent = {
+  ml_consent: boolean;
+  ml_consent_at: string | null;
+  consent_policy_version: string | null;
+  current_policy_version: string;
+};
+
 export type ToolSpec = {
   name: string; label: string; credits_per_image: number; max_images: number;
   needs_garment: boolean; needs_source_photo: boolean; accepts_garment: boolean;
@@ -212,6 +219,9 @@ export const api = {
     post<{ access_token: string }>("/v1/auth/signup", d),
   login: (d: { email: string; password: string }) => post<{ access_token: string }>("/v1/auth/login", d),
   me: () => request<Me>("/v1/auth/me"),
+  mlConsent: () => request<MlConsent>("/v1/workspace/ml-consent"),
+  setMlConsent: (ml_consent: boolean) =>
+    request<MlConsent>("/v1/workspace/ml-consent", { method: "PATCH", body: JSON.stringify({ ml_consent }) }),
 
   credits: () => request<Credits>("/v1/credits"),
   devGrant: (amount: number) => post<Credits>("/v1/credits/dev-grant", { amount }),
