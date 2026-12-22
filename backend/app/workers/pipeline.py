@@ -290,12 +290,8 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
                 model = db.get(BrandModel, shoot.brand_model_id)
                 engine.refs.extend(imaging.reencode(storage.get_bytes(k))[0] for k in model.reference_keys[:3])
                 engine.attributes = model.attributes
-            engine.style = None
-            if not engine.local and engine.wants_style(params):
-                style_entry = choose_style(shoot, output, {}, None)
-                engine.refs.append(style_library.library_png(style_entry))
-                engine.style = {"guide": style_library.style_guide(), "entry": style_entry,
-                                "image": len(engine.refs) + 1}  # fmt: skip
+            if hasattr(engine, "prepare"):  # tools that choose extra inputs per image (scenario shoot)
+                engine.prepare(db, shoot, output)
             image_labels, refs_used = ["source"], shoot.source_keys[1:]
         else:
             apparel = db.get(Apparel, shoot.Apparel_id)
@@ -343,7 +339,8 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
             preset_kind = shoot.preset_snapshot.get("kind", "studio")
 
     best = None
-    started = time.perf_counter()
+    qa_attempts = []
+    total_generation_cost = Decimal("0")
     for attempt in range(1 if engine and engine.local else 2):  # first try + one QA retry with a new seed
         heartbeat(shoot_id)
         seed = random.randint(1, 2**31 - 1)
@@ -354,6 +351,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
             if engine.local:
                 with sync_session() as db:
                     _record_call(db, shoot, "generate", "local", engine.name, result)
+            qa_started = time.perf_counter()
             with Image.open(io.BytesIO(png)) as image:
                 report = engine.qa(shoot, image, params)
         else:
@@ -367,9 +365,22 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
                 preset_kind=shoot.preset_snapshot.get("kind", "studio"),
             )
             result = _generate_with_fallback(shoot, req)
+            qa_started = time.perf_counter()
             report = qa.score(
                 g_json, g_sig, imaging.load(result.image_png), preset_kind=preset_kind, category=g_category
             )
+        qa_attempts.append({
+            "index": attempt + 1,
+            "score": report["score"],
+            "qa_latency_ms": round((time.perf_counter() - qa_started) * 1000),
+            "generation_latency_ms": result.latency_ms,
+            "provider": result.provider,
+            "model": result.model,
+            "cost_usd": str(result.cost_usd),
+            "mask_source": report.get("mask_source"),
+            "mask_coverage": report.get("mask_coverage"),
+        })
+        total_generation_cost += Decimal(str(result.cost_usd))
         candidate = (report["score"], result, report, seed, attempt)
         if best is None or candidate[0] > best[0]:
             best = candidate
@@ -411,7 +422,13 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
                 preview_key=shown["preview_key"],
                 display_key=shown["display_key"],
                 qa_score=score,
-                qa_details=qa_details(report, attempts=attempt + 1),
+                qa_details=qa_details(
+                    report,
+                    qa_version="colour-palette-v1",
+                    attempts=len(qa_attempts),
+                    selected_attempt=attempt + 1,
+                    candidate_attempts=qa_attempts,
+                ),
                 signature=report.get("signature"),
                 model=result.model,
                 provider=result.provider,
@@ -429,8 +446,9 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
                     "input_images": image_labels,
                     "preview": shown["meta"],
                     **result.meta,
+                    **(getattr(engine, "extra_meta", None) or {}),
                 },
-                cost_usd=Output.cost_usd + Decimal(str(result.cost_usd)),
+                cost_usd=Output.cost_usd + total_generation_cost,
                 updated_at=func.now(),
             )
             .returning(Output.redo_count, Output.redo_reasons)
@@ -494,7 +512,11 @@ def rescore_output(output_id: uuid.UUID) -> str | None:
         g_json, g_sig, imaging.load(storage.get_bytes(image_key)), preset_kind=preset_kind, category=g_category
     )
     status = qa_status(report["score"])
-    keep = {k: old_details[k] for k in ("attempts",) if k in old_details}
+    keep = {
+        k: old_details[k]
+        for k in ("attempts", "selected_attempt", "candidate_attempts")
+        if k in old_details
+    }
 
     with sync_session() as db:
         res = db.execute(
@@ -503,7 +525,12 @@ def rescore_output(output_id: uuid.UUID) -> str | None:
             .values(
                 status=status,
                 qa_score=report["score"],
-                qa_details=qa_details(report, **keep, rescored_at=datetime.now(UTC).isoformat()),
+                qa_details=qa_details(
+                    report,
+                    **keep,
+                    qa_version="colour-palette-v1",
+                    rescored_at=datetime.now(UTC).isoformat(),
+                ),
                 signature=report["signature"],
                 updated_at=func.now(),
             )

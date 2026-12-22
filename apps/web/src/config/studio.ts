@@ -1,5 +1,5 @@
 // Content for the ShowPic studio screens. Swap image paths for real assets (local /public paths or full URLs).
-import { Eraser, Gem, Mountain, Palette, PersonStanding, RotateCw, Shirt, Sparkles, User, UserRoundPlus, type LucideIcon } from "lucide-react";
+import { Camera, Eraser, Gem, Mountain, Palette, PersonStanding, RotateCw, Shirt, Sparkles, User, UserRoundPlus, type LucideIcon } from "lucide-react";
 import type { SiteImageId } from "@/config/site-images";
 import type { AiModel, Angle, ApparelCategory, Pose, Scene, ToolId } from "@/lib/types";
 
@@ -30,6 +30,7 @@ export const TOOLS: { id: ToolId; label: string; icon: LucideIcon }[] = [
   { id: "remove-background", label: "Remove background", icon: Eraser },
   { id: "enhance-image", label: "Enhance image", icon: Sparkles },
   { id: "flat-lay", label: "Flat-lay", icon: Shirt },
+  { id: "scenario-shoot", label: "Scenario shoot", icon: Camera },
 ];
 
 /** Recommended tools on the home dashboard: image cards first, then icon action tiles. */

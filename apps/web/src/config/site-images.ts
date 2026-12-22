@@ -10,7 +10,7 @@ export const SITE_IMAGES = {
   // Home: hero cards
   "home-quick-garment": { group: "Home · hero cards", label: "Quick Shoot: garment packshot", ratio: "90/116", fallback: `${P}/product/denim-flat.webp` },
   "home-quick-result": { group: "Home · hero cards", label: "Quick Shoot: on-model result", ratio: "3/4", fallback: `${P}/product/denim-model.webp` },
-  "home-canvas": { group: "Home · hero cards", label: "Studio Canvas: collection preview", ratio: "16/9", fallback: `${P}/models/track.webp` },
+  "home-canvas": { group: "Home · hero cards", label: "Scenario Shoot: card image", ratio: "16/9", fallback: `${P}/models/track.webp` },
   // Home: how it works
   "home-step-1": { group: "Home · how it works", label: "Step 1: show the apparel (packshot)", ratio: "4/3", fallback: `${P}/product/workwear-flat.webp` },
   "home-step-2": { group: "Home · how it works", label: "Step 2: run the model shoot", ratio: "4/3", fallback: `${P}/models/jersey.webp` },

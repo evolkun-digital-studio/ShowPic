@@ -6,7 +6,7 @@ export type Pose = "Standing" | "Walking" | "Hand on hip" | "Seated";
 export type Angle = "Front" | "45°" | "Side" | "Back";
 export type ToolId =
   | "try-on" | "dress-try-on" | "change-pose" | "model-changer" | "photo-angle" | "change-scene"
-  | "colour-changer" | "remove-background" | "enhance-image" | "flat-lay";
+  | "colour-changer" | "remove-background" | "enhance-image" | "flat-lay" | "scenario-shoot";
 
 export type UploadedApparel = { id: string; url: string; category: ApparelCategory; name: string };
 export type AiModel = { id: string; name: string; thumbnailUrl: string };

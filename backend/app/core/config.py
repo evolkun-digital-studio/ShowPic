@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     image_size: str = "1024x1536"
     image_quality: str = "high"
     provider_timeout_seconds: int = 300
+    # Scenario shoot: folder of model reference photos (relative to backend/) and the model that tags them
+    model_library_dir: str = "assets/models"
+    vision_model: str = "gpt-4.1-mini"
 
     # Fixed workspace that owns the curated house models (created by migration 0005). Its uploads live under
     # ws/<this id>/... like any workspace, so storage keys and the brand_models FK stay valid.
