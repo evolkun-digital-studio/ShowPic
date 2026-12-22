@@ -54,6 +54,8 @@ class OutputOut(BaseModel):
     redos_left: int
     # The highest QA-scoring finished image in the shoot: surfaced as the "best shot" so brands review it first
     recommended: bool = False
+    # Scenario shoot only: which library photo was used and which filters it matched (for debugging)
+    scenario_reference: dict | None = None
 
 
 class ShootOut(BaseModel):
@@ -99,6 +101,7 @@ def output_out(o: Output) -> OutputOut:
         redos_left=max(0, settings.max_free_redos_per_output - o.redo_count),
         clean_status=o.clean_status or "none",
         download_url=_api_url(f"/v1/shoots/{o.shoot_id}/outputs/{o.id}/download") if kept else None,
+        scenario_reference=(o.generation_meta or {}).get("model_reference"),
     )
 
 

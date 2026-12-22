@@ -88,6 +88,17 @@ export function buildParams(name: string, v: Values, upload: boolean): Record<st
       };
     case "flatlay":
       return { surface: v.surface, arrangement: v.arrangement, props: v.props, shadow: v.shadow };
+    case "scenario_shoot":
+      // "" = Auto: the server picks from what the library has
+      return v.gender && v.scenario_slug
+        ? {
+            gender: v.gender,
+            scenario_slug: v.scenario_slug,
+            time_of_day: v.time_of_day || null,
+            camera_angle: v.camera_angle || null,
+            framing: v.framing || null,
+          }
+        : null;
     default:
       return null;
   }

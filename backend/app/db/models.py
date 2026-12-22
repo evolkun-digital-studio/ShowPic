@@ -272,3 +272,55 @@ class AuditLog(Base):
     before: Mapped[dict | None] = mapped_column(JSONB)
     after: Mapped[dict | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = created_at_col()
+
+
+# ---- Model reference library (tagged by scripts/index_model_library.py) ----
+
+
+class ModelReference(Base):
+    """One photo from our own model library, tagged by a vision model. Drives the scenario shoot."""
+
+    __tablename__ = "model_references"
+    __table_args__ = (Index("ix_model_references_gender", "gender", "quality_score"),)
+    id: Mapped[uuid.UUID] = uuid_pk()
+    file_path: Mapped[str] = mapped_column(String(500), unique=True, nullable=False)  # relative to the library dir
+    file_hash: Mapped[str] = mapped_column(String(64), nullable=False)  # sha256: unchanged files are not re-tagged
+    storage_key: Mapped[str] = mapped_column(String(500), nullable=False)  # re-encoded PNG in S3
+    gender: Mapped[str] = mapped_column(String(10), nullable=False)
+    setting: Mapped[str] = mapped_column(String(30), nullable=False)
+    time_of_day: Mapped[str] = mapped_column(String(30), nullable=False)
+    camera_angle: Mapped[str] = mapped_column(String(30), nullable=False)
+    framing: Mapped[str] = mapped_column(String(30), nullable=False)
+    pose: Mapped[str] = mapped_column(Text, nullable=False)
+    background: Mapped[str] = mapped_column(Text, nullable=False)
+    lighting: Mapped[str] = mapped_column(Text, nullable=False)
+    mood: Mapped[str] = mapped_column(Text, nullable=False)
+    quality_score: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = created_at_col()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class Scenario(Base):
+    __tablename__ = "scenarios"
+    id: Mapped[uuid.UUID] = uuid_pk()
+    slug: Mapped[str] = mapped_column(String(50), unique=True, nullable=False)
+    title: Mapped[str] = mapped_column(String(100), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    position: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # Highest quality_score reference overall; the API picks a per-gender cover the same way
+    cover_reference_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("model_references.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = created_at_col()
+
+
+class ScenarioReference(Base):
+    __tablename__ = "scenario_references"
+    scenario_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("scenarios.id", ondelete="CASCADE"), primary_key=True
+    )
+    reference_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("model_references.id", ondelete="CASCADE"), primary_key=True
+    )

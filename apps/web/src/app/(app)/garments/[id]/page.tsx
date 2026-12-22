@@ -70,7 +70,7 @@ export default function ApparelDetail({ params }: { params: Promise<{ id: string
         subtitle={`${g.category} · added ${new Date(g.created_at).toLocaleDateString()}`}
         action={
           g.status === "ready" && (
-            <Link href={`/shoots/new?Apparel=${g.id}`}>
+            <Link href={`/model-shoot/scenario-shoot?garment=${g.id}`}>
               <Button>New shoot with this Apparel</Button>
             </Link>
           )

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { TOOLS, toolPath } from "@/config/studio";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { Badge, Button, Card, ErrorNote, Spinner, statusTone } from "@/components/ui";
+import { Badge, Button, ErrorNote, Spinner, statusTone } from "@/components/ui";
 import { api, type Output, type RedoReason, type Shoot } from "@/lib/api";
 const REASONS: { value: RedoReason; label: string }[] = [
   { value: "colour", label: "Colour is wrong" },
@@ -39,7 +39,7 @@ export function useShootEvents(id: string, active: boolean) {
   return live;
 }
 
-export function OutputCard({ shoot, output: o, onChange }: { shoot: Shoot; output: Output; onChange: () => void }) {
+export function OutputCard({ shoot, output: o, onChange, hideMobileImage = false }: { shoot: Shoot; output: Output; onChange: () => void; hideMobileImage?: boolean }) {
   const [split, setSplit] = useState(50);
   const [askReason, setAskReason] = useState(false);
   const keep = useMutation({ mutationFn: () => api.keep(shoot.id, o.id), onSuccess: onChange });
@@ -56,9 +56,9 @@ export function OutputCard({ shoot, output: o, onChange }: { shoot: Shoot; outpu
   const canAct = !shoot.finalized && !o.kept && ["ready", "needs_review", "failed"].includes(o.status);
 
   return (
-    <Card className={`overflow-hidden ${o.kept ? "ring-2 ring-ink" : ""}`}>
+    <div className={hideMobileImage ? undefined : `ui-card card-glow no-glow rounded-[24px] overflow-hidden ${o.kept ? "ring-2 ring-ink" : ""}`}>
       <div
-        className="relative aspect-[2/3] visual-card"
+        className={`relative aspect-[2/3] visual-card ${hideMobileImage ? "max-md:hidden" : ""}`}
         style={
           shoot.tool === "remove_background"
             ? { background: "repeating-conic-gradient(#e2e8f0 0 25%, white 0 50%) 0 / 20px 20px" }
@@ -107,7 +107,9 @@ export function OutputCard({ shoot, output: o, onChange }: { shoot: Shoot; outpu
           </span>
         )}
       </div>
-      <div className="space-y-3 p-3">
+      <div className={hideMobileImage ? "space-y-3" : "space-y-3 p-3"}>
+        {hideMobileImage && o.recommended && !o.kept && <span className="rounded-full bg-amber-500 px-2 py-0.5 text-xs font-medium text-white md:hidden">★ Best shot</span>}
+        {hideMobileImage && o.kept && <span className="rounded-full bg-ink px-2 py-0.5 text-xs text-white md:hidden">Kept</span>}
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge tone={statusTone(o.status)}>{o.status === "needs_review" ? "check closely" : o.status}</Badge>
           {o.qa_score !== null && (
@@ -129,6 +131,7 @@ export function OutputCard({ shoot, output: o, onChange }: { shoot: Shoot; outpu
             {REASONS.map((r) => (
               <button
                 key={r.value}
+                type="button"
                 onClick={() => redo.mutate(r.value)}
                 disabled={redo.isPending}
                 className="block min-h-[44px] w-full rounded px-2 py-2 text-left text-sm text-ink-soft hover:bg-paper hover:text-ink lg:min-h-0 lg:py-1 lg:text-xs"
@@ -137,6 +140,7 @@ export function OutputCard({ shoot, output: o, onChange }: { shoot: Shoot; outpu
               </button>
             ))}
             <button
+              type="button"
               onClick={() => setAskReason(false)}
               className="min-h-[44px] px-2 text-sm text-ink-mute underline lg:min-h-0 lg:px-0 lg:text-xs"
             >
@@ -147,11 +151,12 @@ export function OutputCard({ shoot, output: o, onChange }: { shoot: Shoot; outpu
           canAct && (
             <div className="flex flex-wrap gap-2">
               {o.status !== "failed" && (
-                <Button className="min-w-[4.5rem] flex-1 px-2" loading={keep.isPending} onClick={() => keep.mutate()}>
+                <Button type="button" className="min-w-[4.5rem] flex-1 px-2" loading={keep.isPending} onClick={() => keep.mutate()}>
                   Keep
                 </Button>
               )}
               <Button
+                type="button"
                 variant="secondary"
                 className="min-w-[4.5rem] flex-1 whitespace-nowrap px-2"
                 disabled={o.redos_left === 0}
@@ -175,7 +180,7 @@ export function OutputCard({ shoot, output: o, onChange }: { shoot: Shoot; outpu
         )}
         <ErrorNote error={keep.error || redo.error || download.error} />
       </div>
-    </Card>
+    </div>
   );
 }
 
@@ -184,7 +189,7 @@ function DownloadRow({ output: o, pending, onDownload }: { output: Output; pendi
   const failed = o.clean_status === "failed";
   return (
     <div className="space-y-1.5">
-      <Button variant={failed ? "danger" : "primary"} className="w-full px-2" loading={pending} onClick={onDownload}>
+      <Button type="button" variant={failed ? "danger" : "primary"} className="w-full px-2" loading={pending} onClick={onDownload}>
         {failed ? "Retry download" : "Download"}
       </Button>
       <p className="flex items-center gap-1.5 text-xs" aria-live="polite">

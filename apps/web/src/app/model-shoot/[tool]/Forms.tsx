@@ -4,6 +4,8 @@ import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Camera, Maximize, ZoomIn, Un
 import { useState } from "react";
 import { api, uploadFiles, type ToolSpec, type Preset } from "@/lib/api";
 import { Chip } from "@/components/studio/StudioShell";
+import { SheetSelect } from "@/components/mobile/Sheet";
+import { ScenarioForm } from "./ScenarioForm";
 
 export type Values = Record<string, string>;
 export type Fields = { spec: ToolSpec; v: Values; set: (k: string, value: string) => void; presets: Preset[] };
@@ -37,13 +39,7 @@ function Choice({ f, k, options, chips = false }: { f: Fields; k: string; option
   return (
     <label>
       {human(k)}
-      <select value={f.v[k] ?? ""} onChange={(e) => f.set(k, e.target.value)}>
-        {choices.map((x) => (
-          <option key={x} value={x}>
-            {human(x)}
-          </option>
-        ))}
-      </select>
+      <SheetSelect title={human(k)} value={f.v[k] ?? ""} onChange={(x) => f.set(k, x)} options={choices.map((x) => ({ value: x, label: human(x) }))} />
     </label>
   );
 }
@@ -100,13 +96,7 @@ function Look({ f }: { f: Fields }) {
         .map((k) => (
           <label key={k}>
             {human(k)}
-            <select value={f.v[k] ?? (k === "style" ? "auto" : "any")} onChange={(e) => f.set(k, e.target.value)}>
-              {data[k].map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
+            <SheetSelect title={human(k)} value={f.v[k] ?? (k === "style" ? "auto" : "any")} onChange={(x) => f.set(k, x)} options={data[k]} />
           </label>
         ))}
       <div className="mt-2 flex flex-wrap gap-2">
@@ -140,14 +130,8 @@ function Brand({ f }: { f: Fields }) {
   return (
     <label>
       Brand model
-      <select value={f.v.brand_model_id ?? ""} onChange={(e) => f.set("brand_model_id", e.target.value)}>
-        <option value="">Choose a model</option>
-        {models.data?.map((m) => (
-          <option key={m.id} value={m.id}>
-            {m.name}
-          </option>
-        ))}
-      </select>
+      <SheetSelect title="Brand model" value={f.v.brand_model_id ?? ""} onChange={(x) => f.set("brand_model_id", x)}
+        options={[{ value: "", label: "Choose a model" }, ...(models.data?.map((m) => ({ value: m.id, label: m.name })) ?? [])]} />
     </label>
   );
 }
@@ -164,13 +148,7 @@ function TryOn(f: Fields) {
     <>
       <label>
         Preset
-        <select value={f.v.preset_id} onChange={(e) => f.set("preset_id", e.target.value)}>
-          {f.presets.map((p) => (
-            <option value={p.id} key={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
+        <SheetSelect title="Preset" value={f.v.preset_id} onChange={(x) => f.set("preset_id", x)} options={f.presets.map((p) => ({ value: p.id, label: p.name }))} />
       </label>
       <Choice f={f} k="prompt_mode" />
       <Brand f={f} />
@@ -370,6 +348,7 @@ export const forms: Record<string, (f: Fields) => React.ReactNode> = {
   remove_background: Background,
   enhance_image: Enhance,
   flatlay: Flatlay,
+  scenario_shoot: ScenarioForm,
 };
 export const defaults: Values = {
   prompt_mode: "realistic",

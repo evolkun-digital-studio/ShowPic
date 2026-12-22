@@ -4,13 +4,13 @@ import { useQuery } from "@tanstack/react-query";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Bookmark, Camera, Check, Home, LogOut, Menu, Plus, Settings, Shirt, User, Workflow, X, type LucideIcon } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Bookmark, Camera, Check, Home, LogOut, Settings, Shirt, User, Workflow, type LucideIcon } from "lucide-react";
 import { getCredits, getSiteImages, siteImageUrl } from "@/lib/studio-api";
 import { SITE_IMAGES, type SiteImageId } from "@/config/site-images";
 import { api, tokenStore } from "@/lib/api";
 import { useLogout } from "@/lib/auth";
-import { useDrawer } from "@/components/useDrawer";
+import { BottomNav, MobileHeader, type MobileVariant } from "@/components/mobile/MobileChrome";
 
 export function cx(...c: (string | false | null | undefined)[]) {
   return c.filter(Boolean).join(" ");
@@ -181,9 +181,9 @@ const NAV: { label: string; href: string; icon: LucideIcon; match: (p: string) =
   { label: "Home", href: "/", icon: Home, match: (p) => p === "/" },
   { label: "Apparel", href: "/apparel", icon: Shirt, match: (p) => p.startsWith("/apparel") || p.startsWith("/garments") },
   { label: "AI models", href: "/models", icon: User, match: (p) => p.startsWith("/models") || p.startsWith("/brand-models") },
-  { label: "Model shoot", href: "/model-shoot", icon: Camera, match: (p) => p.startsWith("/model-shoot") || p === "/shoot" || p.startsWith("/shoot/") || p.startsWith("/dashboard") || (p.startsWith("/shoots/") && !p.startsWith("/shoots/new")) },
+  { label: "Model shoot", href: "/model-shoot", icon: Camera, match: (p) => !p.startsWith("/model-shoot/scenario-shoot") && (p.startsWith("/model-shoot") || p === "/shoot" || p.startsWith("/shoot/") || p.startsWith("/dashboard") || (p.startsWith("/shoots/") && !p.startsWith("/shoots/new"))) },
   { label: "My looks", href: "/looks", icon: Bookmark, match: (p) => p.startsWith("/looks") },
-  { label: "Studio canvas", href: "/shoots/new", icon: Workflow, match: (p) => p.startsWith("/shoots/new") },
+  { label: "Scenario shoot", href: "/model-shoot/scenario-shoot", icon: Workflow, match: (p) => p.startsWith("/model-shoot/scenario-shoot") || p.startsWith("/shoots/new") },
 ];
 
 function NavItem({ href, active, icon, children }: { href: string; active?: boolean; icon: LucideIcon; children: React.ReactNode }) {
@@ -259,56 +259,11 @@ function ProfileMenu({ signedIn, name }: { signedIn: boolean; name: string }) {
   );
 }
 
-/** Mobile navigation: menu button + slide-in drawer (the sidebar panel), below md. */
-function MobileNav({ signedIn }: { signedIn: boolean }) {
-  const [open, setOpen] = useState(false);
-  const close = useCallback(() => setOpen(false), []);
-  const button = useRef<HTMLButtonElement>(null);
-  const panel = useRef<HTMLElement>(null);
-  const path = usePathname();
-  const logout = useLogout();
-  useEffect(() => setOpen(false), [path]);
-  useDrawer(open, close, panel, button);
-  return (
-    <>
-      <button type="button" aria-label="Open menu" aria-expanded={open} onClick={() => setOpen(true)} className="flex h-11 w-11 items-center justify-center rounded-full md:hidden">
-        <IconBadge icon={Menu} size={40} />
-      </button>
-      <div className={cx("fixed inset-0 z-50 md:hidden", !open && "pointer-events-none")} role="dialog" aria-modal="true" aria-label="Menu" aria-hidden={!open} inert={!open || undefined}>
-        <button type="button" aria-label="Close menu" tabIndex={-1} onClick={() => setOpen(false)}
-          className={cx("absolute inset-0 bg-[rgba(11,42,58,0.35)] transition-opacity duration-200", open ? "opacity-100" : "opacity-0")} />
-        <nav
-          aria-label="Main"
-          // Tapping any link closes the drawer, even the current page's.
-          onClick={(e) => { if ((e.target as HTMLElement).closest("a")) setOpen(false); }}
-          className={cx(
-            "absolute inset-y-0 left-0 flex w-[80vw] max-w-[300px] flex-col gap-4 overflow-y-auto rounded-r-[24px] bg-sp-sidebar p-4 [box-shadow:var(--sidebar-shadow)] transition-transform duration-200 ease-out",
-            "pb-[max(1rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))]",
-            open ? "translate-x-0" : "-translate-x-full",
-          )}
-        >
-          <div className="flex items-center justify-between">
-            <span className="pl-2 text-[22px] font-bold tracking-[2px] text-sp-sidebar-active-text">ShowPic</span>
-            <button type="button" aria-label="Close menu" onClick={() => setOpen(false)} className="flex h-11 w-11 items-center justify-center rounded-full">
-              <IconBadge icon={X} size={40} />
-            </button>
-          </div>
-          <NavList />
-          {signedIn && (
-            <div className="sidebar-nav">
-              <button type="button" onClick={logout} className="flex min-h-[44px] w-full items-center gap-3 rounded-full py-1 pl-1 pr-4 text-left text-sm font-medium text-sp-sidebar-text transition-colors hover:bg-sp-sidebar-hover hover:!text-sp-primary">
-                <IconBadge icon={LogOut} size={34} /> Sign out
-              </button>
-            </div>
-          )}
-        </nav>
-      </div>
-    </>
-  );
-}
-
-export function StudioShell({ children, sidebar = true, breadcrumb, fit = false }: {
+export function StudioShell({ children, sidebar = true, breadcrumb, fit = false, mobile = "tab", historyHref }: {
   children: React.ReactNode;
+  /** Mobile (<768px) chrome: "home" = transparent header over the hero + bottom nav, "tab" = header + bottom nav, "tool" = back/history header, no bottom nav. */
+  mobile?: MobileVariant;
+  historyHref?: string;
   sidebar?: boolean;
   /** Desktop (lg+): lock the shell to one viewport; children fill the rest of the height under the top bar. */
   fit?: boolean;
@@ -317,48 +272,29 @@ export function StudioShell({ children, sidebar = true, breadcrumb, fit = false 
   const credits = useQuery({ queryKey: ["studio-credits"], queryFn: getCredits, refetchInterval: 15_000 });
   const me = useQuery({ queryKey: ["studio-me"], queryFn: () => (tokenStore.get() ? api.me() : null), retry: false });
   const name = me.data?.name || me.data?.email || "";
-  const [scrolled, setScrolled] = useState(false);
-  const scrollMarker = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    const marker = scrollMarker.current;
-    if (!marker) return;
-    const observer = new IntersectionObserver(([entry]) => setScrolled(!entry.isIntersecting));
-    observer.observe(marker);
-    return () => observer.disconnect();
-  }, []);
   return (
     <div className={cx("sp relative flex min-h-[100dvh] overflow-x-clip font-jakarta", fit && "lg:h-[100dvh] lg:overflow-hidden")}>
-      <span ref={scrollMarker} aria-hidden className="pointer-events-none absolute top-1 h-px w-px" />
       {sidebar && <Sidebar />}
       <div className="flex min-w-0 flex-1 flex-col">
-      <header
-        className={cx(
-          // Mobile: sticky 56px app bar that frosts once the page scrolls under it. md+: the original static header.
-          "sticky top-0 z-30 flex h-14 items-center gap-x-2 px-4 pt-[env(safe-area-inset-top)] transition-[background-color,backdrop-filter] duration-200 [box-sizing:content-box]",
-          "md:static md:h-auto md:min-h-16 md:flex-wrap md:gap-x-6 md:gap-y-2 md:bg-transparent md:px-6 md:py-3 md:pt-3 md:backdrop-blur-none",
-          scrolled && "max-md:bg-[rgba(160,224,239,0.85)] max-md:backdrop-blur-[12px]",
-        )}
-      >
-        <MobileNav signedIn={!!me.data} />
-        <Link href="/" className={cx("text-[20px] font-bold tracking-[2px] text-sp-onpage md:text-[22px]", sidebar && "md:hidden")}>ShowPic</Link>
-        <div className="ml-auto flex items-center gap-2 md:gap-3">
-          {/* Mobile: compact chip; its "+" replaces the Get credits button. */}
-          <span className="flex h-10 items-center rounded-full bg-[#0F1113] pl-3.5 text-[13px] font-semibold text-[#E8EAED] md:hidden">
-            {credits.data ?? 0}
-            <Link href={me.data ? "/credits" : "/login"} aria-label="Get credits" className="ml-1 flex h-11 w-10 items-center justify-center rounded-full">
-              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white text-[#0B0B0D]"><Plus size={14} strokeWidth={2.5} aria-hidden /></span>
-            </Link>
-          </span>
-          <span className="hidden whitespace-nowrap rounded-full bg-[#0F1113] px-4 py-2.5 text-[13px] text-[#E8EAED] md:inline">{credits.data ?? 0} credits</span>
-          <Link href={me.data ? "/credits" : "/login"} className="hidden min-h-[40px] items-center rounded-full bg-white px-5 text-[13px] font-semibold on-white text-[#0B0B0D] md:inline-flex">
+      <MobileHeader variant={mobile} credits={credits.data ?? 0} signedIn={!!me.data} name={name} historyHref={historyHref} solidAfter={mobile === "home" ? 240 : 8} />
+      {mobile !== "tool" && <BottomNav />}
+      {/* Desktop header (md+), unchanged. */}
+      <header className="hidden min-h-16 flex-wrap items-center gap-x-6 gap-y-2 px-6 py-3 md:flex">
+        <Link href="/" className={cx("text-[22px] font-bold tracking-[2px] text-sp-onpage", sidebar && "md:hidden")}>ShowPic</Link>
+        <div className="ml-auto flex items-center gap-3">
+          <span className="whitespace-nowrap rounded-full bg-[#0F1113] px-4 py-2.5 text-[13px] text-[#E8EAED]">{credits.data ?? 0} credits</span>
+          <Link href={me.data ? "/credits" : "/login"} className="inline-flex min-h-[40px] items-center rounded-full bg-white px-5 text-[13px] font-semibold on-white text-[#0B0B0D]">
             Get credits
           </Link>
           <ProfileMenu signedIn={!!me.data} name={name} />
         </div>
       </header>
-      <main className={cx("min-w-0 flex-1 pb-[env(safe-area-inset-bottom)]", fit && "lg:flex lg:min-h-0 lg:flex-col")}>
+      <main className={cx(
+        "min-w-0 flex-1 md:pb-[env(safe-area-inset-bottom)]",
+        mobile !== "home" && "max-md:pt-[calc(56px+env(safe-area-inset-top))]",
+        mobile === "tool" ? "max-md:pb-0" : "max-md:pb-[calc(100px+env(safe-area-inset-bottom))]", fit && "lg:flex lg:min-h-0 lg:flex-col")}>
         {breadcrumb && (
-          <nav aria-label="Breadcrumb" className="px-4 pt-2 text-[13px] text-sp-onpage2 sm:px-8">
+          <nav aria-label="Breadcrumb" className="px-4 pt-2 max-md:hidden text-[13px] text-sp-onpage2 sm:px-8">
             <ol className="flex flex-wrap items-center gap-2">
               {breadcrumb.map((b, i) => (
                 <li key={b.label} className="flex items-center gap-2">

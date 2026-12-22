@@ -10,8 +10,8 @@ from app.core.config import settings
 from app.core.errors import register_error_handlers
 from app.core.redis import async_redis
 from app.db.session import async_engine
-from app.modules.admin.router import router as admin_router
 from app.modules.admin.router import public_router as homepage_router
+from app.modules.admin.router import router as admin_router
 from app.modules.auth.router import account_router
 from app.modules.auth.router import router as auth_router
 from app.modules.brand_models.router import router as brand_models_router
@@ -19,6 +19,7 @@ from app.modules.credits.router import router as credits_router
 from app.modules.files.router import router as files_router
 from app.modules.garments.router import router as Apparels_router
 from app.modules.presets.router import router as presets_router
+from app.modules.scenarios.router import router as scenarios_router
 from app.modules.shoots.router import router as shoots_router
 
 logging.basicConfig(level=logging.INFO, format='{"ts":"%(asctime)s","level":"%(levelname)s","msg":"%(message)s"}')
@@ -66,6 +67,7 @@ for r in (
     files_router,
     admin_router,
     homepage_router,
+    scenarios_router,
 ):
     app.include_router(r)
 

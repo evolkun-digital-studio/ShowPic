@@ -9,7 +9,6 @@ const LABELS: [prefix: string, label: string][] = [
   ["/garments", "Apparel"],
   ["/brand-models", "AI models"],
   ["/dashboard", "Shoots"],
-  ["/shoots/new", "Studio canvas"],
   ["/shoots", "Shoots"],
   ["/credits", "Credits"],
   ["/admin/homepage", "Site images"],

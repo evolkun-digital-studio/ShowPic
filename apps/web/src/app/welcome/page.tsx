@@ -204,7 +204,7 @@ export default function Landing() {
             </p>
             <div className="mt-8 flex flex-wrap gap-2">
               <Link href="/signup" className={BTN}>Get started</Link>
-              <Link href="/shoots/new" className={BTN2}>Explore studio</Link>
+              <Link href="/model-shoot/scenario-shoot" className={BTN2}>Explore studio</Link>
             </div>
             <p className="mt-4 text-[12px] text-[#686868]">20 free credits when you sign up. Imagery shown is illustrative.</p>
           </div>
@@ -249,7 +249,7 @@ export default function Landing() {
         <h2 className="text-[30px] font-normal tracking-[-0.02em] sm:text-[40px]">Shoot your collection. Without a single shoot.</h2>
         <div className="mt-6 flex flex-wrap justify-center gap-2">
           <Link href="/signup" className={BTN}>Get started</Link>
-          <Link href="/shoots/new" className={BTN2}>Explore studio</Link>
+          <Link href="/model-shoot/scenario-shoot" className={BTN2}>Explore studio</Link>
         </div>
       </section>
 
@@ -312,7 +312,7 @@ export default function Landing() {
             <div className="flex flex-1 flex-col items-center px-6 py-8 text-center">
               <h3 className="text-[20px] font-normal">Build your next collection campaign.</h3>
               <p className="mt-3 max-w-sm text-[14px] leading-relaxed text-[#686868]">Create cohesive fashion visuals for new collections, brand launches and advertising.</p>
-              <Link href="/shoots/new" className={`${BTN} mt-6`}>Explore studio</Link>
+              <Link href="/model-shoot/scenario-shoot" className={`${BTN} mt-6`}>Explore studio</Link>
             </div>
           </Reveal>
           <Reveal className="flex flex-col overflow-hidden bg-white">

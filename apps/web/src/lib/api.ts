@@ -88,6 +88,8 @@ export type Output = {
   redo_count: number;
   redos_left: number;
   recommended: boolean;
+  /** Scenario shoot only: the library photo used and the filters it matched. */
+  scenario_reference?: { id: string; file: string; applied_filters: Record<string, string> } | null;
   clean_status: CleanStatus;
   download_url: string | null;
 };
@@ -193,6 +195,19 @@ export type ToolSpec = {
   needs_garment: boolean; needs_source_photo: boolean; accepts_garment: boolean;
   params: { properties: Record<string, {enum?: string[]; anyOf?: {enum?:string[]}[]}> };
 };
+export type LibraryGender = { gender: string; label: string; cover_url: string | null; count: number };
+export type LibraryScenario = {
+  slug: string; title: string; description: string; cover_url: string | null; count: number; surprise: boolean;
+};
+export type LibraryOption = { value: string; label: string; count: number };
+export type ScenarioOptions = {
+  count: number; time_of_day: LibraryOption[]; camera_angle: LibraryOption[]; framing: LibraryOption[];
+};
+export type PhotoshootIn = {
+  article_image_id: string; article_type?: string | null; gender: string; scenario_slug: string;
+  time_of_day?: string | null; camera_angle?: string | null; framing?: string | null; num_images: number;
+};
+
 export type Job = {
   garment_id?: string; source_output_id?: string; source_keys?: string[];
   num_images: number; params: Record<string, unknown>;
@@ -202,6 +217,12 @@ export const api = {
   tools: () => request<ToolSpec[]>("/v1/tools"),
   toolHistory: (name:string,cursor?:string) => request<{items:Shoot[];next_cursor:string|null}>(
     "/v1/tools/"+name+"/jobs"+(cursor?"?cursor="+cursor:"")),
+  libraryGenders: () => request<LibraryGender[]>("/v1/models/genders"),
+  scenarios: (gender: string) => request<LibraryScenario[]>(`/v1/scenarios?gender=${encodeURIComponent(gender)}`),
+  scenarioOptions: (slug: string, gender: string) =>
+    request<ScenarioOptions>(`/v1/scenarios/${encodeURIComponent(slug)}/options?gender=${encodeURIComponent(gender)}`),
+  generatePhotoshoot: (body: PhotoshootIn, idempotencyKey: string) =>
+    post<Shoot>("/v1/generate/photoshoot", body, { idempotencyKey }),
   runTool: (name:string, body:Job, idempotencyKey:string) =>
     post<Shoot>("/v1/tools/"+name+"/jobs",body,{idempotencyKey}),
   signup: (d: { email: string; password: string; name?: string; brand_name: string }) =>
