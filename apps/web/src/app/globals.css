@@ -23,15 +23,9 @@ body { overscroll-behavior-y: none; }
 
 /* ShowPic theme tokens (shared by every page). */
 :root {
-<<<<<<< HEAD
   --bg-page: #FFFFFF;
   --text-on-page: #0A0A0A;
   --text-on-page-muted: #6B6B6B;
-=======
-  --bg-page: #E8F9FF;
-  --text-on-page: #0B2A3A;
-  --text-on-page-muted: #2E5566;
->>>>>>> 413b349632247185095d8f0f29d3deb7d2e8419c
   --text-on-page-2: var(--text-on-page-muted);
   --card-bg: #F5F5F3;
   --card-border: #EBEBE8;

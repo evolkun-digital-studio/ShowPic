@@ -5,8 +5,10 @@ from sqlalchemy.dialects.postgresql import UUID
 
 from alembic import op
 
-revision = "0008"
-down_revision = "0007"
+# The existing 0008 revision belongs to output previews and is already deployed.
+# Append the model library after the dataset migrations so existing databases run it too.
+revision = "0013"
+down_revision = "0012"
 
 
 def upgrade():
