@@ -4,6 +4,7 @@ import { TOOLS, toolPath } from "@/config/studio";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Badge, Button, ErrorNote, Spinner, statusTone } from "@/components/ui";
+import { ImageLightbox, ProtectedImage } from "@/components/ProtectedImage";
 import { api, type Output, type RedoReason, type Shoot } from "@/lib/api";
 const REASONS: { value: RedoReason; label: string }[] = [
   { value: "colour", label: "Colour is wrong" },
@@ -39,7 +40,7 @@ export function useShootEvents(id: string, active: boolean) {
   return live;
 }
 
-export function OutputCard({ shoot, output: o, onChange, hideMobileImage = false }: { shoot: Shoot; output: Output; onChange: () => void; hideMobileImage?: boolean }) {
+export function OutputCard({ shoot, output, onChange, hideMobileImage = false }: { shoot: Shoot; output: Output; onChange: () => void; hideMobileImage?: boolean }) {
   const [split, setSplit] = useState(50);
   const [askReason, setAskReason] = useState(false);
   const [open, setOpen] = useState(false);
