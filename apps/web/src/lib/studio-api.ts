@@ -84,6 +84,23 @@ export async function waitForApparel(id: string, signal?: AbortSignal): Promise<
   }
 }
 
+/** The brand's confirmed garment details: hard rules in every prompt and accuracy check. */
+export type ApparelDetails = { colour_names: string[]; material?: string; pattern?: string; must_keep: string[]; notes?: string };
+
+/** Saves the confirmed details (POST /v1/Apparels/{id}/confirm). Demo uploads have nothing to save. */
+export async function confirmApparelDetails(id: string, details: ApparelDetails): Promise<void> {
+  if (isMock(id)) return;
+  await api.confirmApparel(id, details);
+}
+
+/** Runs the input checks again on a rejected upload without uploading it again (POST /v1/Apparels/{id}/reanalyse),
+ *  then waits for the new result. */
+export async function recheckApparel(id: string): Promise<ApparelCheck> {
+  if (isMock(id)) return { status: "ready", issues: [], warnings: [] };
+  await api.reanalyse(id);
+  return waitForApparel(id);
+}
+
 export async function createShoot(req: ShootRequest): Promise<{ shootId: string; status: string }> {
   if (isLive() && !isMock(req.apparelId)) {
     const presets = await api.presets();
