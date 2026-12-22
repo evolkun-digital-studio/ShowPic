@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Camera, ChevronRight, CloudUpload, Download } from "lucide-react";
 import { ActionTile, Card, IconBadge, SiteImg, StudioShell, TwoTone, cx } from "@/components/studio/StudioShell";
-import { MobileHome } from "@/components/mobile/MobileHome";
 import { EXAMPLES, HOME_IMAGES, RECOMMENDED_TOOLS, type ExamplePanel } from "@/config/studio";
 
 const STEPS = [
@@ -78,8 +77,8 @@ function ExampleRow({ panel }: { panel: ExamplePanel }) {
   );
 }
 
-/** Mobile (<768px): compact Quick Shoot / Scenario Shoot card. */
-function CompactCard({ slot, title, text, href, cta }: { slot: "home-quick-result" | "home-canvas"; title: string; text: string; href: string; cta: string }) {
+/** Mobile (<768px): compact Quick Shoot / Studio Canvas card. */
+function CompactCard({ slot, title, text, href, cta }: { slot: "home-quick-result"; title: string; text: string; href: string; cta: string }) {
   return (
     <div className="flex flex-col gap-2 card-glow card-light rounded-[20px] p-3">
       <SiteImg slot={slot} alt="" ratio="4/5" sizes="45vw" />
@@ -123,7 +122,7 @@ function MobileToolGrid({ tools }: { tools: typeof RECOMMENDED_TOOLS }) {
   );
 }
 
-// Light feature cards (Quick Shoot / Scenario Shoot): same radius, padding and layout as <Card>, with the light #D8FFC5 hover glow.
+// Light feature cards (Quick Shoot / Studio Canvas): same radius, padding and layout as <Card>, with a soft hover tone.
 const lightCard = "flex flex-col gap-4 card-glow card-light rounded-[24px] p-5 sm:p-[30px]";
 const lightCardBtn =
   "mt-auto inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-[#2C2C2C] px-6 py-3.5 text-sm font-semibold !text-[#FFFFFF] transition hover:bg-[#3A3A3A] active:bg-[#1F1F1F] focus-visible:!outline focus-visible:!outline-2 focus-visible:!outline-offset-2 focus-visible:!outline-[#2C2C2C]";
@@ -132,16 +131,12 @@ export default function HomePage() {
   const imageTools = RECOMMENDED_TOOLS.filter((t) => t.image);
   const tileTools = RECOMMENDED_TOOLS.filter((t) => t.icon);
   return (
-    <StudioShell sidebar mobile="home">
-      <MobileHome />
-      <div className="home-page mx-auto hidden max-w-[1120px] md:flex flex-col gap-7 px-4 py-4 md:gap-11 md:px-8 md:py-6">
-        {/* Mobile hero: feature card, then Quick Shoot / Scenario Shoot side by side. */}
+    <StudioShell sidebar>
+      <div className="home-page mx-auto flex max-w-[1120px] flex-col gap-7 px-4 py-4 md:gap-11 md:px-8 md:py-6">
+        {/* Mobile hero: feature card, then Quick Shoot. */}
         <div className="flex flex-col gap-3 md:hidden">
           <FeatureCard />
-          <div className="grid grid-cols-2 gap-3">
-            <CompactCard slot="home-quick-result" title="Quick Shoot" text="Upload one garment, pick a model, get a full on-model shoot." href="/shoot" cta="Start" />
-            <CompactCard slot="home-canvas" title="Scenario Shoot" text="Pick a model and a scene: studio, street, staircase, sunset or night." href="/model-shoot/scenario-shoot" cta="Start" />
-          </div>
+          <CompactCard slot="home-quick-result" title="Quick Shoot" text="Upload one garment, pick a model, get a full on-model shoot." href="/shoot" cta="Start" />
         </div>
         <div className="hidden gap-[18px] md:grid [grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr))]">
           <FeatureCard />
@@ -154,12 +149,6 @@ export default function HomePage() {
             <h2 className="text-[20px] font-semibold text-[#0F1113]">Quick Shoot</h2>
             <p className="text-[14px] text-[#5B6470]">Upload one garment, pick a model, get a full on-model shoot.</p>
             <Link href="/shoot" className={lightCardBtn}>Start shooting</Link>
-          </div>
-          <div className={lightCard}>
-            <SiteImg slot="home-canvas" alt="Collection preview" sizes="360px" />
-            <h2 className="text-[20px] font-semibold text-[#0F1113]">Scenario Shoot</h2>
-            <p className="text-[14px] text-[#5B6470]">Pick a model and a scene: studio, street, staircase, sunset or night.</p>
-            <Link href="/model-shoot/scenario-shoot" className={lightCardBtn}>Start scenario shoot</Link>
           </div>
         </div>
 

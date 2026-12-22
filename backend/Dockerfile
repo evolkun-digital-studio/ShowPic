@@ -22,8 +22,6 @@ RUN chmod -R a+rX /opt/u2net
 COPY alembic.ini ./
 COPY alembic ./alembic
 COPY app ./app
-COPY scripts ./scripts
-COPY assets ./assets
 ENV PATH="/opt/venv/bin:$PATH" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 # Segmentation model baked in at build time (readable by the app user); numba cache pre-compiled and writable
 ENV U2NET_HOME=/opt/u2net NUMBA_CACHE_DIR=/opt/numba-cache

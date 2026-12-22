@@ -16,7 +16,6 @@ def test_registry():
         "remove_background",
         "enhance_image",
         "flatlay",
-        "scenario_shoot",
     ]
     for tool in registry.values():
         with pytest.raises(ValidationError) as err:
