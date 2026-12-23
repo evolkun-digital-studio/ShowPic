@@ -28,6 +28,9 @@ export type ShootRequest = {
   styleId?: string;
   camera?: string;
   light?: string;
+  /** How closely the library photo is followed: match = copy its photography (camera / light are ignored),
+   *  loose = the photo is mood only and camera / light win. */
+  styleStrength?: "match" | "light_only" | "loose";
   gender?: string;
   skinTone?: string;
   sceneLabel?: string;

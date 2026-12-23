@@ -67,6 +67,9 @@ class Settings(BaseSettings):
 
     qa_pass_threshold: float = 0.80
     qa_review_threshold: float = 0.65
+    # Weight of qa.style_match (photography vs the style reference) in the QA score. 0 = only reported in qa_details
+    # (style_match) and per attempt (tries); raise it once real values have been reviewed.
+    qa_style_weight: float = Field(0.0, ge=0.0, le=1.0)
 
     heartbeat_timeout_minutes: int = 10
 

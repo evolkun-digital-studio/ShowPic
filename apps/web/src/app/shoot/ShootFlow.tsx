@@ -197,6 +197,9 @@ export function ShootFlow() {
   const [situationId, setSituationId] = useState<string | null>(null);
   const [light, setLight] = useState<Light>("auto");
   const [camera, setCamera] = useState<CameraAngle>("auto");
+  // A situation with a library photo copies that photo's light and camera (style_strength "match"). Turning this on
+  // shows the pickers and lets them override the reference look ("loose").
+  const [ownDirection, setOwnDirection] = useState(false);
   const [count, setCount] = useState<number>(2);
 
   // 5 · photos
@@ -205,6 +208,9 @@ export function ShootFlow() {
   const [startError, setStartError] = useState<string | null>(null);
 
   const situation = SITUATIONS.find((s) => s.id === situationId) ?? null;
+  const hasReference = !!situation && situation.styleId !== "none";
+  // camera / light reach the prompt only when they can: no reference photo, or the reference is overridden
+  const directionUsed = !hasReference || ownDirection;
   const cost = (situation?.credits ?? 1) * count;
   const credits = useQuery({ queryKey: ["studio-credits"], queryFn: getCredits, enabled: signedIn, refetchInterval: 20_000 });
   const lowCredits = signedIn && credits.data !== undefined && credits.data < cost;
@@ -293,8 +299,9 @@ export function ShootFlow() {
         apparelId: apparel.id, apparelUrl: apparel.url, apparelName: apparel.name, category,
         modelId: "mock-model-1", modelName: `${gender === "woman" ? "Woman" : "Man"} model`,
         scene: situation.group === "studio" ? "Studio" : "Street", shots: count, tool: "try-on",
-        presetSlug: situation.preset, styleId: situation.styleId, camera, light, gender, skinTone: tone,
-        sceneLabel: situation.label,
+        presetSlug: situation.preset, styleId: situation.styleId, gender, skinTone: tone, sceneLabel: situation.label,
+        camera: directionUsed ? camera : "auto", light: directionUsed ? light : "auto",
+        ...(hasReference ? { styleStrength: ownDirection ? ("loose" as const) : ("match" as const) } : {}),
       });
       setShootId(id);
     } catch (e) {
@@ -308,7 +315,7 @@ export function ShootFlow() {
     uploadRun.current++;
     setStep(0); setPreview(null); setApparel(null); setCheck(null); setShootId(null); setStartError(null);
     setDetails(EMPTY_DETAILS); setConfirmed(false); setDetailsError(null);
-    setGender(null); setTone(null); setSituationId(null); setLight("auto"); setCamera("auto");
+    setGender(null); setTone(null); setSituationId(null); setLight("auto"); setCamera("auto"); setOwnDirection(false);
     window.history.replaceState(null, "", "/shoot");
   }
 
@@ -321,10 +328,11 @@ export function ShootFlow() {
     if (gender) parts.push(gender === "woman" ? "Woman" : "Man");
     if (tone) parts.push(TONES.find((t) => t.id === tone)!.label);
     if (situation) parts.push(situation.label);
-    if (light !== "auto") parts.push(LIGHTS.find((l) => l.id === light)!.label);
-    if (camera !== "auto") parts.push(CAMERA_ANGLES.find((c) => c.id === camera)!.label);
+    if (hasReference && !ownDirection) parts.push("Reference light & camera");
+    if (directionUsed && light !== "auto") parts.push(LIGHTS.find((l) => l.id === light)!.label);
+    if (directionUsed && camera !== "auto") parts.push(CAMERA_ANGLES.find((c) => c.id === camera)!.label);
     return parts.join(" · ");
-  }, [gender, tone, situation, light, camera]);
+  }, [gender, tone, situation, light, camera, hasReference, ownDirection, directionUsed]);
 
   return (
     <div className="flex min-h-[100dvh] flex-col bg-white font-jakarta text-[#0A0A0A]">
@@ -418,20 +426,47 @@ export function ShootFlow() {
                 ))}
               </div>
             </Section>
-            <Section title="Lighting" hint="Match scene keeps the light of the situation">
-              <Rail>
-                {LIGHTS.map((l) => (
-                  <Tile key={l.id} className="w-[128px] shrink-0 md:w-auto" image={l.image ?? situation?.image ?? null} label={l.label} ratio="3/4" selected={light === l.id} onClick={() => setLight(l.id)} />
-                ))}
-              </Rail>
-            </Section>
-            <Section title="Camera angle">
-              <Rail>
-                {CAMERA_ANGLES.map((c) => (
-                  <Tile key={c.id} className="w-[128px] shrink-0 md:w-auto" image={c.image ?? situation?.image ?? null} label={c.label} ratio="3/4" selected={camera === c.id} onClick={() => setCamera(c.id)} />
-                ))}
-              </Rail>
-            </Section>
+            {hasReference && (
+              <Section title="Light & camera">
+                <label className="flex max-w-[620px] cursor-pointer items-start gap-3 rounded-[18px] bg-[#F7F7F5] p-4">
+                  <input
+                    type="checkbox"
+                    className="mt-1 size-4 accent-[#0A0A0A]"
+                    checked={ownDirection}
+                    onChange={(e) => setOwnDirection(e.target.checked)}
+                  />
+                  <span className="text-[14px] leading-relaxed">
+                    <span className="font-semibold">Set my own light and camera</span>
+                    <span className="block text-[#6B6B67]">
+                      {ownDirection
+                        ? "Your picks below override the reference look; the photo is used for mood only."
+                        : `Off: the light, colour, lens, camera angle and pose are copied from the "${situation!.label}" photo.`}
+                    </span>
+                  </span>
+                </label>
+              </Section>
+            )}
+            {directionUsed && (
+              <>
+                <Section
+                  title={hasReference ? "Lighting (overrides the reference look)" : "Lighting"}
+                  hint={hasReference ? undefined : "Match scene keeps the light of the situation"}
+                >
+                  <Rail>
+                    {LIGHTS.map((l) => (
+                      <Tile key={l.id} className="w-[128px] shrink-0 md:w-auto" image={l.image ?? situation?.image ?? null} label={l.label} ratio="3/4" selected={light === l.id} onClick={() => setLight(l.id)} />
+                    ))}
+                  </Rail>
+                </Section>
+                <Section title={hasReference ? "Camera angle (overrides the reference look)" : "Camera angle"}>
+                  <Rail>
+                    {CAMERA_ANGLES.map((c) => (
+                      <Tile key={c.id} className="w-[128px] shrink-0 md:w-auto" image={c.image ?? situation?.image ?? null} label={c.label} ratio="3/4" selected={camera === c.id} onClick={() => setCamera(c.id)} />
+                    ))}
+                  </Rail>
+                </Section>
+              </>
+            )}
             <Section title="How many photos?">
               <Segmented label="Number of photos" options={PHOTO_COUNTS.map((n) => ({ id: n as number, label: String(n) }))} value={count} onChange={setCount} />
             </Section>

@@ -6,11 +6,19 @@ Two modes per shoot:
 Every on-model shoot is also styled from one photo of the ShowPic style library (app.ai.style_library), sent as
 the STYLE REFERENCE image. All modes always get the Apparel fidelity rules and the confirmed Apparel facts, so
 accuracy never depends on what the user typed.
+
+How closely the reference is followed is the shoot's style_strength (shoots.params["style_strength"]):
+  match      - the reference's photography as hard directives (CAMERA / COLOUR GRADE / POSE); the customer's camera
+               and light picks are not sent, and the reference's grade replaces the neutral-grade rules [new default]
+  light_only - the brand or preset sets scene, pose and camera; only the reference's light and grade are used
+  loose      - the prompt as it was before style_strength existed (reference as mood, customer picks win). Shoots
+               stored without style_strength are loose, so they regenerate exactly as before.
+Custom mode keeps the brand's scene text, so match is treated as light_only there.
 """
 
 import random
 
-PROMPT_VERSION = "2026-12-18.1"
+PROMPT_VERSION = "2026-12-23.1"
 MAX_CUSTOM_PROMPT = 1000
 
 FIDELITY_RULES = (
@@ -21,7 +29,31 @@ FIDELITY_RULES = (
     "creases where it bends."
 )
 
-REALISM_RULES = (
+# Anatomy and physical plausibility: every on-model image, whatever the grade
+ANATOMY_RULES = (
+    "PHOTO REALISM: this must look like an unretouched photograph from a real fashion shoot, not a render. "
+    "Real human skin with visible pores, fine texture, slight redness and natural unevenness; no airbrushing, "
+    "no beauty filter, no waxy or plastic skin. Natural, slightly asymmetric face with a relaxed, candid "
+    "expression - not a perfect symmetrical stock-model face. Individual hair strands and a few flyaways. "
+    "Anatomically correct hands with five fingers, relaxed and natural. Correct body proportions. Feet and "
+    "shadows grounded on the floor with soft contact shadows. One consistent light direction on the model, "
+    "Apparel and background. No CGI, no 3D render, no illustration, no doll-like features."
+)
+# Neutral grade: only when no style reference sets the grade (its COLOUR GRADE line replaces this entirely)
+NEUTRAL_GRADE_RULES = (
+    "COLOUR: true-to-life colours and white balance, moderate contrast, no HDR look, no oversaturation, no glow. "
+    "Subtle natural lens depth of field and very fine film grain."
+)
+
+
+def realism_rules(styled: bool) -> list[str]:
+    """ANATOMY_RULES always; NEUTRAL_GRADE_RULES only when no style reference supplies the grade."""
+    return [ANATOMY_RULES] if styled else [ANATOMY_RULES, NEUTRAL_GRADE_RULES]
+
+
+# The combined rules as they were before the split (PROMPT_VERSION 2026-12-18.1). Only the loose style strength
+# uses them, so shoots stored before style_strength existed keep regenerating with exactly the same text.
+LEGACY_REALISM_RULES = (
     "PHOTO REALISM: this must look like an unretouched photograph from a real fashion shoot, not a render. "
     "Real human skin with visible pores, fine texture, slight redness and natural unevenness; no airbrushing, "
     "no beauty filter, no waxy or plastic skin. Natural, slightly asymmetric face with a relaxed, candid "
@@ -252,8 +284,8 @@ SHOTS = [
 ]
 
 
-# Customer direction from the guided shoot flow. "auto" adds nothing. These win over the style reference's angle
-# and light, but never over PRODUCT fidelity.
+# Customer direction from the guided shoot flow. "auto" adds nothing. With style_strength loose these win over the
+# style reference's angle and light (never over PRODUCT fidelity); see direction_lines_for.
 CAMERA_ANGLES = {
     "auto": None,
     "front": "straight-on, eye level, model facing the camera, full garment front visible",
@@ -284,6 +316,32 @@ def direction_lines(camera: str | None = None, light: str | None = None) -> list
     if LIGHTS.get(light or "auto"):
         out.append("LIGHT (customer choice, overrides the style reference): " + LIGHTS[light] + ".")
     return out
+
+
+STYLE_STRENGTHS = ("match", "light_only", "loose")
+DEFAULT_STYLE_STRENGTH = "match"  # new shoots (the API stores it); a stored shoot without one is "loose"
+
+
+def style_strength_of(params: dict | None) -> str:
+    """The shoot's style_strength; missing or unknown (shoots made before it existed) = loose."""
+    value = (params or {}).get("style_strength")
+    return value if value in STYLE_STRENGTHS else "loose"
+
+
+def effective_style_strength(strength: str, mode: str) -> str:
+    """Custom mode keeps the brand's own scene text, so the reference can set at most the light and grade."""
+    return "light_only" if mode == "custom" and strength == "match" else strength
+
+
+def direction_lines_for(strength: str, camera: str | None, light: str | None, styled: bool) -> list[str]:
+    """The customer's camera/light lines for this style strength. With a style reference: match sends neither
+    (the reference supplies both), light_only only the camera (the reference supplies the light), loose both.
+    Without a style reference both are always sent."""
+    if not styled or strength == "loose":
+        return direction_lines(camera, light)
+    if strength == "light_only":
+        return direction_lines(camera, None)
+    return []
 
 
 def _Apparel_facts(Apparel: dict) -> list[str]:
@@ -329,6 +387,19 @@ STYLE_REFERENCE_RULE = (
     "only garment graphics in the result come from the PRODUCT image. PRODUCT fidelity always wins over the "
     "style reference."
 )
+STYLE_MATCH_RULE = (
+    "STYLE REFERENCE (image {n}): match its photography as closely as possible - lens compression, framing, crop, "
+    "camera height and angle, pose and body language, light direction and quality, colour grade, contrast, fade, "
+    "grain and vignette. The result should look like the same photographer shot it in the same session. Do NOT copy "
+    "the person: a different adult model with a different face. Do NOT copy any clothing, logo, text or print from "
+    "it. PRODUCT fidelity still wins over everything."
+)
+STYLE_LOOK_RULE = (  # match on an entry with match_strict false: the look, softened for product readability
+    "STYLE REFERENCE (image {n}): take its photography as the look - framing, camera angle, pose, light and colour "
+    "grade - but soften anything extreme (colour cast, distortion) so the PRODUCT stays fully readable and true to "
+    "colour. Do NOT copy the person: a different adult model with a different face. Do NOT copy any clothing, logo, "
+    "text or print from it. PRODUCT fidelity still wins over everything."
+)
 STYLE_REFERENCE_LIGHT_ONLY = (
     "From the style reference take only the light, colour grade and film look; the brand's scene sets the "
     "location, pose and framing."
@@ -336,11 +407,98 @@ STYLE_REFERENCE_LIGHT_ONLY = (
 ADULT_RULE = "Any person shown must be an adult."
 
 
-def style_reference_lines(style: dict | None, own_scene: bool = False) -> list[str]:
-    """style = {"guide": str, "entry": library entry}. own_scene: the customer set scene/pose themselves."""
+# ---------------------------------------------------------------- photography directives (style_strength match)
+GRADE_FIELD_ORDER = ("white_balance", "tint", "contrast", "fade", "saturation", "vignette", "grain", "film_stock")
+_FADE = {
+    "none": "clean deep blacks (no fade)",
+    "slight lifted blacks": "slightly lifted blacks (matte fade)",
+    "strong matte fade": "strongly lifted blacks (strong matte fade)",
+}
+_GRAIN = {"none": "no grain (clean digital)", "fine": "fine grain", "visible": "visible film grain",
+          "heavy": "heavy film grain"}  # fmt: skip
+_SATURATION = {"muted": "muted colours", "natural": "natural saturation", "saturated": "saturated colours"}
+_SHUTTER = {
+    "static": "",
+    "slight motion blur": " Slight motion blur on moving background elements; the subject stays sharp.",
+    "frozen flash": " Direct flash freezes the subject.",
+}
+
+
+def _grade_phrase(field: str, value: str) -> str | None:
+    if field == "white_balance":
+        return f"white balance {value}"
+    if field == "tint":
+        return f"{value} tint"
+    if field == "contrast":
+        return f"{value} contrast"
+    if field == "fade":
+        return _FADE[value]
+    if field == "saturation":
+        return _SATURATION[value]
+    if field == "vignette":
+        return "no vignette" if value == "none" else f"{value} vignette"
+    if field == "grain":
+        return _GRAIN[value]
+    if field == "film_stock":  # "none" / "digital, ..." add nothing beyond the grain phrase
+        return None if value == "none" or value.startswith("digital") else f"the look of {value}"
+    raise KeyError(field)
+
+
+def _depth_of_field(aperture: str) -> str:
+    f = float(aperture.removeprefix("f/"))
+    if f <= 2.8:
+        return "Subject sharp, background softly out of focus."
+    if f <= 5.6:
+        return "Subject sharp, background slightly soft."
+    return "Deep focus: subject and background both sharp."
+
+
+def photography_lines(entry: dict, grade_only: bool = False) -> list[str]:
+    """The entry's photography block as hard CAMERA / COLOUR GRADE / POSE directives. grade_only: just COLOUR GRADE
+    (light_only). Entries with match_strict false ask for the look, not an exact match."""
+    ph = entry["photography"]
+    strict = entry.get("match_strict", True)
+    how = "match the style reference exactly" if strict else "follow the style reference, softened for the product"
+    grade = ", ".join(p for f in GRADE_FIELD_ORDER if (p := _grade_phrase(f, ph[f])))
+    keep = (
+        "Reproduce this grade even though it is not neutral - it is the intended look, not a defect."
+        if strict
+        else "Keep the PRODUCT's true colours readable under this grade."
+    )
+    grade_line = f"COLOUR GRADE ({how}): {grade}. {keep}"
+    if grade_only:
+        return [grade_line]
+    camera = (
+        f"CAMERA ({how}): {ph['lens_mm']}mm lens at {ph['aperture']}; subject distance {ph['subject_distance']}; "
+        f"crop {ph['crop']}. " + _depth_of_field(ph["aperture"]) + _SHUTTER[ph["shutter_feel"]]
+    )
+    return [camera, grade_line, f"POSE ({how}): {ph['pose']}"]
+
+
+def style_reference_lines(
+    style: dict | None, own_scene: bool = False, strength: str = "loose", image_no: int | None = None
+) -> list[str]:
+    """style = {"guide": str, "entry": library entry}. own_scene: the customer set scene/pose themselves.
+    strength loose returns exactly the lines used before style_strength existed."""
     if not style:
         return []
     e = style["entry"]
+    if strength == "match" and not own_scene:
+        rule = STYLE_MATCH_RULE if e.get("match_strict", True) else STYLE_LOOK_RULE
+        return [
+            rule.format(n=image_no or "?"),
+            "STYLE GUIDE: " + style["guide"],
+            f"SCENE: {e['framing']}; camera {e['angle']}; {e['setting']}; {e['light']}.",
+            *photography_lines(e),
+        ]
+    if strength == "light_only":
+        return [
+            STYLE_REFERENCE_RULE,
+            "STYLE GUIDE: " + style["guide"],
+            f"SCENE (light and film look only): {e['light']}.",
+            STYLE_REFERENCE_LIGHT_ONLY,
+            *photography_lines(e, grade_only=True),
+        ]
     scene = (
         f"SCENE (light and film look only): {e['light']}."
         if own_scene
@@ -430,16 +588,24 @@ def build_prompt(
     look: dict | None = None,
     image_labels: list[str] | None = None,
     style: dict | None = None,
+    style_strength: str = "loose",
 ) -> str:
     """position varies the pose (and, with look.vary_model, the person) between images of one shoot.
     A brand model overrides the look's appearance fields; the look's styling still applies.
     image_labels names each provider input image in order (PRODUCT first).
     style = {"guide": library style guide, "entry": chosen library entry} when a STYLE REFERENCE image is sent:
-    in realistic mode it sets pose, framing, angle, setting and light; in custom mode only light and film look."""
+    in realistic mode it sets pose, framing, angle, setting and light; in custom mode only light and film look.
+    style_strength (match / light_only / loose, see the module docstring) sets how closely the reference is followed;
+    loose builds exactly the prompt of PROMPT_VERSION 2026-12-18.1."""
     labels = image_labels or []
     kind = preset.get("kind", "studio")
     flat = kind == "flatlay"
     style = None if flat else style
+    strength = effective_style_strength(style_strength, mode)
+    image_no = labels.index(STYLE_REFERENCE) + 1 if STYLE_REFERENCE in labels else None
+    # loose (incl. every shoot stored before style_strength existed) keeps the pre-split rules, with or without a
+    # style reference, so old shoots regenerate with exactly the same text
+    realism = [LEGACY_REALISM_RULES] if style_strength == "loose" else realism_rules(styled=bool(style))
     lk = _resolve_look(look, position)
     head = [_input_images_line(labels)] if len(labels) > 1 else []  # only worth saying with extra images
 
@@ -456,18 +622,25 @@ def build_prompt(
         parts = [
             *head,
             "SCENE (from the brand): " + custom_prompt.strip(),
-            *style_reference_lines(style, own_scene=True),
+            *style_reference_lines(style, own_scene=True, strength=strength, image_no=image_no),
             *extra,
             FIDELITY_RULES,
             *_Apparel_facts(Apparel),
             STYLE_RULE if flat else "",
             # keep realism + adult model even for custom prompts; the user's scene wins on everything else
-            REALISM_RULES,
+            *realism,
             "" if flat else ADULT_RULE,
         ]
     else:
-        if style:  # the library photo sets the scene, camera and pose
-            scene, pose = style_reference_lines(style), ""
+        if style and strength != "light_only":  # the library photo sets the scene, camera and pose
+            scene, pose = style_reference_lines(style, strength=strength, image_no=image_no), ""
+        elif style:  # light_only: the preset sets scene, camera and pose; the library photo only light and grade
+            scene = [
+                "SCENE: " + preset.get("prompt_template", "").strip(),
+                CAMERA.get(kind, CAMERA["studio"]),
+                *style_reference_lines(style, own_scene=True, strength=strength, image_no=image_no),
+            ]
+            pose = SHOTS[position % len(SHOTS)]
         else:
             scene = ["SCENE: " + preset.get("prompt_template", "").strip(), CAMERA.get(kind, CAMERA["studio"])]
             pose = "" if flat else SHOTS[position % len(SHOTS)]
@@ -479,7 +652,7 @@ def build_prompt(
             pose,
             FIDELITY_RULES,
             *_Apparel_facts(Apparel),
-            "" if flat else REALISM_RULES,
+            *([] if flat else realism),
             "" if flat or not style else ADULT_RULE,
         ]
     return "\n".join(p for p in parts if p)

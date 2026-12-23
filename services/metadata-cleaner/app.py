@@ -1,3 +1,4 @@
+import logging
 import os
 import time
 import threading
@@ -19,6 +20,26 @@ from cleaner import (process_file, is_supported, INPUT_DIR, OUTPUT_DIR, BASE_DIR
                      IMAGE_EXTENSIONS, AUDIO_EXTENSIONS, VIDEO_EXTENSIONS)
 
 app = Flask(__name__)
+log = logging.getLogger("metadata-cleaner")
+
+
+def _exiftool_version():
+    """exiftool -ver, or None when exiftool is missing or broken."""
+    try:
+        r = subprocess.run(['exiftool', '-ver'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
+
+
+# Startup check: without exiftool every clean fails, so say so once, loudly, instead of one 500 per image
+EXIFTOOL_VERSION = _exiftool_version()
+if EXIFTOOL_VERSION:
+    log.warning("exiftool %s found", EXIFTOOL_VERSION)
+else:
+    logging.basicConfig()
+    log.critical("EXIFTOOL IS MISSING OR BROKEN ('exiftool -ver' failed): /api/clean will refuse every image "
+                 "with 503 exiftool_missing until it is installed")
 
 TEMP_UPLOAD_DIR = os.path.join(BASE_DIR, 'temp_uploads')
 os.makedirs(TEMP_UPLOAD_DIR, exist_ok=True)
@@ -146,8 +167,17 @@ API_MAX_BYTES = 25 * 1024 * 1024
 AI_SOURCE_TYPE = 'http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia'
 # exiftool groups that describe the file on disk / the tool itself, not metadata stored in the image
 _NON_METADATA_GROUPS = ('System:', 'File:', 'ExifTool:', 'Composite:')
-# Provenance manifests (C2PA) live in JUMBF boxes; if exiftool could not remove them, refuse to return the file
-_PROVENANCE_GROUPS = ('JUMBF:', 'C2PA', 'CBOR:')
+# Provenance manifests (C2PA) live in JUMBF boxes; if exiftool could not remove them, refuse to return the file.
+# exiftool -G1 reports a manifest under the groups JUMBF, CBOR and Jpeg2000 (the JUMBF box content; only jpg/png/webp
+# are accepted, so a Jpeg2000 group can only come from such a box). Verified on gpt-image-2.6 output (2026-12-23):
+# 42 tags in JUMBF / CBOR / Jpeg2000, e.g. Jpeg2000:C2PAIconSalt, JUMBF:ActionsDigitalSourceType.
+_PROVENANCE_GROUPS = ('JUMBF', 'CBOR', 'Jpeg2000')
+
+
+def _is_provenance(key):
+    """True for a -G1 key ('Group:Tag') that belongs to a C2PA/JUMBF provenance manifest."""
+    group, _, tag = key.partition(':')
+    return group in _PROVENANCE_GROUPS or tag.upper().startswith('C2PA')
 
 
 def _api_error(code, message, status):
@@ -179,8 +209,11 @@ def healthz():
 
 @app.route('/api/clean', methods=['POST'])
 def api_clean():
+    global EXIFTOOL_VERSION
     if not _authorized():
         return _api_error("unauthorized", "Missing or wrong X-Cleaner-Token", 401)
+    if not EXIFTOOL_VERSION and not (EXIFTOOL_VERSION := _exiftool_version()):  # re-check: may be installed now
+        return _api_error("exiftool_missing", "exiftool is not installed on the cleaner", 503)
     if request.content_length and request.content_length > API_MAX_BYTES + 64 * 1024:
         return _api_error("too_large", "Image exceeds 25 MB", 413)
 
@@ -221,7 +254,7 @@ def api_clean():
         if (out_w, out_h) != (width, height):
             raise RuntimeError(f"resolution changed: {width}x{height} -> {out_w}x{out_h}")
         tags_after = _metadata_tags(dst)
-        if any(k.startswith(_PROVENANCE_GROUPS) for k in tags_after):
+        if any(_is_provenance(k) for k in tags_after):
             raise RuntimeError("provenance (C2PA/JUMBF) data could not be removed")
 
         with open(dst, 'rb') as f:

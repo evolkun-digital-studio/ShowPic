@@ -151,6 +151,71 @@ def ab_signature(img: Image.Image, mask: np.ndarray | None = None) -> list[float
     return (hist / norm if norm else hist).round(6).tolist()
 
 
+# ---------------------------------------------------------------- colour grade (style match, qa.style_match)
+LUMA_BINS = 32
+GRADE_WIDTH = 256  # same working width as Apparel_mask / output_Apparel_mask, so their masks line up
+MIN_REGION_PX = 200  # fewer masked pixels than this in a region: measure that region unmasked instead
+
+
+def _grade_arrays(img: Image.Image, mask: np.ndarray | None) -> tuple[np.ndarray, np.ndarray]:
+    """(Lab image H x W x 3 at the mask's size, boolean mask of the same size; all True when mask is None)."""
+    if mask is None:
+        size = (GRADE_WIDTH, max(1, int(GRADE_WIDTH * img.height / img.width)))
+        mask = np.ones((size[1], size[0]), dtype=bool)
+    else:
+        size = (mask.shape[1], mask.shape[0])
+    arr = np.asarray(img.convert("RGB").resize(size), dtype=np.float64)
+    lab = rgb_to_lab_array(arr.reshape(-1, 3)).reshape(arr.shape)
+    return lab, mask.astype(bool)
+
+
+def luma_histogram(img: Image.Image, mask: np.ndarray | None = None) -> list[float]:
+    """32-bin histogram of CIE L* (0-100) over the masked pixels, normalised to sum 1."""
+    lab, m = _grade_arrays(img, mask)
+    values = lab[..., 0][m]
+    hist, _ = np.histogram(values, bins=LUMA_BINS, range=(0.0, 100.0))
+    total = hist.sum()
+    return (hist / total if total else hist.astype(np.float64)).round(6).tolist()
+
+
+def grade_stats(img: Image.Image, mask: np.ndarray | None = None) -> dict:
+    """The colour grade of the masked pixels, in CIE Lab units (L* 0-100, a*/b* roughly -100..100):
+    black_point / white_point = 5th / 95th percentile L*; contrast = their difference; mean_saturation = mean
+    chroma sqrt(a*^2 + b*^2); warmth_a / warmth_b = mean a* (+ magenta, - green) and b* (+ warm/yellow, - cool/blue);
+    vignette_ratio = mean L* of the centre box / mean L* of the four corner boxes (> 1 = darker corners).
+    Pass ~garment_mask to measure the scene without the garment."""
+    lab, m = _grade_arrays(img, mask)
+    pix = lab[m] if m.sum() >= MIN_REGION_PX else lab.reshape(-1, 3)  # mask nearly empty: whole frame
+    L = pix[:, 0]
+    p5, p95 = np.percentile(L, [5, 95])
+    h, w = m.shape
+    ch, cw = max(1, h // 5), max(1, w // 5)
+    corners = np.zeros_like(m)
+    for ys in (slice(0, ch), slice(h - ch, h)):
+        for xs in (slice(0, cw), slice(w - cw, w)):
+            corners[ys, xs] = True
+    centre = np.zeros_like(m)
+    centre[h // 4 : 3 * h // 4, w // 4 : 3 * w // 4] = True
+    if (centre & m).sum() < MIN_REGION_PX // 4:  # the subject fills the centre: use the frame inside the corners
+        centre = ~corners
+
+    def region_mean(region: np.ndarray) -> float | None:
+        sel = region & m  # never pixels outside the mask: that is what keeps the garment out of the grade
+        return float(lab[..., 0][sel].mean()) if sel.sum() >= MIN_REGION_PX // 4 else None
+
+    centre_l, corner_l = region_mean(centre), region_mean(corners)
+    vignette = round(centre_l / corner_l, 3) if centre_l is not None and corner_l and corner_l > 1e-6 else None
+    return {
+        "black_point": round(float(p5), 2),
+        "white_point": round(float(p95), 2),
+        "contrast": round(float(p95 - p5), 2),
+        "mean_saturation": round(float(np.hypot(pix[:, 1], pix[:, 2]).mean()), 2),
+        "warmth_a": round(float(pix[:, 1].mean()), 2),
+        "warmth_b": round(float(pix[:, 2].mean()), 2),
+        "vignette_ratio": vignette,  # None when the masked frame has too little centre or corner left
+    }
+
+
 def rgb_to_lab_array(px: np.ndarray) -> np.ndarray:
     """Vectorised sRGB (N x 3, 0-255) -> CIE Lab (N x 3), same maths as rgb_to_lab()."""
     c = np.asarray(px, dtype=np.float64) / 255.0

@@ -244,6 +244,19 @@ def provider_inputs(brand_model_pngs: list[bytes], style_entry: dict | None):
     return pngs, labels
 
 
+def image_size(png: bytes) -> list[int] | None:
+    """[width, height] from the image header (no full decode); None if unreadable."""
+    import io
+
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(png)) as im:
+            return list(im.size)
+    except Exception:
+        return None
+
+
 def record_attempt(db: Session, output_id: uuid.UUID, *, redo_count: int, redo_reasons: list, **fields) -> None:
     """Append this generation to output_attempts. The attempt it replaces (if any) becomes 'replaced_by_redo' with
     the reason of the latest redo. Call inside the transaction that wrote outputs.image_key: that UPDATE holds the
@@ -267,6 +280,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
     Caller must already have claimed the output (status 'generating').
     Redo goes through here too, so it reuses the shoot's mode and the same style library entry."""
     style_entry = None
+    style_png = None  # the STYLE REFERENCE bytes sent, for qa.style_match
     resolved_look = None  # photoshoots: the look used for this image (dataset bias report)
     with sync_session() as db:
         shoot = db.get(Shoot, shoot_id)
@@ -293,10 +307,13 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
             engine.style = None
             if not engine.local and engine.wants_style(params):
                 style_entry = choose_style(shoot, output, {}, None)
-                engine.refs.append(style_library.library_png(style_entry))
+                style_png = style_library.library_png(style_entry)
+                engine.refs.append(style_png)
                 engine.style = {"guide": style_library.style_guide(), "entry": style_entry,
                                 "image": len(engine.refs) + 1}  # fmt: skip
             image_labels, refs_used = ["source"], shoot.source_keys[1:]
+            input_sizes = [image_size(engine.png), *(image_size(r) for r in engine.refs)]
+            style_strength = None
         else:
             apparel = db.get(Apparel, shoot.Apparel_id)
             bm = db.get(BrandModel, shoot.brand_model_id) if shoot.brand_model_id else None
@@ -312,8 +329,12 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
             if shoot.preset_snapshot.get("kind") != "flatlay":
                 style_entry = choose_style(shoot, output, shoot.preset_snapshot, apparel.Apparel_json)
             refs, image_labels = provider_inputs(bm_pngs, style_entry)
+            style_png = refs[image_labels.index(prompts.STYLE_REFERENCE) - 1] if style_entry else None
+            input_sizes = [image_size(Apparel_png), *(image_size(r) for r in refs)]
             # Shoots made in the removed reference mode regenerate as realistic (their photos are no longer sent)
             mode = "custom" if shoot.prompt_mode == "custom" else "realistic"
+            # missing (shoots made before style_strength) = loose: exactly the prompt those shoots had
+            style_strength = prompts.style_strength_of(shoot.params)
             prompt = prompts.build_prompt(
                 shoot.preset_snapshot,
                 apparel.Apparel_json,
@@ -324,6 +345,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
                 look=shoot.look,
                 image_labels=image_labels,
                 style={"guide": style_library.style_guide(), "entry": style_entry} if style_entry else None,
+                style_strength=style_strength,
             )
             resolved_look = prompts.resolve_look(
                 shoot.look,
@@ -332,17 +354,27 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
                 flat=shoot.preset_snapshot.get("kind") == "flatlay",
             )
             refs_used = []
-            direction = prompts.direction_lines(shoot.params.get("camera"), shoot.params.get("light"))
+            direction = prompts.direction_lines_for(
+                prompts.effective_style_strength(style_strength, mode),
+                shoot.params.get("camera"),
+                shoot.params.get("light"),
+                styled=style_entry is not None,
+            )
             if direction:
                 prompt += "\n" + "\n".join(direction)
-            if prompts.REALISM_RULES not in prompt:
-                prompt += "\n" + prompts.REALISM_RULES
+            # flat lays in realistic mode get the realism rules here (build_prompt leaves them out)
+            if style_strength == "loose":
+                if prompts.LEGACY_REALISM_RULES not in prompt:
+                    prompt += "\n" + prompts.LEGACY_REALISM_RULES
+            elif prompts.ANATOMY_RULES not in prompt:
+                prompt += "\n" + "\n".join(prompts.realism_rules(styled=style_entry is not None))
             prompt += "\nPRESERVE: " + registry["ai_model_tryon"].preserve
             g_json, g_category = apparel.Apparel_json, apparel.category
             g_sig = Apparel_reference_signature(Apparel_png)
             preset_kind = shoot.preset_snapshot.get("kind", "studio")
 
     best = None
+    tries: list[dict] = []
     started = time.perf_counter()
     for attempt in range(1 if engine and engine.local else 2):  # first try + one QA retry with a new seed
         heartbeat(shoot_id)
@@ -368,8 +400,24 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
             )
             result = _generate_with_fallback(shoot, req)
             report = qa.score(
-                g_json, g_sig, imaging.load(result.image_png), preset_kind=preset_kind, category=g_category
+                g_json,
+                g_sig,
+                imaging.load(result.image_png),
+                preset_kind=preset_kind,
+                category=g_category,
+                style_reference_png=style_png,
             )
+        # Every try's scores, so the garment-vs-style trade-off of the retry is visible in the dataset. With
+        # QA_STYLE_WEIGHT > 0, report["score"] already blends both, so keeping the best score weighs both.
+        sm = report.get("style_match") or {}
+        tries.append(
+            {
+                "try": attempt + 1,
+                "score": report["score"],
+                "garment_score": report.get("garment_score", report["score"]),
+                "style_score": sm.get("style_score"),
+            }
+        )
         candidate = (report["score"], result, report, seed, attempt)
         if best is None or candidate[0] > best[0]:
             best = candidate
@@ -411,7 +459,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
                 preview_key=shown["preview_key"],
                 display_key=shown["display_key"],
                 qa_score=score,
-                qa_details=qa_details(report, attempts=attempt + 1),
+                qa_details=qa_details(report, attempts=attempt + 1, tries=tries),
                 signature=report.get("signature"),
                 model=result.model,
                 provider=result.provider,
@@ -427,6 +475,8 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
                     "references": refs_used,
                     "style_reference": style_entry["id"] if style_entry else None,
                     "input_images": image_labels,
+                    "input_image_sizes": input_sizes,  # [w, h] per input image, same order as input_images
+                    **({"style_strength": style_strength} if style_strength else {}),
                     "preview": shown["meta"],
                     **result.meta,
                 },
@@ -449,7 +499,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
             image_sha256=image_sha256,
             image_phash=image_phash,
             qa_score=score,
-            qa_details=qa_details(report, attempts=attempt + 1),
+            qa_details=qa_details(report, attempts=attempt + 1, tries=tries),
             prompt=prompt,
             prompt_version=prompts.PROMPT_VERSION,
             seed=seed,
@@ -488,13 +538,19 @@ def rescore_output(output_id: uuid.UUID) -> str | None:
         g_json, g_category, clean_key = apparel.Apparel_json, apparel.category, apparel.clean_key
         preset_kind = shoot.preset_snapshot.get("kind", "studio")
         shoot_id = shoot.id
+        style_entry = style_library.get_entry((out.generation_meta or {}).get("style_reference"))
 
     g_sig = Apparel_reference_signature(storage.get_bytes(clean_key))
     report = qa.score(
-        g_json, g_sig, imaging.load(storage.get_bytes(image_key)), preset_kind=preset_kind, category=g_category
+        g_json,
+        g_sig,
+        imaging.load(storage.get_bytes(image_key)),
+        preset_kind=preset_kind,
+        category=g_category,
+        style_reference_png=style_library.library_png(style_entry) if style_entry else None,
     )
     status = qa_status(report["score"])
-    keep = {k: old_details[k] for k in ("attempts",) if k in old_details}
+    keep = {k: old_details[k] for k in ("attempts", "tries") if k in old_details}
 
     with sync_session() as db:
         res = db.execute(

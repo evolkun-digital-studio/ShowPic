@@ -124,6 +124,7 @@ export async function createShoot(req: ShootRequest): Promise<{ shootId: string;
         ...(req.styleId ? { style_id: req.styleId } : {}),
         ...(req.camera ? { camera: req.camera } : {}),
         ...(req.light ? { light: req.light } : {}),
+        ...(req.styleStrength ? { style_strength: req.styleStrength } : {}),
       },
       newIdempotencyKey(),
     );
