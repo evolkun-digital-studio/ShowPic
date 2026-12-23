@@ -2,6 +2,7 @@
 
 import base64
 import io
+import logging
 import time
 
 import openai
@@ -10,6 +11,7 @@ from app.ai.providers.base import (
     GenerationRequest,
     GenerationResult,
     ImageProvider,
+    OnPartial,
     PermanentProviderError,
     ProviderError,
 )
@@ -37,6 +39,10 @@ def _cost(model: str, usage) -> tuple[int, int, float]:
     return tokens_in, tokens_out, round(cost, 5)
 
 
+log = logging.getLogger("openai_provider")
+EXT = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
+
+
 class OpenAIImageProvider(ImageProvider):
     name = "openai"
 
@@ -46,18 +52,45 @@ class OpenAIImageProvider(ImageProvider):
         )  # Celery owns retries
 
     def generate(self, req: GenerationRequest) -> GenerationResult:
+        return self._edit(req, None)
+
+    def generate_stream(self, req: GenerationRequest, on_partial: OnPartial) -> GenerationResult:
+        return self._edit(req, on_partial if req.partial_images > 0 else None)
+
+    def _edit(self, req: GenerationRequest, on_partial: OnPartial | None) -> GenerationResult:
+        # The file name's extension and the mime type always agree (png / jpg / webp)
         files = [("Apparel.png", req.Apparel_png, "image/png")]
-        files += [(f"reference-{i}.png", ref, "image/png") for i, ref in enumerate(req.reference_pngs)]
+        for i, ref in enumerate(req.reference_pngs):
+            mime = req.reference_mimes[i] if i < len(req.reference_mimes) else "image/png"
+            files.append((f"reference-{i}.{EXT[mime]}", ref, mime))
+        kwargs = dict(
+            model=req.model,
+            image=[(name, io.BytesIO(data), mime) for name, data, mime in files],
+            prompt=req.prompt,
+            size=req.size,
+            quality=req.quality,
+            n=1,
+        )
         start = time.perf_counter()
+        first_partial_ms = None
         try:
-            resp = self.client.images.edit(
-                model=req.model,
-                image=[(name, io.BytesIO(data), mime) for name, data, mime in files],
-                prompt=req.prompt,
-                size=req.size,
-                quality=req.quality,
-                n=1,
-            )
+            if on_partial is None:
+                resp = self.client.images.edit(**kwargs)
+                data, usage = resp.data[0], getattr(resp, "usage", None)
+            else:
+                data = usage = None
+                for event in self.client.images.edit(**kwargs, stream=True, partial_images=req.partial_images):
+                    if event.type == "image_edit.partial_image":
+                        if first_partial_ms is None:
+                            first_partial_ms = int((time.perf_counter() - start) * 1000)
+                        try:  # a preview that fails to store never fails the generation
+                            on_partial(event.partial_image_index, base64.b64decode(event.b64_json))
+                        except Exception:
+                            log.exception("partial image %s could not be stored", event.partial_image_index)
+                    elif event.type == "image_edit.completed":
+                        data, usage = event, getattr(event, "usage", None)
+                if data is None:
+                    raise ProviderError("Provider stream ended without an image")
         except (
             openai.RateLimitError,
             openai.APITimeoutError,
@@ -69,10 +102,9 @@ class OpenAIImageProvider(ImageProvider):
             raise PermanentProviderError(f"{exc.status_code}: {exc.message}") from exc
 
         latency = int((time.perf_counter() - start) * 1000)
-        data = resp.data[0]
         if not getattr(data, "b64_json", None):
             raise ProviderError("Provider returned no image")
-        tokens_in, tokens_out, cost = _cost(req.model, getattr(resp, "usage", None))
+        tokens_in, tokens_out, cost = _cost(req.model, usage)
         return GenerationResult(
             image_png=base64.b64decode(data.b64_json),
             provider=self.name,
@@ -82,6 +114,7 @@ class OpenAIImageProvider(ImageProvider):
             cost_usd=cost,
             latency_ms=latency,
             meta={"revised_prompt": getattr(data, "revised_prompt", None)},
+            first_partial_ms=first_partial_ms,
         )
 
 

@@ -900,6 +900,15 @@ function ResultStep({ starting, startError, shoot, shootError, count, summary, o
   const failed = shoot?.status === "failed";
   const working = !startError && !failed && !shootError && !done;
   const n = shoot?.shots ?? count;
+  // Real elapsed time while the shoot runs (no fake progress): counted from when this screen started waiting
+  const startedAt = useRef(Date.now());
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!working) return;
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [working]);
+  const elapsed = Math.max(0, Math.round((now - startedAt.current) / 1000));
   return (
     <>
       <Heading
@@ -912,13 +921,21 @@ function ResultStep({ starting, startError, shoot, shootError, count, summary, o
 
       {working && (
         <div aria-busy="true" className="grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-4">
-          {Array.from({ length: n }, (_, i) => (
-            <div key={i} className="sk relative aspect-[3/4] rounded-[20px]">
-              <span className="absolute bottom-3 left-3 flex items-center gap-1.5 rounded-full bg-white/90 px-2.5 py-1 text-[11.5px] font-semibold">
-                <Loader2 size={12} className="animate-spin" aria-hidden /> {starting ? "Starting" : `Photo ${i + 1}`}
-              </span>
-            </div>
-          ))}
+          {Array.from({ length: n }, (_, i) => {
+            // An image shows in its slot as soon as the browser can see it: a streamed partial frame while it
+            // renders, then the finished image (demo images carry no position: none until the shoot is done)
+            const im = shoot?.images.find((x) => x.position === i);
+            const busy = !im || im.status === "pending" || im.status === "generating";
+            return (
+              <div key={i} className={cx("relative aspect-[3/4] overflow-hidden rounded-[20px]", !im && "sk")}>
+                {im && <Image src={im.url} alt={`Photo ${i + 1}${busy ? ", still rendering" : ""}`} fill sizes="(max-width: 768px) 50vw, 280px" className="object-cover" />}
+                <span className="absolute bottom-3 left-3 flex items-center gap-1.5 rounded-full bg-white/90 px-2.5 py-1 text-[11.5px] font-semibold">
+                  {busy ? <Loader2 size={12} className="animate-spin" aria-hidden /> : <Check size={12} aria-hidden />}
+                  {starting ? "Starting" : `Photo ${i + 1}${busy ? ` · ${elapsed}s` : " · ready"}`}
+                </span>
+              </div>
+            );
+          })}
         </div>
       )}
 

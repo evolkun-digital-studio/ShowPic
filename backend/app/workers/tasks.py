@@ -50,7 +50,7 @@ def run_shoot(self, shoot_id: str):
         pending = db.scalars(
             select(Output.id).where(Output.shoot_id == sid, Output.status == "pending").order_by(Output.position)
         ).all()
-        priority = (db.scalar(select(Shoot.params).where(Shoot.id == sid)) or {}).get("priority", "realtime")
+        priority = db.scalar(select(Shoot.priority).where(Shoot.id == sid)) or "realtime"
 
     # Per-image checkpoints: images already finished are never regenerated on retry.
     # Images are independent provider calls, so they run in parallel (SHOOT_PARALLEL_IMAGES at a time):
@@ -71,7 +71,8 @@ def run_shoot(self, shoot_id: str):
             pipeline.fail_output(output_id, f"internal error: {type(exc).__name__}: {str(exc)[:200]}")
         return None
 
-    parallel = settings.shoot_parallel_images_batch if priority == "batch" else settings.shoot_parallel_images
+    # realtime: SHOOT_PARALLEL_IMAGES; batch / exports: SHOOT_PARALLEL_IMAGES_BATCH
+    parallel = settings.shoot_parallel_images if priority == "realtime" else settings.shoot_parallel_images_batch
     workers = max(1, min(parallel, len(pending)))
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix=f"shoot-{sid.hex[:8]}") as pool:
         problems = [r for r in pool.map(run_one, pending) if r]

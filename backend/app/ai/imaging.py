@@ -37,6 +37,27 @@ def reencode(data: bytes) -> tuple[bytes, Image.Image]:
     return buf.getvalue(), img
 
 
+PROVIDER_MIME = {"png": "image/png", "jpeg": "image/jpeg", "webp": "image/webp"}
+
+
+def provider_image(data: bytes, max_side: int, fmt: str = "png") -> tuple[bytes, str]:
+    """An input image as sent to the image provider: at most max_side px on its long side, encoded as fmt.
+    A PNG already within max_side is returned unchanged (byte-identical to what was sent before)."""
+    img = Image.open(io.BytesIO(data))
+    if fmt == "png" and img.format == "PNG" and max(img.size) <= max_side:
+        return data, PROVIDER_MIME["png"]
+    img = load(data)
+    img.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    if fmt == "jpeg":
+        img.save(buf, format="JPEG", quality=85, optimize=True)
+    elif fmt == "webp":
+        img.save(buf, format="WEBP", quality=85, method=4)
+    else:
+        img.save(buf, format="PNG")
+    return buf.getvalue(), PROVIDER_MIME[fmt]
+
+
 def to_png(img: Image.Image) -> bytes:
     buf = io.BytesIO()
     img.save(buf, format="PNG")

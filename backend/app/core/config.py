@@ -45,7 +45,19 @@ class Settings(BaseSettings):
     image_size: str = "1024x1536"
     image_quality: str = "high"  # the "final" route (every preset today)
     image_quality_preview: str = "medium"  # the "preview" route (no preset routes there yet: image_model_preview)
+    image_quality_batch: str = "high"  # final route, shoots with priority batch / exports
     provider_timeout_seconds: int = 300
+    # What is sent to the provider (images.edit). The defaults are exactly what was sent before 2026-12-23: PNG at up
+    # to 2048 px and up to 3 brand-model photos. Smaller / JPEG references are a candidate, not a default: change them
+    # only with scripts/bench_generation.py's latency and QA-score numbers side by side. PNG at or below the cap is
+    # sent byte-for-byte as before.
+    provider_product_max_side: int = Field(2048, ge=512, le=2048)
+    provider_input_max_side: int = Field(2048, ge=512, le=2048)  # brand-model photos and the style reference
+    provider_reference_format: Literal["png", "jpeg", "webp"] = "png"  # the product photo is always PNG
+    max_brand_model_refs: int = Field(3, ge=1, le=3)
+    # Partial images streamed while the provider renders (images.edit stream=True, 0-3; 0 = no streaming). Each
+    # costs ~100 extra output tokens; the final image is unchanged. Off until one real call has been verified.
+    provider_partial_images: int = Field(0, ge=0, le=3)
 
     # Fixed workspace that owns the curated house models (created by migration 0005). Its uploads live under
     # ws/<this id>/... like any workspace, so storage keys and the brand_models FK stay valid.

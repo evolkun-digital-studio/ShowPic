@@ -161,9 +161,10 @@ function fromLive(s: Shoot, apparel: { name: string; url: string | null; categor
     status: s.status,
     shots: s.num_images,
     images: s.outputs
-      // Finished images, plus images being regenerated (or whose regeneration failed): a redo regenerates the same
-      // output in place, so it keeps showing its previous image until the new one is ready.
-      .filter((o) => o.image_url && (o.status === "ready" || o.status === "needs_review" || o.redo_count > 0))
+      // Every image the browser can show: finished ones, ones being generated that already have a streamed partial
+      // frame (status generating), and ones being regenerated or whose regeneration failed (a redo regenerates the
+      // same output in place, so it keeps its previous image until the new one is ready). Failed first tries: none.
+      .filter((o) => o.image_url && (o.status !== "failed" || o.redo_count > 0))
       .map((o, i) => ({
         id: o.id,
         url: o.image_url!,

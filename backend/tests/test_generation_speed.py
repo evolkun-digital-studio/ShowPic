@@ -115,8 +115,8 @@ def test_parallel_images_per_priority(monkeypatch):
     monkeypatch.setattr(tasks.pipeline, "finish_shoot", lambda sid: "done")
 
     class Db:
-        def __init__(self, params):
-            self.params = params
+        def __init__(self, priority):
+            self.priority = priority
 
         def __enter__(self):
             return self
@@ -128,10 +128,11 @@ def test_parallel_images_per_priority(monkeypatch):
             return type("R", (), {"all": lambda _: [uuid.uuid4() for _ in range(8)]})()
 
         def scalar(self, q):
-            return self.params
+            return self.priority
 
-    for params, expected in (({"priority": "batch"}, 6), ({"priority": "realtime"}, 3), ({}, 3)):
-        monkeypatch.setattr(tasks, "sync_session", lambda p=params: Db(p))
+    # the Shoot.priority column (realtime / batch / exports), not shoot.params
+    for priority, expected in (("batch", 6), ("exports", 6), ("realtime", 3), (None, 3)):
+        monkeypatch.setattr(tasks, "sync_session", lambda p=priority: Db(p))
         tasks.run_shoot.run(str(uuid.uuid4()))
         assert seen[-1] == expected
 
@@ -186,3 +187,182 @@ def test_preview_route_uses_preview_quality(monkeypatch):
         shoot = SimpleNamespace(preset_snapshot={"model_route": route_name} if route_name else {})
         pipeline._generate_with_fallback(shoot, GenerationRequest(prompt="p", Apparel_png=b"", quality="high"))
         assert seen[-1] == (route_name or "final", expected)
+
+
+# ---------------------------------------------------------------- what is sent to the provider
+
+
+def png_of(size, colour=(30, 60, 200)) -> bytes:
+    buf = __import__("io").BytesIO()
+    Image.new("RGB", size, colour).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def test_provider_image_passes_small_png_through_and_converts_the_rest():
+    small = png_of((800, 1000))
+    assert imaging.provider_image(small, 2048, "png") == (small, "image/png")  # byte-identical: the old behaviour
+    data, mime = imaging.provider_image(png_of((1600, 2000)), 1024, "jpeg")
+    with Image.open(__import__("io").BytesIO(data)) as img:
+        assert (mime, img.format, max(img.size)) == ("image/jpeg", "JPEG", 1024)
+    data, mime = imaging.provider_image(png_of((1600, 2000)), 1536, "webp")
+    with Image.open(__import__("io").BytesIO(data)) as img:
+        assert (mime, img.format, max(img.size)) == ("image/webp", "WEBP", 1536)
+
+
+def test_brand_model_refs_setting(monkeypatch):
+    monkeypatch.setattr(settings, "max_brand_model_refs", 2)
+    pngs, labels = pipeline.provider_inputs([b"a", b"b", b"c"], None)
+    assert pngs == [b"a", b"b"] and labels.count(pipeline.prompts.BRAND_MODEL) == 2
+
+
+def test_quality_per_priority(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(settings, "image_quality", "high")
+    monkeypatch.setattr(settings, "image_quality_batch", "medium")
+    assert pipeline.quality_for(SimpleNamespace(priority="realtime")) == "high"
+    assert pipeline.quality_for(SimpleNamespace(priority="exports")) == "medium"
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_inputs_sent_at_the_configured_size_and_format(client, provider_spy, monkeypatch):
+    h = await signup(client, f"inputs-{uuid.uuid4().hex[:6]}@example.com")
+    g = await ready_Apparel(client, h)
+    presets = {p["slug"]: p for p in (await client.get("/v1/presets", headers=h)).json()}
+
+    # defaults: PNG, nothing re-encoded (every reference within 2048 px is sent as stored)
+    s = await one_image_shoot(client, h, g, presets, f"in-a-{uuid.uuid4().hex[:6]}")
+    req = provider_spy[-1]
+    assert req.reference_mimes and set(req.reference_mimes) == {"image/png"}
+    with sync_session() as db:
+        t = db.scalar(select(OutputAttempt.timings).where(OutputAttempt.output_id == uuid.UUID(s["outputs"][0]["id"])))
+    assert t["input_bytes"] == len(req.Apparel_png) + sum(map(len, req.reference_pngs))
+    assert t["input_image_count"] == 1 + len(req.reference_pngs) == len(t["input_image_sizes"])
+    assert isinstance(t["input_prep_ms"], int) and t["partials"] == 0 and t["first_visible_ms"] == t["total_ms"]
+
+    monkeypatch.setattr(settings, "provider_reference_format", "jpeg")
+    monkeypatch.setattr(settings, "provider_input_max_side", 512)
+    monkeypatch.setattr(settings, "provider_product_max_side", 768)
+    s = await one_image_shoot(client, h, g, presets, f"in-b-{uuid.uuid4().hex[:6]}")
+    req = provider_spy[-1]
+    assert set(req.reference_mimes) == {"image/jpeg"}
+    with Image.open(__import__("io").BytesIO(req.Apparel_png)) as product:
+        assert product.format == "PNG" and max(product.size) <= 768
+    for ref in req.reference_pngs:
+        with Image.open(__import__("io").BytesIO(ref)) as img:
+            assert img.format == "JPEG" and max(img.size) <= 512
+    with sync_session() as db:
+        meta = db.scalar(select(Output.generation_meta).where(Output.id == uuid.UUID(s["outputs"][0]["id"])))
+    assert all(max(wh) <= 768 for wh in meta["input_image_sizes"])  # the sizes actually sent
+
+
+# ---------------------------------------------------------------- streamed partial frames
+
+
+def watch_partials(monkeypatch):
+    """Record (partial index, the output's preview_key at that moment) for every partial event."""
+    seen = []
+    real = pipeline.emit
+
+    def spy(shoot_id, **event):
+        if "partial" in event:
+            with sync_session() as db:
+                seen.append(
+                    (
+                        event["partial"],
+                        db.scalar(select(Output.preview_key).where(Output.id == uuid.UUID(event["output_id"]))),
+                    )
+                )
+        real(shoot_id, **event)
+
+    monkeypatch.setattr(pipeline, "emit", spy)
+    return seen
+
+
+def gone(key: str) -> bool:
+    try:
+        storage.get_bytes(key)
+    except Exception:
+        return True
+    return False
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_partials_show_while_rendering_and_are_replaced(client, monkeypatch):
+    monkeypatch.setattr(settings, "provider_partial_images", 2)
+    fixed_scores(monkeypatch, 0.9)  # one try (a retry streams its own partials too)
+    seen = watch_partials(monkeypatch)
+    h = await signup(client, f"stream-{uuid.uuid4().hex[:6]}@example.com")
+    g = await ready_Apparel(client, h)
+    presets = {p["slug"]: p for p in (await client.get("/v1/presets", headers=h)).json()}
+    s = await one_image_shoot(client, h, g, presets, f"st-{uuid.uuid4().hex[:6]}")
+    assert [i for i, _ in seen] == [0, 1] and all(k and "/previews/" in k for _, k in seen)
+    with sync_session() as db:
+        out = db.get(Output, uuid.UUID(s["outputs"][0]["id"]))
+        t = db.scalar(select(OutputAttempt.timings).where(OutputAttempt.output_id == out.id))
+    assert out.status in ("ready", "needs_review") and out.preview_key not in {k for _, k in seen}
+    assert all(gone(k) for _, k in seen)  # the frames are deleted once the finished preview replaced them
+    assert t["partials"] == 2 and t["first_visible_ms"] <= t["total_ms"]
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_failed_try_never_leaves_a_partial_frame(client, monkeypatch):
+    monkeypatch.setattr(settings, "provider_partial_images", 1)
+    seen = watch_partials(monkeypatch)
+
+    def broken(*a, **k):
+        raise RuntimeError("qa crashed")
+
+    monkeypatch.setattr(qa, "score", broken)
+    h = await signup(client, f"streamfail-{uuid.uuid4().hex[:6]}@example.com")
+    g = await ready_Apparel(client, h)
+    presets = {p["slug"]: p for p in (await client.get("/v1/presets", headers=h)).json()}
+    s = await one_image_shoot(client, h, g, presets, f"sf-{uuid.uuid4().hex[:6]}")
+    with sync_session() as db:
+        out = db.get(Output, uuid.UUID(s["outputs"][0]["id"]))
+    assert seen and out.status == "failed" and out.preview_key is None  # back to what it had: nothing
+    assert all(gone(k) for _, k in seen)
+
+
+def test_openai_stream_parsing(monkeypatch):
+    """images.edit(stream=True): partial frames go to on_partial in order, the completed event is the image,
+    file names and mime types agree."""
+    import base64
+    from types import SimpleNamespace
+
+    from app.ai.providers.base import GenerationRequest
+    from app.ai.providers.openai_provider import OpenAIImageProvider
+
+    final, frame = png_of((64, 96)), png_of((32, 48), (200, 0, 0))
+    usage = SimpleNamespace(input_tokens=3000, output_tokens=1500,
+                            input_tokens_details=SimpleNamespace(text_tokens=1000, image_tokens=2000))  # fmt: skip
+    calls = []
+
+    def edit(**kw):
+        calls.append(kw)
+        if not kw.get("stream"):
+            return SimpleNamespace(data=[SimpleNamespace(b64_json=base64.b64encode(final).decode())], usage=usage)
+        b64 = base64.b64encode(frame).decode()
+        return iter([
+            SimpleNamespace(type="image_edit.partial_image", partial_image_index=0, b64_json=b64),
+            SimpleNamespace(type="image_edit.partial_image", partial_image_index=1, b64_json=b64),
+            SimpleNamespace(type="image_edit.completed", b64_json=base64.b64encode(final).decode(), usage=usage),
+        ])  # fmt: skip
+
+    provider = OpenAIImageProvider.__new__(OpenAIImageProvider)
+    provider.client = SimpleNamespace(images=SimpleNamespace(edit=edit))
+    req = GenerationRequest(prompt="p", Apparel_png=b"P", reference_pngs=[b"A", b"B"],
+                            reference_mimes=["image/jpeg", "image/webp"], model="m", partial_images=2)  # fmt: skip
+    got = []
+    result = provider.generate_stream(req, lambda i, png: got.append((i, png)))
+    assert [i for i, _ in got] == [0, 1] and got[0][1] == frame and result.image_png == final
+    assert result.first_partial_ms is not None and result.tokens_in == 3000 and result.cost_usd > 0
+    assert calls[-1]["stream"] is True and calls[-1]["partial_images"] == 2
+    assert [(n, m) for n, _, m in calls[-1]["image"]] == [
+        ("Apparel.png", "image/png"),
+        ("reference-0.jpg", "image/jpeg"),
+        ("reference-1.webp", "image/webp"),
+    ]
+    # no partials requested: the plain (non-streaming) call, exactly as before
+    result = provider.generate_stream(GenerationRequest(prompt="p", Apparel_png=b"P", model="m"), lambda *a: None)
+    assert "stream" not in calls[-1] and result.image_png == final and result.first_partial_ms is None

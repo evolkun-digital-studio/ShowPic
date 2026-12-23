@@ -9,13 +9,27 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 from app.ai import imaging
-from app.ai.providers.base import GenerationRequest, GenerationResult, ImageProvider
+from app.ai.providers.base import GenerationRequest, GenerationResult, ImageProvider, OnPartial
 
 BACKDROPS = {"studio": (236, 234, 230), "lifestyle": (205, 214, 200), "flatlay": (245, 240, 232)}
 
 
 class MockProvider(ImageProvider):
     name = "mock"
+
+    def generate_stream(self, req: GenerationRequest, on_partial: OnPartial) -> GenerationResult:
+        """Streams req.partial_images blurred, smaller frames of the final image (like a render resolving)."""
+        start = time.perf_counter()
+        result = self.generate(req)
+        if req.partial_images > 0:
+            final = imaging.load(result.image_png)
+            for i in range(req.partial_images):
+                blur = 12 * (req.partial_images - i)
+                frame = final.reduce(2).filter(ImageFilter.GaussianBlur(blur))
+                if result.first_partial_ms is None:
+                    result.first_partial_ms = int((time.perf_counter() - start) * 1000)
+                on_partial(i, imaging.to_png(frame))
+        return result
 
     def generate(self, req: GenerationRequest) -> GenerationResult:
         start = time.perf_counter()
