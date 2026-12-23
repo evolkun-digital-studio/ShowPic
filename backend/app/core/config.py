@@ -49,8 +49,8 @@ class Settings(BaseSettings):
     provider_timeout_seconds: int = 300
     # What is sent to the provider (images.edit). The defaults are exactly what was sent before 2026-12-23: PNG at up
     # to 2048 px and up to 3 brand-model photos. Smaller / JPEG references are a candidate, not a default: change them
-    # only with scripts/bench_generation.py's latency and QA-score numbers side by side. PNG at or below the cap is
-    # sent byte-for-byte as before.
+    # only with measured latency and QA-score numbers side by side (output_attempts.timings records input_bytes).
+    # PNG at or below the cap is sent byte-for-byte as before.
     provider_product_max_side: int = Field(2048, ge=512, le=2048)
     provider_input_max_side: int = Field(2048, ge=512, le=2048)  # brand-model photos and the style reference
     provider_reference_format: Literal["png", "jpeg", "webp"] = "png"  # the product photo is always PNG
