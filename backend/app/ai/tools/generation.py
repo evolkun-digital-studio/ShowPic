@@ -181,3 +181,82 @@ class Flatlay(GarmentTool):
             f"Overhead product flat lay on {p.surface}, {p.arrangement}, props: {props}, "
             f"shadow: {p.shadow}. Ignore human directions."
         )
+
+
+class ScenarioShoot(GarmentTool):
+    """Garment on a model, staged like one photo from our own tagged model library (see modules/scenarios).
+
+    The reference is picked per image inside the worker (prepare), so each image in a shoot and every redo can
+    use a different library photo that still fits the chosen gender, scenario and options."""
+
+    name, label = "scenario_shoot", "Scenario shoot"
+    preserve = "Exact garment: colour, pattern, print, logos, fabric, construction and fit."
+    model_ref = None  # ModelReference chosen by prepare()
+    extra_meta: dict = {}
+
+    class Params(Params):
+        gender: Literal["male", "female"]
+        scenario_slug: str = Field(min_length=1, max_length=50)
+        time_of_day: Literal["day", "golden_hour_sunset", "night", "studio_light"] | None = None
+        camera_angle: Literal["front", "three_quarter", "side", "back", "low_angle", "high_angle"] | None = None
+        framing: Literal["full_body", "three_quarter_body", "half_body", "close_up"] | None = None
+        article_type: str | None = Field(None, min_length=2, max_length=60)
+
+    def prepare(self, db, shoot, output):
+        from app.core import storage
+        from app.modules.scenarios.service import pick_for_output
+
+        p = self.Params.model_validate(shoot.params)
+        self.model_ref, applied = pick_for_output(db, shoot, output, p)
+        self.refs = [storage.get_bytes(self.model_ref.storage_key), *self.refs]
+        tried = [*(output.generation_meta or {}).get("references_tried", []), str(self.model_ref.id)]
+        self.extra_meta = {
+            "model_reference": {
+                "id": str(self.model_ref.id),
+                "file": self.model_ref.file_path,
+                "applied_filters": applied,
+            },
+            "references_tried": tried,
+        }
+
+    def instruction(self, shoot, p):
+        r, txt = self.model_ref, prompts_text
+        framing = txt(p.framing or r.framing).capitalize()
+        angle = txt(p.camera_angle or r.camera_angle)
+        light = r.lighting
+        if p.time_of_day:
+            light = TIME_LIGHT[p.time_of_day] + (f" ({r.lighting})" if p.time_of_day == r.time_of_day else "")
+        # Options the user chose that this reference does not have (filters were relaxed): the text wins
+        overrides = [
+            label
+            for label, chosen, has in (
+                ("framing", p.framing, r.framing),
+                ("camera angle", p.camera_angle, r.camera_angle),
+                ("time of day and light", p.time_of_day, r.time_of_day),
+            )
+            if chosen and chosen != has
+        ]
+        article = p.article_type or self.category or "garment"
+        return (
+            f"{framing} {angle} angle photo of a {p.gender} model wearing the uploaded {txt(article)} from image 1, "
+            f"{r.pose}, {light}, location: {txt(r.setting)}, background: {r.background}, mood: {r.mood}, "
+            "photorealistic fashion editorial.\n"
+            "Image 2 is the scene reference from our model library: match its pose, camera angle, framing, "
+            "location, background and lighting"
+            + (f", except use the {', '.join(overrides)} described above" if overrides else "")
+            + ". Do not copy the clothing from image 2: the model wears only the garment from image 1, "
+            "with exactly the same colour, pattern, logo, fabric and fit."
+        )
+
+
+TIME_LIGHT = {
+    "day": "bright natural daylight",
+    "golden_hour_sunset": "warm golden-hour sunset light",
+    "night": "night-time light from street lamps and city lights",
+    "studio_light": "clean, even studio lighting",
+}
+
+
+def prompts_text(value: str) -> str:
+    return {"three_quarter": "three-quarter", "three_quarter_body": "three-quarter body", "full_body": "full-body",
+            "half_body": "half-body", "close_up": "close-up"}.get(value, value.replace("_", " "))

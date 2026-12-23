@@ -119,5 +119,7 @@ def moderate_text(text: str) -> dict:
         openai.InternalServerError,
     ) as exc:
         raise ProviderError(str(exc)) from exc
+    except openai.APIStatusError as exc:  # 401 expired/invalid key, 400...: retrying will not help
+        raise PermanentProviderError(f"{exc.status_code}: {exc.message}") from exc
     r = res.results[0]
     return {"flagged": bool(r.flagged), "categories": [k for k, v in r.categories.model_dump().items() if v]}

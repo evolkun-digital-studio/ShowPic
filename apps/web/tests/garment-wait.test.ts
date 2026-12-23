@@ -17,6 +17,7 @@ describe("garment analysis wait", () => {
 
   it("separates 'analysis could not finish' (retryable) from photo rejections", () => {
     assert.equal(classifyGarment({ status: "rejected", issues: ["analysis_failed"] })?.status, "analysis_failed");
+    assert.equal(classifyGarment({ status: "rejected", issues: ["analysis_unavailable"] })?.status, "analysis_failed");
     assert.equal(classifyGarment({ status: "rejected", issues: ["too_small"] })?.status, "rejected");
     assert.equal(classifyGarment({ status: "analysing" }), null);
   });

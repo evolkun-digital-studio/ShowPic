@@ -93,6 +93,8 @@ export type Output = {
   redo_count: number;
   redos_left: number;
   recommended: boolean;
+  /** Scenario shoot only: the library photo used and the filters it matched. */
+  scenario_reference?: { id: string; file: string; applied_filters: Record<string, string> } | null;
   clean_status: CleanStatus;
   download_url: string | null;
 };
@@ -193,11 +195,31 @@ async function request<T>(path: string, init: RequestInit & { idempotencyKey?: s
 const post = <T>(path: string, data?: unknown, opts: { idempotencyKey?: string } = {}) =>
   request<T>(path, { method: "POST", body: data === undefined ? undefined : JSON.stringify(data), ...opts });
 
+export type MlConsent = {
+  ml_consent: boolean;
+  ml_consent_at: string | null;
+  consent_policy_version: string | null;
+  current_policy_version: string;
+};
+
 export type ToolSpec = {
   name: string; label: string; credits_per_image: number; max_images: number;
   needs_garment: boolean; needs_source_photo: boolean; accepts_garment: boolean;
   params: { properties: Record<string, {enum?: string[]; anyOf?: {enum?:string[]}[]}> };
 };
+export type LibraryGender = { gender: string; label: string; cover_url: string | null; count: number };
+export type LibraryScenario = {
+  slug: string; title: string; description: string; cover_url: string | null; count: number; surprise: boolean;
+};
+export type LibraryOption = { value: string; label: string; count: number };
+export type ScenarioOptions = {
+  count: number; time_of_day: LibraryOption[]; camera_angle: LibraryOption[]; framing: LibraryOption[];
+};
+export type PhotoshootIn = {
+  article_image_id: string; article_type?: string | null; gender: string; scenario_slug: string;
+  time_of_day?: string | null; camera_angle?: string | null; framing?: string | null; num_images: number;
+};
+
 export type Job = {
   garment_id?: string; source_output_id?: string; source_keys?: string[];
   num_images: number; params: Record<string, unknown>;
@@ -207,12 +229,21 @@ export const api = {
   tools: () => request<ToolSpec[]>("/v1/tools"),
   toolHistory: (name:string,cursor?:string) => request<{items:Shoot[];next_cursor:string|null}>(
     "/v1/tools/"+name+"/jobs"+(cursor?"?cursor="+cursor:"")),
+  libraryGenders: () => request<LibraryGender[]>("/v1/models/genders"),
+  scenarios: (gender: string) => request<LibraryScenario[]>(`/v1/scenarios?gender=${encodeURIComponent(gender)}`),
+  scenarioOptions: (slug: string, gender: string) =>
+    request<ScenarioOptions>(`/v1/scenarios/${encodeURIComponent(slug)}/options?gender=${encodeURIComponent(gender)}`),
+  generatePhotoshoot: (body: PhotoshootIn, idempotencyKey: string) =>
+    post<Shoot>("/v1/generate/photoshoot", body, { idempotencyKey }),
   runTool: (name:string, body:Job, idempotencyKey:string) =>
     post<Shoot>("/v1/tools/"+name+"/jobs",body,{idempotencyKey}),
   signup: (d: { email: string; password: string; name?: string; brand_name: string }) =>
     post<{ access_token: string }>("/v1/auth/signup", d),
   login: (d: { email: string; password: string }) => post<{ access_token: string }>("/v1/auth/login", d),
   me: () => request<Me>("/v1/auth/me"),
+  mlConsent: () => request<MlConsent>("/v1/workspace/ml-consent"),
+  setMlConsent: (ml_consent: boolean) =>
+    request<MlConsent>("/v1/workspace/ml-consent", { method: "PATCH", body: JSON.stringify({ ml_consent }) }),
 
   credits: () => request<Credits>("/v1/credits"),
   devGrant: (amount: number) => post<Credits>("/v1/credits/dev-grant", { amount }),

@@ -1,7 +1,7 @@
 # Phase 1 — reliability, lineage, performance and scale guards
 
 Scope: make the existing GPT image pipeline measurable, reliable and ready for later ML experiments. No model was
-replaced and no ML model (SigLIP, DINO, SAM, …) was added. Migration: `0009_phase1_reliability`.
+replaced and no ML model (SigLIP, DINO, SAM, …) was added. Migrations: `0014_phase1_reliability` and `0015_garment_analysis_lifecycle` (written as 0009/0010 on ref/newidea, renumbered after the feat/ui merge, whose dataset/model-library chain owns 0009–0013).
 
 ## 1. Lineage (`generation_attempts`)
 

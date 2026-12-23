@@ -1,20 +1,25 @@
 """Garment analysis lifecycle: dispatch count + heartbeat so stale analysis can be recovered or failed.
 
-Revision ID: 0010
-Revises: 0009
+Revision ID: 0015
+Revises: 0014
+
+Originally revision 0010 on ref/newidea; renumbered after the feat/ui merge. Skipped when already applied under
+the old id.
 """
 
 import sqlalchemy as sa
 
 from alembic import op
 
-revision = "0010"
-down_revision = "0009"
+revision = "0015"
+down_revision = "0014"
 branch_labels = None
 depends_on = None
 
 
 def upgrade():
+    if any(c["name"] == "analysis_attempts" for c in sa.inspect(op.get_bind()).get_columns("garments")):
+        return
     # analysis_attempts: how many times analysis was dispatched (create/re-check = 1, each sweeper re-dispatch + 1).
     # analysis_heartbeat_at: last dispatch or worker start. NULL on rows from before this migration: the sweeper then
     # falls back to created_at, so a garment stuck before the upgrade is recovered too.

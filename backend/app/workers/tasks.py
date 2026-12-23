@@ -19,8 +19,7 @@ log = logging.getLogger("tasks")
 MAX_RETRIES = 3
 
 
-@app.task(name="garments.analyse", bind=True, max_retries=MAX_RETRIES)
-def analyse_Apparel(self, garment_id: str):
+def _analyse_garment(task, garment_id: str) -> str:
     """Always ends in a terminal garment state: ready/rejected from the analysis, or rejected+analysis_failed once
     temporary errors exhausted their retries or anything unexpected happened (see workers/garment_analysis.py)."""
     from app.workers import garment_analysis
@@ -31,15 +30,26 @@ def analyse_Apparel(self, garment_id: str):
     try:
         pipeline.analyse_Apparel(gid)
     except ProviderError as exc:
-        if self.request.retries < MAX_RETRIES:
-            raise self.retry(exc=exc, countdown=2**self.request.retries * 5) from exc
+        if task.request.retries < MAX_RETRIES:
+            raise task.retry(exc=exc, countdown=2**task.request.retries * 5) from exc
         garment_analysis.mark_failed(gid, garment_analysis.failure_code(exc))
         return "failed"
-    except Exception as exc:
+    except Exception as exc:  # incl. PermanentProviderError (expired key, bad request): retrying will not help
         log.exception("garment %s analysis crashed", gid)
         garment_analysis.mark_failed(gid, garment_analysis.failure_code(exc))
         return "failed"
     return "analysed"
+
+
+@app.task(name="garments.analyse", bind=True, max_retries=MAX_RETRIES)
+def analyse_Apparel(self, garment_id: str):
+    return _analyse_garment(self, garment_id)
+
+
+@app.task(name="Apparels.analyse", bind=True, max_retries=MAX_RETRIES)
+def analyse_Apparel_legacy(self, Apparel_id: str):
+    """Name used by older builds: messages already queued under it run the same lifecycle."""
+    return _analyse_garment(self, Apparel_id)
 
 
 @app.task(name="shoots.run", bind=True, max_retries=MAX_RETRIES)

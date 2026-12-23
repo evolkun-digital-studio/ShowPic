@@ -1,20 +1,33 @@
 """Phase 1 lineage, outbox, leases, artifacts, uploads and per-output credit reservations.
 
-Revision ID: 0009
-Revises: 0008
+Revision ID: 0014
+Revises: 0013
+
+Originally written as revision 0009 on ref/newidea while feat/ui used 0009-0013 for the dataset/model-library work.
+Renumbered after both chains merged. A database that already ran it under the old id (same objects, old number)
+is detected and skipped: see _already_applied().
 """
 
 from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
-revision = "0009"
-down_revision = "0008"
+revision = "0014"
+down_revision = "0013"
 branch_labels = None
 depends_on = None
 
 
+def _already_applied() -> bool:
+    insp = sa.inspect(op.get_bind())
+    return "job_outbox" in insp.get_table_names() and any(
+        c["name"] == "performance" for c in insp.get_columns("shoots")
+    )
+
+
 def upgrade():
+    if _already_applied():
+        return
     op.add_column("shoots", sa.Column("trace_id", postgresql.UUID(as_uuid=True), nullable=True))
     op.execute("UPDATE shoots SET trace_id = gen_random_uuid() WHERE trace_id IS NULL")
     op.alter_column("shoots", "trace_id", nullable=False)

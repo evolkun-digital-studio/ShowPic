@@ -19,7 +19,7 @@ export default function Dashboard() {
         title="Shoots"
         subtitle="Every shoot, newest first."
         action={
-          <Link href="/shoot">
+          <Link href="/model-shoot/scenario-shoot">
             <Button>New shoot</Button>
           </Link>
         }

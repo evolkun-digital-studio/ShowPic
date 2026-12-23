@@ -14,13 +14,13 @@ from decimal import Decimal
 from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 
-from app.ai import imaging, prompts, qa, style_library
+from app.ai import fingerprint, imaging, prompts, qa, style_library
 from app.ai.providers.base import GenerationRequest, PermanentProviderError, ProviderError
 from app.ai.router import route
 from app.core import storage
 from app.core.config import settings
 from app.core.redis import publish_shoot_event
-from app.db.models import Apparel, BrandModel, GenerationAttempt, Output, ProviderCall, Shoot
+from app.db.models import Apparel, BrandModel, GenerationAttempt, Output, OutputAttempt, ProviderCall, Shoot
 from app.db.session import sync_session
 from app.modules.credits import ledger
 from app.workers import artifacts, previews
@@ -484,6 +484,33 @@ def choose_style(shoot: Shoot, output: Output, preset: dict, garment_meta: dict 
     )
 
 
+def record_attempt(db: Session, output_id: uuid.UUID, *, redo_count: int, redo_reasons: list, **fields) -> None:
+    """Append this generation to output_attempts (dataset history; generation_attempts is per provider call). The
+    attempt it replaces (if any) becomes 'replaced_by_redo' with the reason of the latest redo. Call inside the
+    transaction that wrote outputs.image_key: that UPDATE holds the output's row lock, so numbers cannot race."""
+    last = redo_reasons[-1] if redo_count and redo_reasons else None
+    reason = last.get("reason") if isinstance(last, dict) else None
+    db.execute(
+        update(OutputAttempt)
+        .where(OutputAttempt.output_id == output_id, OutputAttempt.outcome == "current")
+        .values(outcome="replaced_by_redo", redo_reason=reason)
+        .execution_options(synchronize_session=False)
+    )
+    last_no = db.scalar(
+        select(func.coalesce(func.max(OutputAttempt.attempt_no), 0)).where(OutputAttempt.output_id == output_id)
+    )
+    db.add(OutputAttempt(output_id=output_id, attempt_no=last_no + 1, outcome="current", **fields))
+
+
+def _fingerprint(data: bytes) -> tuple[str | None, int | None]:
+    """Dataset dedup hashes. A failure never fails the image (scripts/backfill_image_hashes fills NULLs later)."""
+    try:
+        return fingerprint.fingerprint(data)
+    except Exception:
+        log.exception("image fingerprint failed")
+        return None, None
+
+
 def provider_inputs(brand_model_pngs: list[bytes], style_entry: dict | None):
     """Fixed order after the product: brand model photos, then the style library photo, capped so the product
     plus these is at most MAX_INPUT_IMAGES. Returns (pngs, labels incl. PRODUCT)."""
@@ -502,6 +529,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=No
     """Generate and QA one leased output. Final state is committed only by the current lease owner."""
     task_started = datetime.now(UTC)
     style_entry = None
+    resolved_look = None  # photoshoots: the look used for this image (dataset bias report)
     telemetry = Timings(shoot_id=shoot_id, output_id=output_id, attempt_id=None, garment_id=None)
     telemetry.set("garment_analysis_ms", 0)  # reusable artifact work is outside the per-output critical path
     headers = getattr(request, "headers", None) or {}
@@ -545,6 +573,8 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=No
                 "input_hash": artifacts.digest(engine.png),
                 "preprocessing": artifacts.PREPROCESSING_VERSION,
             }
+            if hasattr(engine, "prepare"):  # tools that choose extra inputs per image (scenario shoot)
+                engine.prepare(db, shoot, output)
             engine.style = None
             if not engine.local and engine.wants_style(params):
                 style_entry = choose_style(shoot, output, {}, None)
@@ -585,6 +615,12 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=No
                 if direction:
                     prompt += "\n" + "\n".join(direction)
                 prompt += "\nPRESERVE: " + registry["ai_model_tryon"].preserve
+            resolved_look = prompts.resolve_look(
+                shoot.look,
+                output.position,
+                brand_model=bm is not None,
+                flat=shoot.preset_snapshot.get("kind") == "flatlay",
+            )
             refs_used = []
             g_json, g_category = apparel.Apparel_json, apparel.category
             g_sig, artifact_versions = Apparel_reference_signature(apparel, Apparel_png)
@@ -682,6 +718,21 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=No
         (score, result, report, seed, qa_retry, selected_attempt_id, attempt_timings, key, selected_upload,
          result_at) = max(candidates, key=lambda x: x[0])  # fmt: skip
         status = qa_status(score)
+        candidate_summaries = [  # every QA try, for the dataset (qa_details.candidate_attempts)
+            {
+                "index": c[4] + 1,
+                "score": c[0],
+                "qa_latency_ms": c[6].get("qa_ms"),
+                "generation_latency_ms": c[1].latency_ms,
+                "provider": c[1].provider,
+                "model": c[1].model,
+                "cost_usd": str(c[1].cost_usd),
+                "mask_source": c[2].get("mask_source"),
+                "mask_coverage": c[2].get("mask_coverage"),
+            }
+            for c in candidates
+        ]
+        hashes = uploads.submit(_fingerprint, result.image_png)  # off the preview path, like the upload
 
         post_started = time.perf_counter()
         shown = previews.build_preview(
@@ -699,6 +750,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=No
         wait_started = time.perf_counter()
         attempt_timings["storage_write_ms"] = attempt_timings.get("storage_write_ms", 0) + selected_upload.result()
         attempt_timings["candidate_upload_wait_ms"] = int((time.perf_counter() - wait_started) * 1000)
+        image_sha256, image_phash = hashes.result()
     finally:
         uploads.shutdown(wait=True)
 
@@ -714,10 +766,18 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=No
             .values(
                 status=status,
                 image_key=key,
+                image_sha256=image_sha256,
+                image_phash=image_phash,
                 preview_key=shown["preview_key"],
                 display_key=None,
                 qa_score=score,
-                qa_details=qa_details(report, attempts=len(candidates)),
+                qa_details=qa_details(
+                    report,
+                    qa_version="colour-palette-v1",
+                    attempts=len(candidates),
+                    selected_attempt=qa_retry + 1,
+                    candidate_attempts=candidate_summaries,
+                ),
                 signature=report.get("signature"),
                 model=result.model,
                 provider=result.provider,
@@ -729,6 +789,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=No
                     "preset_version": shoot.preset_snapshot.get("version"),
                     "prompt_mode": shoot.prompt_mode,
                     "look": shoot.look,
+                    **({"resolved_look": resolved_look} if resolved_look is not None else {}),
                     "references": refs_used,
                     "style_reference": style_entry["id"] if style_entry else None,
                     "input_images": image_labels,
@@ -736,6 +797,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=No
                     "generation_attempt_id": str(selected_attempt_id),
                     "preview": shown["meta"],
                     **clean_meta,
+                    **(getattr(engine, "extra_meta", None) or {}),
                 },
                 cost_usd=Output.cost_usd + total_cost,
                 claim_owner=None,
@@ -744,9 +806,11 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=No
                 lease_expires_at=None,
                 updated_at=func.now(),
             )
+            .returning(Output.redo_count, Output.redo_reasons)
             .execution_options(synchronize_session=False)
         )
-        if res.rowcount == 0:
+        row = res.first()
+        if row is None:
             # Another owner finished (or the lease was reclaimed). Our preview is unreachable; candidates stay as
             # discarded lineage and are removed by the candidate retention sweep.
             try:
@@ -764,6 +828,31 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=No
         attempt_timings["provider_to_preview_ms"] = int((time.perf_counter() - result_at) * 1000)
         attempt_timings["first_preview_ms"] = int((datetime.now(UTC) - task_started).total_seconds() * 1000) + int(
             attempt_timings.get("queue_wait_ms", 0)
+        )
+        # Same transaction as image_key: the dataset attempt history can never disagree with the output
+        record_attempt(
+            db,
+            output_id,
+            redo_count=row.redo_count,
+            redo_reasons=row.redo_reasons,
+            image_key=key,
+            image_sha256=image_sha256,
+            image_phash=image_phash,
+            qa_score=score,
+            qa_details=qa_details(report, attempts=qa_retry + 1),
+            prompt=prompt,
+            prompt_version=prompts.PROMPT_VERSION,
+            seed=provider_seed,
+            model=result.model,
+            provider=result.provider,
+            cost_usd=Decimal(str(result.cost_usd)),
+            timings={
+                "generate_ms": sum(int(c[6].get("provider_generation_ms") or 0) for c in candidates),
+                "provider_latency_ms": getattr(result, "latency_ms", None),
+                "qa_tries": qa_retry + 1,
+                "total_ms": int((datetime.now(UTC) - task_started).total_seconds() * 1000),
+                "generation_attempt_id": str(selected_attempt_id),
+            },
         )
         for candidate in candidates:
             db.execute(
@@ -833,7 +922,11 @@ def rescore_output(output_id: uuid.UUID) -> str | None:
         g_json, g_sig, imaging.load(storage.get_bytes(image_key)), preset_kind=preset_kind, category=g_category
     )
     status = qa_status(report["score"])
-    keep = {k: old_details[k] for k in ("attempts",) if k in old_details}
+    keep = {
+        k: old_details[k]
+        for k in ("attempts", "selected_attempt", "candidate_attempts")
+        if k in old_details
+    }
 
     with sync_session() as db:
         res = db.execute(
@@ -842,7 +935,12 @@ def rescore_output(output_id: uuid.UUID) -> str | None:
             .values(
                 status=status,
                 qa_score=report["score"],
-                qa_details=qa_details(report, **keep, rescored_at=datetime.now(UTC).isoformat()),
+                qa_details=qa_details(
+                    report,
+                    **keep,
+                    qa_version="colour-palette-v1",
+                    rescored_at=datetime.now(UTC).isoformat(),
+                ),
                 signature=report["signature"],
                 updated_at=func.now(),
             )

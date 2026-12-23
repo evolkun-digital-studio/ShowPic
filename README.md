@@ -52,6 +52,43 @@ Images are stored in the configured S3-compatible bucket under `site/homepage/he
 To use real image generation, put your key in `.env` (`OPENAI_API_KEY=...`) and restart `api` and `worker`.
 Model names, size and quality are set in `.env`; verify prices in `backend/app/ai/providers/openai_provider.py`.
 
+### Model library (Scenario shoot)
+
+The **Scenario shoot** tool (`/model-shoot/scenario-shoot`) dresses a model in the uploaded garment and stages the
+photo like one of our own reference photos: same location, background, camera angle, framing, pose and light.
+Genders, scenarios and refine chips all come from the tagged library, so add photos to change what users see.
+
+**Add model images and re-index**
+
+1. Put the photos (jpg, jpeg, png or webp) in `backend/assets/models/` (subfolders are fine), or point
+   `MODEL_LIBRARY_DIR` at another folder.
+2. Make sure `OPENAI_API_KEY` is set; `VISION_MODEL` (default `gpt-4.1-mini`) tags each photo.
+3. Run the indexer:
+
+   ```bash
+   docker compose run --rm -v ./backend/assets:/app/assets -v ./backend/scripts:/app/scripts api \
+     python scripts/index_model_library.py
+   # or on the host, from backend/:  python scripts/index_model_library.py
+   ```
+
+The script is incremental: photos it has already tagged (same file hash) are kept, new or changed photos are
+tagged, and photos deleted from the folder are removed. A tag that fails validation is retried once, and the
+photo is skipped and logged if it still fails. The script then rebuilds the 10 scenarios (studio, plain,
+outdoor-daylight, street, staircase, terrace, indoor, golden-hour, night, random). It writes a backup to
+`<library>/model_library.json` and prints a table of photo counts by gender, scenario, time of day and angle.
+
+- `--force` re-tags every photo (for example after changing `VISION_MODEL`).
+- `--from-json path/to/model_library.json` restores tags from a backup without calling the vision model.
+- A scenario is shown for a gender only when it has at least one photo of that gender. Scenario rules live in
+  `backend/app/modules/scenarios/library.py`.
+
+API (behind the `/api` proxy): `GET /v1/models/genders`, `GET /v1/scenarios?gender=`,
+`GET /v1/scenarios/{slug}/options?gender=` and `POST /v1/generate/photoshoot` (send an `Idempotency-Key` header).
+For each image, the worker picks a reference that matches the gender and scenario plus any options given. When
+nothing matches, it drops options in this order: framing, then angle, then time of day. The highest
+`quality_score` wins, and ties are broken at random. **Redo** picks a different photo with the same filters when
+one exists. Each output's `scenario_reference` shows the photo used.
+
 ### Optional: run the frontend locally with hot reload
 
 The `api`/`worker`/`beat` containers already mount `backend/app`, so **backend** code changes reload
@@ -125,6 +162,30 @@ pip install --no-deps -r requirements-nodeps.txt   # invisible-watermark (its me
 S3_ENDPOINT_INTERNAL=http://localhost:9000 S3_ENDPOINT_PUBLIC=http://localhost:9000 \
 S3_ACCESS_KEY=minioadmin S3_SECRET_KEY=minioadmin pytest
 ```
+
+### Running tests safely
+
+The test session **drops and recreates the `public` schema** of the database it runs against. `tests/conftest.py`
+refuses to start (exit code 2, "Refusing to run tests against a non-test database: ...") unless both `DATABASE_URL`
+and `SYNC_DATABASE_URL` name a database whose name ends in `_test`. Inside the Compose network the services' own
+environment points at the dev database `studio`, so never run plain `docker compose exec api pytest`. Override every
+connection instead (Redis databases 5/6 and the `studio-test` bucket keep test data away from the dev stack too):
+
+```bash
+docker compose up -d db redis minio
+docker compose exec db createdb -U studio studio_test      # once
+docker compose run --rm --no-deps --user root -v ./backend:/app \
+  -e DATABASE_URL=postgresql+asyncpg://studio:studio@db:5432/studio_test \
+  -e SYNC_DATABASE_URL=postgresql+psycopg://studio:studio@db:5432/studio_test \
+  -e REDIS_URL=redis://redis:6379/5 -e BROKER_URL=redis://redis:6379/6 \
+  -e S3_ENDPOINT_INTERNAL=http://minio:9000 -e S3_ENDPOINT_PUBLIC=http://minio:9000 \
+  -e S3_BUCKET=studio-test -e S3_ACCESS_KEY=minioadmin -e S3_SECRET_KEY=minioadmin \
+  -e OPENAI_API_KEY= -e ENVIRONMENT=test \
+  api sh -c "pip install -q -r requirements-dev.txt && pytest -p no:cacheprovider"
+```
+
+`--user root` is only so pip can add the dev requirements to the image's virtualenv inside this throwaway container;
+`-v ./backend:/app` runs the tests and migrations from your working copy.
 
 Covered: ledger maths, insufficient credits, concurrent holds, full shoot flow (upload → analyse → confirm → shoot →
 keep → redo → finish), idempotent replays, workspace isolation, rejected inputs, QA catching a colour error,
