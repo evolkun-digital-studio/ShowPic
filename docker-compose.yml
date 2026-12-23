@@ -6,6 +6,7 @@
 
 x-backend: &backend
   build: ./backend
+  volumes: ["./backend:/app"]
   env_file: .env
   environment:
     DATABASE_URL: postgresql+asyncpg://studio:studio@db:5432/studio
@@ -79,7 +80,6 @@ services:
     <<: *backend
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
     ports: ["8000:8000"]
-    volumes: ["./backend/app:/app/app"]
     depends_on:
       migrate: { condition: service_completed_successfully }
       metadata-cleaner: { condition: service_healthy }
@@ -93,7 +93,6 @@ services:
     <<: *backend
     # threads pool: AI calls are I/O bound, so threads beat prefork processes on memory
     command: celery -A app.workers.celery_app worker -Q realtime,batch,exports,maintenance -P threads -c 8 --loglevel=INFO
-    volumes: ["./backend/app:/app/app"]
     depends_on:
       migrate: { condition: service_completed_successfully }
       metadata-cleaner: { condition: service_healthy }
