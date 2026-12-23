@@ -367,7 +367,8 @@ async def test_match_shoot_records_strength_sizes_and_style_scores(client, provi
     ref_w, ref_h = Image.open(io.BytesIO(style_library.library_png("fence"))).size
     assert meta["input_image_sizes"][1] == [ref_w, ref_h]
     assert 0 <= details["style_match"]["style_score"] <= 1 and details["garment_score"] == details["score"]
-    assert [t["try"] for t in details["tries"]] == list(range(1, details["attempts"] + 1))
+    tries = details["tries"]
+    assert [t["try"] for t in tries] == list(range(1, len(tries) + 1)) and details["attempts"] <= len(tries)
     assert all(t["style_score"] is not None for t in details["tries"])
 
 

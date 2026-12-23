@@ -17,7 +17,9 @@ class GenerationRequest:
     model: str = ""
     size: str = "1024x1536"
     quality: str = "high"  # always explicit, never "auto"
-    seed: int = 0
+    # Per-try random number. Only the mock provider uses it (deterministic test images); OpenAI's images.edit takes no
+    # seed, so real outputs are not reproducible from it. Stored as outputs.attempt_nonce.
+    nonce: int = 0
     preset_kind: str = "studio"
 
 

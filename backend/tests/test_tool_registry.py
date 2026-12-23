@@ -49,7 +49,7 @@ async def test_chain_scope_redo_and_cursor(client):
     output = (await client.get(job_url, headers=owner)).json()["outputs"][0]
     oid = output["id"]
     with sync_session() as db:
-        old_seed = db.get(Output, uuid.UUID(oid)).seed
+        old_nonce = db.get(Output, uuid.UUID(oid)).attempt_nonce
     assert (await start(other, source_output_id=oid)).status_code == 404
     assert (await start(other, source_keys=[key])).status_code == 403
     second = await start(owner, source_output_id=oid)
@@ -62,5 +62,5 @@ async def test_chain_scope_redo_and_cursor(client):
     assert redo.status_code == 200
     with sync_session() as db:
         new = db.get(Output, uuid.UUID(oid))
-        assert new.seed != old_seed and new.model == "enhance_image"
+        assert new.attempt_nonce != old_nonce and new.model == "enhance_image"
     assert (await client.get(job_url, headers=owner)).json()["params"] == first["params"]

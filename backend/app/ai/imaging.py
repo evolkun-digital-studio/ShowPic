@@ -274,6 +274,9 @@ MIN_MASK_COVERAGE = 0.02  # below this the model found no matching clothing: use
 
 _cloth_session = None
 _cloth_lock = threading.Lock()
+# One segmentation at a time per process (settings.qa_segmentation_concurrency): each peaks at ~1.2 GB, and parallel
+# runs contend for the same CPUs (measured 2026-12-23: 2 at once took longer than 2 in a row; 4 at once were OOM-killed)
+_segment_slots = threading.BoundedSemaphore(max(1, settings.qa_segmentation_concurrency))
 
 
 def _cloth_seg_session():
@@ -300,7 +303,9 @@ def output_Apparel_mask(img: Image.Image, category: str | None) -> tuple[np.ndar
     Plain sync code: called from the Celery worker only."""
     region = CATEGORY_REGION.get(category or "other", "upper")
     try:
-        masks = _cloth_seg_session().predict(img.convert("RGB"))
+        session = _cloth_seg_session()
+        with _segment_slots:
+            masks = session.predict(img.convert("RGB"))
         m = masks[CLOTH_MASK_INDEX[region]].resize((256, int(256 * img.height / img.width)))
         mask = np.asarray(m) > 127
         if mask.mean() >= MIN_MASK_COVERAGE:

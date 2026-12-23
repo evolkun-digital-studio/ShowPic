@@ -5,7 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, ImagePlus, Loader2, Plus, RotateCcw, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ImagePlus, Loader2, Plus, RotateCcw, Sparkles, UserRound, X } from "lucide-react";
 import { ACCEPTED_TYPES, CATEGORIES, MAX_UPLOAD_MB } from "@/config/studio";
 import {
   CAMERA_ANGLES, GENDERS, LIGHTS, PHOTO_COUNTS, SCENE_GROUPS, SITUATIONS, TONE_IMAGES, TONES, UPLOAD_EXAMPLES,
@@ -14,7 +14,7 @@ import {
 import {
   confirmApparelDetails, createShoot, getCredits, getShoot, recheckApparel, uploadApparel, waitForApparel,
 } from "@/lib/studio-api";
-import { tokenStore } from "@/lib/api";
+import { api, tokenStore, type LookOption } from "@/lib/api";
 import type { ApparelCategory, ApparelCheck, UploadedApparel } from "@/lib/types";
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
@@ -44,10 +44,10 @@ const EMPTY_DETAILS: Details = { colours: "", material: "", pattern: "", mustKee
 
 /** Photo choice: image fills a soft tile, the label sits under it. Selected = black ring + accent check. */
 function Tile({
-  image, label, selected, onClick, ratio = "4/5", swatch, sub, position = "center 25%", className,
+  image, label, selected, onClick, ratio = "4/5", swatch, sub, position = "center 25%", className, icon,
 }: {
   image: string | null; label: string; selected: boolean; onClick: () => void; ratio?: string;
-  swatch?: string; sub?: string; position?: string; className?: string;
+  swatch?: string; sub?: string; position?: string; className?: string; icon?: React.ReactNode;
 }) {
   return (
     <button type="button" aria-pressed={selected} onClick={onClick} className={cx("group flex flex-col gap-2 text-left", className)}>
@@ -68,7 +68,9 @@ function Tile({
             style={{ objectPosition: position }}
           />
         ) : (
-          <span className="absolute inset-0" style={{ background: swatch ?? "#F3F3F1" }} />
+          <span className="absolute inset-0 flex items-center justify-center text-[#8A8A86]" style={{ background: swatch ?? "#F3F3F1" }}>
+            {icon}
+          </span>
         )}
         {swatch && (
           <span
@@ -88,6 +90,17 @@ function Tile({
         {sub && <span className="mt-0.5 block text-[12px] text-[#8A8A86]">{sub}</span>}
       </span>
     </button>
+  );
+}
+
+/** One look option row (age, body type, hair) from GET /v1/look-options. "any" is shown as "Any". */
+function LookPicker({ title, hint, options, value, onChange }: {
+  title: string; hint?: string; options: LookOption[]; value: string; onChange: (v: string) => void;
+}) {
+  return (
+    <Section title={title} hint={hint}>
+      <Segmented label={title} options={options.map((o) => ({ id: o.value, label: o.label }))} value={value} onChange={onChange} />
+    </Section>
   );
 }
 
@@ -191,6 +204,13 @@ export function ShootFlow() {
   // 3 · model
   const [gender, setGender] = useState<Gender | null>(null);
   const [tone, setTone] = useState<SkinTone | null>(null);
+  const [age, setAge] = useState("any");
+  const [bodyType, setBodyType] = useState("any");
+  const [hair, setHair] = useState("any");
+  const [varyModel, setVaryModel] = useState(false);
+  // Age, body type and hair come from the server, the single source of truth for look options (signed in only;
+  // demo shoots are not generated, so the demo shows just model and skin tone)
+  const lookOptions = useQuery({ queryKey: ["look-options"], queryFn: api.lookOptions, enabled: signedIn, staleTime: Infinity });
 
   // 4 · scene
   const [group, setGroup] = useState<SceneGroup | "all">("all");
@@ -297,7 +317,8 @@ export function ShootFlow() {
     try {
       const { shootId: id } = await createShoot({
         apparelId: apparel.id, apparelUrl: apparel.url, apparelName: apparel.name, category,
-        modelId: "mock-model-1", modelName: `${gender === "woman" ? "Woman" : "Man"} model`,
+        modelId: "mock-model-1", modelName: `${GENDERS.find((g) => g.id === gender)!.label} model`,
+        age, bodyType, hair, varyModel,
         scene: situation.group === "studio" ? "Studio" : "Street", shots: count, tool: "try-on",
         presetSlug: situation.preset, styleId: situation.styleId, gender, skinTone: tone, sceneLabel: situation.label,
         camera: directionUsed ? camera : "auto", light: directionUsed ? light : "auto",
@@ -315,7 +336,8 @@ export function ShootFlow() {
     uploadRun.current++;
     setStep(0); setPreview(null); setApparel(null); setCheck(null); setShootId(null); setStartError(null);
     setDetails(EMPTY_DETAILS); setConfirmed(false); setDetailsError(null);
-    setGender(null); setTone(null); setSituationId(null); setLight("auto"); setCamera("auto"); setOwnDirection(false);
+    setGender(null); setTone(null); setAge("any"); setBodyType("any"); setHair("any"); setVaryModel(false);
+    setSituationId(null); setLight("auto"); setCamera("auto"); setOwnDirection(false);
     window.history.replaceState(null, "", "/shoot");
   }
 
@@ -325,14 +347,18 @@ export function ShootFlow() {
 
   const summary = useMemo(() => {
     const parts: string[] = [];
-    if (gender) parts.push(gender === "woman" ? "Woman" : "Man");
+    if (gender) parts.push(GENDERS.find((g) => g.id === gender)!.label);
     if (tone) parts.push(TONES.find((t) => t.id === tone)!.label);
+    const pick = (field: "age" | "body_type" | "hair", v: string) =>
+      v !== "any" ? lookOptions.data?.[field].find((o) => o.value === v)?.label : undefined;
+    for (const label of [pick("age", age), pick("body_type", bodyType), pick("hair", hair)]) if (label) parts.push(label);
+    if (varyModel) parts.push("Different model per photo");
     if (situation) parts.push(situation.label);
     if (hasReference && !ownDirection) parts.push("Reference light & camera");
     if (directionUsed && light !== "auto") parts.push(LIGHTS.find((l) => l.id === light)!.label);
     if (directionUsed && camera !== "auto") parts.push(CAMERA_ANGLES.find((c) => c.id === camera)!.label);
     return parts.join(" · ");
-  }, [gender, tone, situation, light, camera, hasReference, ownDirection, directionUsed]);
+  }, [gender, tone, age, bodyType, hair, varyModel, lookOptions.data, situation, light, camera, hasReference, ownDirection, directionUsed]);
 
   return (
     <div className="flex min-h-[100dvh] flex-col bg-white font-jakarta text-[#0A0A0A]">
@@ -381,9 +407,18 @@ export function ShootFlow() {
                 <GarmentCard preview={preview} warnings={check.warnings} />
                 <div>
                   <Section title="Model">
-                    <div className="grid max-w-[520px] grid-cols-2 gap-3 md:gap-4">
+                    <div className="grid max-w-[720px] grid-cols-2 gap-3 sm:grid-cols-4 md:gap-4">
                       {GENDERS.map((g) => (
-                        <Tile key={g.id} image={g.image} label={g.label} selected={gender === g.id} onClick={() => setGender(g.id)} ratio="4/5" />
+                        <Tile
+                          key={g.id}
+                          image={g.image}
+                          label={g.label}
+                          sub={g.sub}
+                          icon={g.id === "any" ? <Sparkles size={28} strokeWidth={1.6} /> : <UserRound size={28} strokeWidth={1.6} />}
+                          selected={gender === g.id}
+                          onClick={() => setGender(g.id)}
+                          ratio="4/5"
+                        />
                       ))}
                     </div>
                   </Section>
@@ -392,7 +427,7 @@ export function ShootFlow() {
                       {TONES.map((t) => (
                         <Tile
                           key={t.id}
-                          image={TONE_IMAGES[gender ?? "woman"][t.id]}
+                          image={TONE_IMAGES[gender ?? "woman"]?.[t.id] ?? null}
                           swatch={t.swatch}
                           label={t.label}
                           ratio="3/4"
@@ -403,6 +438,30 @@ export function ShootFlow() {
                       ))}
                     </div>
                   </Section>
+                  {lookOptions.data && (
+                    <>
+                      <LookPicker title="Age" options={lookOptions.data.age} value={age} onChange={setAge} />
+                      <LookPicker title="Body type" options={lookOptions.data.body_type} value={bodyType} onChange={setBodyType} />
+                      <LookPicker
+                        title="Hair"
+                        hint="Head coverings are only used when you choose them"
+                        options={lookOptions.data.hair}
+                        value={hair}
+                        onChange={setHair}
+                      />
+                      <Section title="Variety">
+                        <label className="flex max-w-[620px] cursor-pointer items-start gap-3 rounded-[18px] bg-[#F7F7F5] p-4">
+                          <input type="checkbox" className="mt-1 size-4 accent-[#0A0A0A]" checked={varyModel} onChange={(e) => setVaryModel(e.target.checked)} />
+                          <span className="text-[14px] leading-relaxed">
+                            <span className="font-semibold">A different model in each photo</span>
+                            <span className="block text-[#6B6B67]">
+                              Anything you left on Any (gender, heritage, body type, hair) changes from photo to photo. Your picks above stay fixed.
+                            </span>
+                          </span>
+                        </label>
+                      </Section>
+                    </>
+                  )}
                 </div>
               </div>
             </>

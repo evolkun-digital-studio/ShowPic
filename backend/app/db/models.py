@@ -203,11 +203,13 @@ class Output(Base):
     qa_score: Mapped[float | None] = mapped_column(Numeric(5, 4))
     qa_details: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
     signature: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIM))
-    # Reproducibility: exact model, prompt version, seed and references used
+    # Provenance: exact model, prompt (version in generation_meta) and references used
     model: Mapped[str | None] = mapped_column(String(100))
     provider: Mapped[str | None] = mapped_column(String(50))
     prompt: Mapped[str | None] = mapped_column(Text)
-    seed: Mapped[int | None] = mapped_column(BigInteger)
+    # Not a seed: a random number drawn per try, never sent to the image provider (OpenAI's images.edit has no seed),
+    # so an image can NOT be reproduced from it. Column still named "seed" (dataset v1 views and exports read it).
+    attempt_nonce: Mapped[int | None] = mapped_column("seed", BigInteger)
     generation_meta: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
     cost_usd: Mapped[Decimal] = mapped_column(Numeric(10, 5), default=0, nullable=False)
     redo_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
@@ -254,7 +256,9 @@ class OutputAttempt(Base):
     qa_details: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}", nullable=False)
     prompt: Mapped[str | None] = mapped_column(Text)
     prompt_version: Mapped[str | None] = mapped_column(String(50))
-    seed: Mapped[int | None] = mapped_column(BigInteger)
+    # Not a seed: a random number drawn per try, never sent to the image provider (OpenAI's images.edit has no seed),
+    # so an image can NOT be reproduced from it. Column still named "seed" (dataset v1 views and exports read it).
+    attempt_nonce: Mapped[int | None] = mapped_column("seed", BigInteger)
     model: Mapped[str | None] = mapped_column(String(100))
     provider: Mapped[str | None] = mapped_column(String(50))
     cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(10, 5))  # this attempt alone; NULL when unknown

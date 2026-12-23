@@ -729,7 +729,7 @@ def test_backfill_attempts_from_outputs_and_redo_history():
         {"reason": "colour", "previous_key": old_key, "at": "2026-12-02T10:00:00+00:00"},
     ]
     oid = new_output(ws, shoot, redo_count=2, redo_reasons=history, image_sha256=fake_sha(), image_phash=7,
-                     qa_score=Decimal("0.9"), prompt="p", seed=5, cost_usd=Decimal("0.3"))  # fmt: skip
+                     qa_score=Decimal("0.9"), prompt="p", attempt_nonce=5, cost_usd=Decimal("0.3"))  # fmt: skip
 
     dry = backfill_output_attempts.run(dry_run=True)
     assert attempts_of(oid) == [] and dry["replaced_missing"] >= 1
@@ -741,7 +741,7 @@ def test_backfill_attempts_from_outputs_and_redo_history():
     ]
     assert rows[0].image_sha256 == fingerprint.fingerprint(_photo(quality=70))[0]
     assert rows[0].created_at == datetime(2026, 12, 1, 10, tzinfo=UTC)  # made when redo 1 was asked for
-    assert (rows[1].seed, rows[1].prompt, rows[1].cost_usd) == (5, "p", None)  # cost spans all attempts: unknown
+    assert (rows[1].attempt_nonce, rows[1].prompt, rows[1].cost_usd) == (5, "p", None)  # cost spans all attempts: unknown
     assert summary["replaced_missing"] >= 1 and summary["current"] >= 1
     backfill_output_attempts.run()  # resumable: a second run leaves this output alone
     assert len(attempts_of(oid)) == 2

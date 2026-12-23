@@ -5,12 +5,16 @@
 const L = "/images/style-library";
 const H = "/images/homepage";
 
-export type Gender = "woman" | "man";
+/** Same ids as the server (GET /v1/look-options "gender"). "any" lets the prompt leave it open. */
+export type Gender = "woman" | "man" | "androgynous" | "any";
 export type SkinTone = "fair" | "light_medium" | "medium" | "tan" | "brown" | "deep";
 
-export const GENDERS: { id: Gender; label: string; image: string }[] = [
+/** image null: no library photo fits, so the tile shows an icon instead (never a photo of someone else). */
+export const GENDERS: { id: Gender; label: string; image: string | null; sub?: string }[] = [
   { id: "woman", label: "Woman", image: `${H}/models/graphic-tee.webp` },
   { id: "man", label: "Man", image: `${H}/models/denim.webp` },
+  { id: "androgynous", label: "Androgynous", image: null },
+  { id: "any", label: "Let ShowPic choose", image: null, sub: "Any gender" },
 ];
 
 export const TONES: { id: SkinTone; label: string; swatch: string }[] = [
@@ -22,8 +26,8 @@ export const TONES: { id: SkinTone; label: string; swatch: string }[] = [
   { id: "deep", label: "Deep", swatch: "#4A2E1F" },
 ];
 
-/** Library photo per gender and skin tone. */
-export const TONE_IMAGES: Record<Gender, Record<SkinTone, string | null>> = {
+/** Library photo per gender and skin tone. null, or a gender without photos, renders the plain swatch tile. */
+export const TONE_IMAGES: Partial<Record<Gender, Record<SkinTone, string | null>>> = {
   woman: {
     fair: `${H}/models/graphic-tee.webp`,
     light_medium: `${H}/models/leather.webp`,

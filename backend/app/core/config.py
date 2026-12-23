@@ -43,7 +43,8 @@ class Settings(BaseSettings):
     image_model_final: str = "gpt-image-2.6-sunburst"
     image_model_preview: str = "gpt-image-2.6-flare"
     image_size: str = "1024x1536"
-    image_quality: str = "high"
+    image_quality: str = "high"  # the "final" route (every preset today)
+    image_quality_preview: str = "medium"  # the "preview" route (no preset routes there yet: image_model_preview)
     provider_timeout_seconds: int = 300
 
     # Fixed workspace that owns the curated house models (created by migration 0005). Its uploads live under
@@ -55,7 +56,12 @@ class Settings(BaseSettings):
     enhancer: Literal["local", "ai"] = "local"
     remove_bg_credits: int = Field(1, ge=0, le=1)
     max_images_per_shoot: int = 8
-    shoot_parallel_images: int = 4  # images of one shoot generated at the same time (provider rate limits)
+    # Images of one shoot generated at the same time, per priority. Each image waits ~35 s on the provider, so this
+    # is bounded by the OpenAI images-per-minute limit of the account's tier. QA segmentation no longer limits it: it
+    # runs one at a time per worker process (qa_segmentation_concurrency). Measured 2026-12-23: one segmentation
+    # peaks at ~1.2 GB extra RAM, and 4 at once were OOM-killed on a 5.7 GB Docker VM.
+    shoot_parallel_images: int = 4  # realtime
+    shoot_parallel_images_batch: int = 4
     daily_ai_spend_cap_usd: float = 50.0
     shoot_rate_limit_per_minute: int = 10
 
@@ -67,6 +73,11 @@ class Settings(BaseSettings):
 
     qa_pass_threshold: float = 0.80
     qa_review_threshold: float = 0.65
+    # A second provider call is made only when the first image scores below this (it still needs review below
+    # qa_pass_threshold). Equal to the review threshold: a 0.78 against a 0.80 bar is not worth a second call.
+    qa_retry_threshold: float = 0.65
+    # Cloth segmentations (imaging.output_Apparel_mask) run at the same time per process. Each peaks at ~1.2 GB.
+    qa_segmentation_concurrency: int = Field(1, ge=1)
     # Weight of qa.style_match (photography vs the style reference) in the QA score. 0 = only reported in qa_details
     # (style_match) and per attempt (tries); raise it once real values have been reviewed.
     qa_style_weight: float = Field(0.0, ge=0.0, le=1.0)

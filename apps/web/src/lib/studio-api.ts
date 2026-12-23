@@ -118,8 +118,18 @@ export async function createShoot(req: ShootRequest): Promise<{ shootId: string;
         brand_model_id: isMock(req.modelId) ? null : req.modelId,
         num_images: req.shots,
         prompt_mode: "realistic",
-        ...(req.gender || req.skinTone
-          ? { look: { ...DEFAULT_LOOK, gender: req.gender ?? "any", skin_tone: req.skinTone ?? "any" } }
+        ...(req.gender || req.skinTone || req.age || req.bodyType || req.hair || req.varyModel
+          ? {
+              look: {
+                ...DEFAULT_LOOK,
+                gender: req.gender ?? "any",
+                skin_tone: req.skinTone ?? "any",
+                age: req.age ?? "any",
+                body_type: req.bodyType ?? "any",
+                hair: req.hair ?? "any",
+                vary_model: !!req.varyModel,
+              },
+            }
           : {}),
         ...(req.styleId ? { style_id: req.styleId } : {}),
         ...(req.camera ? { camera: req.camera } : {}),

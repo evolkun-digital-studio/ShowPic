@@ -33,6 +33,12 @@ export type ShootRequest = {
   styleStrength?: "match" | "light_only" | "loose";
   gender?: string;
   skinTone?: string;
+  /** More of the look (values from GET /v1/look-options); "any" leaves it open. */
+  age?: string;
+  bodyType?: string;
+  hair?: string;
+  /** A different model in each photo of the shoot. */
+  varyModel?: boolean;
   sceneLabel?: string;
 };
 

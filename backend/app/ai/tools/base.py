@@ -160,7 +160,7 @@ class Tool:
                 prompt=self.text,
                 Apparel_png=self.png,
                 reference_pngs=self.refs,
-                seed=output.seed,
+                nonce=output.attempt_nonce,
                 size=settings.image_size,
                 quality=settings.image_quality,
                 preset_kind=self.name,

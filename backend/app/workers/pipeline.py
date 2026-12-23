@@ -7,6 +7,7 @@ import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from functools import lru_cache
 
 from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
@@ -172,9 +173,13 @@ def _record_call(db: Session, shoot: Shoot, task: str, provider: str, model: str
 
 
 def _generate_with_fallback(shoot: Shoot, req: GenerationRequest):
-    """Try each (provider, model) on the route. Temporary errors move to the next; the last one is raised."""
+    """Try each (provider, model) on the route. Temporary errors move to the next; the last one is raised.
+    The preview route uses settings.image_quality_preview; the final route keeps the request's quality."""
     last_exc: Exception | None = None
-    for provider, model in route(shoot.preset_snapshot.get("model_route", "final")):
+    route_name = shoot.preset_snapshot.get("model_route") or "final"
+    if route_name == "preview":
+        req.quality = settings.image_quality_preview
+    for provider, model in route(route_name):
         req.model = model
         try:
             result = provider.generate(req)
@@ -206,6 +211,14 @@ def Apparel_reference_signature(Apparel_png: bytes) -> list[float]:
     """Lightness-independent a*b* signature of the product photo (its plain background suits Apparel_mask).
     Computed on demand so it always matches qa.score's output signature, also for older Apparels."""
     return imaging.ab_signature(imaging.load(Apparel_png))
+
+
+@lru_cache(maxsize=16)
+def apparel_inputs(clean_key: str) -> tuple[bytes, list[float]]:
+    """The garment's clean PNG and its QA reference signature, cached per worker process: every image of a shoot
+    (and every redo) uses the same ones. clean_key never changes content (re-analysis re-encodes the same upload)."""
+    png = storage.get_bytes(clean_key)
+    return png, Apparel_reference_signature(png)
 
 
 MAX_INPUT_IMAGES = 8  # product + brand model photos + style reference sent to the provider
@@ -276,7 +289,8 @@ def record_attempt(db: Session, output_id: uuid.UUID, *, redo_count: int, redo_r
 
 
 def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
-    """Generate one image, QA it, retry once with a new seed if it fails QA. Returns final output status.
+    """Generate one image, QA it, retry once (new nonce) if it scores below QA_RETRY_THRESHOLD. Returns the final
+    output status.
     Caller must already have claimed the output (status 'generating').
     Redo goes through here too, so it reuses the shoot's mode and the same style library entry."""
     style_entry = None
@@ -319,7 +333,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
             bm = db.get(BrandModel, shoot.brand_model_id) if shoot.brand_model_id else None
             if _spend_today(db) >= settings.daily_ai_spend_cap_usd:
                 raise PermanentProviderError("daily AI spend cap reached")
-            Apparel_png = storage.get_bytes(apparel.clean_key)
+            Apparel_png, g_sig = apparel_inputs(apparel.clean_key)
             bm_pngs = [
                 imaging.to_png(imaging.load(storage.get_bytes(k)))
                 for k in (bm.reference_keys if bm else [])[:MAX_BRAND_MODEL_REFS]
@@ -370,22 +384,24 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
                 prompt += "\n" + "\n".join(prompts.realism_rules(styled=style_entry is not None))
             prompt += "\nPRESERVE: " + registry["ai_model_tryon"].preserve
             g_json, g_category = apparel.Apparel_json, apparel.category
-            g_sig = Apparel_reference_signature(Apparel_png)
             preset_kind = shoot.preset_snapshot.get("kind", "studio")
 
     best = None
     tries: list[dict] = []
+    provider_ms = qa_ms = 0
     started = time.perf_counter()
-    for attempt in range(1 if engine and engine.local else 2):  # first try + one QA retry with a new seed
+    # first try + one retry, only when the first scores below QA_RETRY_THRESHOLD
+    for attempt in range(1 if engine and engine.local else 2):
         heartbeat(shoot_id)
-        seed = random.randint(1, 2**31 - 1)
+        nonce = random.randint(1, 2**31 - 1)  # not a seed: nothing is sent to OpenAI (see Output.attempt_nonce)
         if engine:
-            output.seed = seed
+            output.attempt_nonce = nonce
             png, result = engine.run(shoot, output, params)
             prompt = engine.text
             if engine.local:
                 with sync_session() as db:
                     _record_call(db, shoot, "generate", "local", engine.name, result)
+            qa_started = time.perf_counter()
             with Image.open(io.BytesIO(png)) as image:
                 report = engine.qa(shoot, image, params)
         else:
@@ -395,10 +411,11 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
                 reference_pngs=refs,
                 size=settings.image_size,
                 quality=settings.image_quality,
-                seed=seed,
+                nonce=nonce,
                 preset_kind=shoot.preset_snapshot.get("kind", "studio"),
             )
             result = _generate_with_fallback(shoot, req)
+            qa_started = time.perf_counter()
             report = qa.score(
                 g_json,
                 g_sig,
@@ -407,6 +424,9 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
                 category=g_category,
                 style_reference_png=style_png,
             )
+        try_qa_ms = int((time.perf_counter() - qa_started) * 1000)
+        qa_ms += try_qa_ms
+        provider_ms += getattr(result, "latency_ms", 0) or 0
         # Every try's scores, so the garment-vs-style trade-off of the retry is visible in the dataset. With
         # QA_STYLE_WEIGHT > 0, report["score"] already blends both, so keeping the best score weighs both.
         sm = report.get("style_match") or {}
@@ -416,15 +436,17 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
                 "score": report["score"],
                 "garment_score": report.get("garment_score", report["score"]),
                 "style_score": sm.get("style_score"),
+                "provider_ms": getattr(result, "latency_ms", None),
+                "qa_ms": try_qa_ms,
             }
         )
-        candidate = (report["score"], result, report, seed, attempt)
+        candidate = (report["score"], result, report, nonce, attempt)
         if best is None or candidate[0] > best[0]:
             best = candidate
-        if report["score"] >= settings.qa_pass_threshold:
+        if report["score"] >= settings.qa_retry_threshold:
             break
 
-    score, result, report, seed, attempt = best
+    score, result, report, nonce, attempt = best
     status = qa_status(score)
     generate_ms = int((time.perf_counter() - started) * 1000)
 
@@ -432,21 +454,27 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
         position = db.scalar(select(Output.position).where(Output.id == output_id))
         ws_name, ws_owner = previews.workspace_identity(db, shoot.workspace_id)
     # The browser only ever gets these: a watermarked preview while unkept, a clean display copy once kept
+    t = time.perf_counter()
     shown = previews.build(
         result.image_png, workspace_id=shoot.workspace_id, shoot_id=shoot.id, position=position,
         output_id=output_id, name=ws_name, owner=ws_owner,
     )  # fmt: skip
+    preview_ms = int((time.perf_counter() - t) * 1000)  # render + upload of preview and display copy
 
+    t = time.perf_counter()
     try:  # dataset dedup hashes; a failure here never fails the image (the backfill script fills NULLs later)
         image_sha256, image_phash = fingerprint.fingerprint(result.image_png)
     except Exception:
         log.exception("fingerprint of output %s failed", output_id)
         image_sha256, image_phash = None, None
+    fingerprint_ms = int((time.perf_counter() - t) * 1000)
 
     with sync_session() as db:
         out = db.get(Output, output_id)
         key = storage.output_key(shoot.workspace_id, shoot.id, out.position)
+        t = time.perf_counter()
         storage.put_bytes(key, result.image_png)
+        upload_ms = int((time.perf_counter() - t) * 1000)  # the full-resolution image
         # compare-and-set: if the sweeper already failed this output, discard our result
         res = db.execute(
             update(Output)
@@ -464,7 +492,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
                 model=result.model,
                 provider=result.provider,
                 prompt=prompt,
-                seed=seed,
+                attempt_nonce=nonce,
                 generation_meta={
                     "prompt_version": prompts.PROMPT_VERSION,
                     "preset": shoot.preset_snapshot.get("slug"),
@@ -502,14 +530,19 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
             qa_details=qa_details(report, attempts=attempt + 1, tries=tries),
             prompt=prompt,
             prompt_version=prompts.PROMPT_VERSION,
-            seed=seed,
+            attempt_nonce=nonce,
             model=result.model,
             provider=result.provider,
             cost_usd=Decimal(str(result.cost_usd)),
             timings={
                 "generate_ms": generate_ms,  # all tries incl. the QA retry
-                "provider_latency_ms": getattr(result, "latency_ms", None),
-                "qa_tries": attempt + 1,
+                "provider_latency_ms": getattr(result, "latency_ms", None),  # the kept try only (as before)
+                "provider_ms": provider_ms,  # every try
+                "qa_ms": qa_ms,  # every try
+                "qa_tries": len(tries),
+                "preview_ms": preview_ms,
+                "fingerprint_ms": fingerprint_ms,
+                "upload_ms": upload_ms,
                 "total_ms": int((time.perf_counter() - started) * 1000),
             },
         )
