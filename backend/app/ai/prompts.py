@@ -18,7 +18,7 @@ Custom mode keeps the brand's scene text, so match is treated as light_only ther
 
 import random
 
-PROMPT_VERSION = "2026-12-23.1"
+PROMPT_VERSION = "2026-12-23.2"
 MAX_CUSTOM_PROMPT = 1000
 
 FIDELITY_RULES = (
@@ -453,7 +453,37 @@ def _depth_of_field(aperture: str) -> str:
     return "Deep focus: subject and background both sharp."
 
 
-def photography_lines(entry: dict, grade_only: bool = False) -> list[str]:
+# A pose transfers as it is unless the reference shows one gender, the customer chose another, AND the pose reads
+# as strongly gendered. GENDERS maps the look value to the wording used in the prompt ("woman", "man", ...).
+def pose_mode(entry: dict, look_gender: str | None) -> str:
+    """"exact" (copy the reference's pose) or "adapted" (keep the framing, restage the stance)."""
+    ref = entry.get("subject_gender", "none")
+    if ref in ("androgynous", "none"):
+        return "exact"
+    if not look_gender or look_gender == "any" or look_gender == ref:
+        return "exact"
+    return "adapted" if entry["photography"].get("pose_gendered") else "exact"
+
+
+def _gender_word(value: str) -> str:
+    return GENDERS.get(value) or value
+
+
+def pose_line(entry: dict, look_gender: str | None, how: str) -> str:
+    """The POSE directive. Adapting keeps the photography and the body's orientation; only the stance changes."""
+    ph = entry["photography"]
+    if pose_mode(entry, look_gender) == "exact":
+        return f"POSE ({how}): {ph['pose']}"
+    ref, chosen = _gender_word(entry["subject_gender"]), _gender_word(look_gender or "person")
+    return (
+        f"POSE: the style reference shows a {ref} in a pose that reads as {ref}. Keep its framing, camera angle, "
+        f"body orientation and energy, but adapt the stance and hand placement so they read naturally for a "
+        f"{chosen}. Do not copy the reference's pose literally. Keep the Apparel fully visible and unobstructed. "
+        f"For reference, the pose in the photo is: {ph['pose']}"
+    )
+
+
+def photography_lines(entry: dict, grade_only: bool = False, look_gender: str | None = None) -> list[str]:
     """The entry's photography block as hard CAMERA / COLOUR GRADE / POSE directives. grade_only: just COLOUR GRADE
     (light_only). Entries with match_strict false ask for the look, not an exact match."""
     ph = entry["photography"]
@@ -472,11 +502,15 @@ def photography_lines(entry: dict, grade_only: bool = False) -> list[str]:
         f"CAMERA ({how}): {ph['lens_mm']}mm lens at {ph['aperture']}; subject distance {ph['subject_distance']}; "
         f"crop {ph['crop']}. " + _depth_of_field(ph["aperture"]) + _SHUTTER[ph["shutter_feel"]]
     )
-    return [camera, grade_line, f"POSE ({how}): {ph['pose']}"]
+    return [camera, grade_line, pose_line(entry, look_gender, how)]
 
 
 def style_reference_lines(
-    style: dict | None, own_scene: bool = False, strength: str = "loose", image_no: int | None = None
+    style: dict | None,
+    own_scene: bool = False,
+    strength: str = "loose",
+    image_no: int | None = None,
+    look_gender: str | None = None,
 ) -> list[str]:
     """style = {"guide": str, "entry": library entry}. own_scene: the customer set scene/pose themselves.
     strength loose returns exactly the lines used before style_strength existed."""
@@ -489,7 +523,7 @@ def style_reference_lines(
             rule.format(n=image_no or "?"),
             "STYLE GUIDE: " + style["guide"],
             f"SCENE: {e['framing']}; camera {e['angle']}; {e['setting']}; {e['light']}.",
-            *photography_lines(e),
+            *photography_lines(e, look_gender=look_gender),
         ]
     if strength == "light_only":
         return [
@@ -632,8 +666,11 @@ def build_prompt(
             "" if flat else ADULT_RULE,
         ]
     else:
+        # A brand model's own photos set the person, so the reference's pose is never restaged for a gender
+        gender = None if brand_model else lk["gender"]
         if style and strength != "light_only":  # the library photo sets the scene, camera and pose
-            scene, pose = style_reference_lines(style, strength=strength, image_no=image_no), ""
+            scene = style_reference_lines(style, strength=strength, image_no=image_no, look_gender=gender)
+            pose = ""
         elif style:  # light_only: the preset sets scene, camera and pose; the library photo only light and grade
             scene = [
                 "SCENE: " + preset.get("prompt_template", "").strip(),

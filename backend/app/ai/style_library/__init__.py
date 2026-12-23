@@ -22,7 +22,11 @@ IMAGES_DIR = LIBRARY_DIR / "images"
 SETTINGS = ("studio", "outdoor", "indoor", "night")
 BACK_POSES = {"back", "back_view", "looking_over_shoulder"}
 
-ENTRY_KEYS = {"id", "file", "framing", "angle", "setting", "light", "tags", "photography", "match_strict"}
+ENTRY_KEYS = {"id", "file", "framing", "angle", "setting", "light", "tags", "photography", "match_strict",
+              "subject_gender"}  # fmt: skip
+# Who the reference photo shows. "none" = no person in frame. prompts.pose_lines compares this with the shoot's
+# chosen gender: same (or androgynous/none, or the customer left gender open) copies the pose, different adapts it.
+SUBJECT_GENDERS = {"woman", "man", "androgynous", "none"}
 # Closed vocabularies: prompts.photography_lines phrases these, so a new value needs a prompt change too
 PHOTOGRAPHY_CHOICES = {
     "shutter_feel": {"static", "slight motion blur", "frozen flash"},
@@ -34,7 +38,11 @@ PHOTOGRAPHY_CHOICES = {
     "vignette": {"none", "soft", "deep"},
 }
 PHOTOGRAPHY_TEXT = ("subject_distance", "film_stock", "white_balance", "pose", "crop")  # free text
-PHOTOGRAPHY_KEYS = {"lens_mm", "aperture", *PHOTOGRAPHY_CHOICES, *PHOTOGRAPHY_TEXT}
+# true = the pose reads as strongly feminine or masculine (hands in the hair, lying propped on one elbow) and has to
+# be adapted when the chosen model is another gender; false = it transfers as it is (standing, walking, hands in
+# pockets). Only consulted when the genders differ at all.
+PHOTOGRAPHY_BOOL = ("pose_gendered",)
+PHOTOGRAPHY_KEYS = {"lens_mm", "aperture", *PHOTOGRAPHY_CHOICES, *PHOTOGRAPHY_TEXT, *PHOTOGRAPHY_BOOL}
 
 
 class LibraryError(ValueError):
@@ -54,6 +62,8 @@ def validate_entry(e: dict) -> None:
         fail(f"missing keys {sorted(missing)}")
     if not isinstance(e["match_strict"], bool):
         fail("match_strict must be true or false")
+    if e["subject_gender"] not in SUBJECT_GENDERS:
+        fail(f"subject_gender {e['subject_gender']!r} is not one of {sorted(SUBJECT_GENDERS)}")
     ph = e["photography"]
     if not isinstance(ph, dict):
         fail("photography must be an object")
@@ -71,6 +81,9 @@ def validate_entry(e: dict) -> None:
     for key in PHOTOGRAPHY_TEXT:
         if not (isinstance(ph[key], str) and ph[key].strip()):
             fail(f"photography.{key} must be non-empty text")
+    for key in PHOTOGRAPHY_BOOL:
+        if not isinstance(ph[key], bool):
+            fail(f"photography.{key} must be true or false")
 
 
 def validate(data: dict) -> dict:
@@ -116,15 +129,23 @@ def _setting(preset: dict, garment_meta: dict | None) -> str | None:
     return {"studio": "studio", "lifestyle": "outdoor"}.get(preset.get("kind"))
 
 
-def pick_reference(preset: dict, garment_meta: dict | None, seed: int) -> dict:
+def pick_reference(preset: dict, garment_meta: dict | None, seed: int, gender: str | None = None) -> dict:
     """Back-print garments (or a back-view pose) get a `back` entry, everything else a `front` one. Entries that
-    also match the preset's setting are preferred. Ties are broken by seed, so the same seed always returns the
-    same entry and consecutive seeds walk through the matching entries."""
+    also match the preset's setting are preferred, then entries that show the chosen gender - a reference whose
+    subject already matches is better than one whose pose has to be adapted. Ties are broken by seed, so the same
+    seed always returns the same entry and consecutive seeds walk through the matching entries.
+
+    gender is the resolved look's gender ("woman" / "man" / ...); None or "any" means the customer left it open,
+    so every entry stays in the pool."""
     side = "back" if _is_back(preset, garment_meta) else "front"
     pool = [e for e in load_library() if side in e["tags"]] or load_library()
     setting = _setting(preset, garment_meta)
     preferred = [e for e in pool if setting in e["tags"]] if setting else []
     pool = preferred or pool
+    if gender and gender != "any":
+        # an entry with no person, or an androgynous one, suits any chosen gender
+        matching = [e for e in pool if e["subject_gender"] in (gender, "androgynous", "none")]
+        pool = matching or pool
     return pool[seed % len(pool)]
 
 

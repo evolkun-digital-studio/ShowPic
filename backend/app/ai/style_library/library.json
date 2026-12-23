@@ -8,7 +8,12 @@
       "angle": "eye level",
       "setting": "vaulted brick garage, stacked tyres, car parts",
       "light": "fluorescent tube, warm film tone",
-      "tags": ["back", "indoor", "gritty", "full_body"],
+      "tags": [
+        "back",
+        "indoor",
+        "gritty",
+        "full_body"
+      ],
       "photography": {
         "lens_mm": 50,
         "aperture": "f/5.6",
@@ -23,9 +28,11 @@
         "saturation": "natural",
         "vignette": "soft",
         "pose": "Back to camera, standing with feet apart and weight on the left leg, head turned over the right shoulder into profile, gaze to frame left, right arm hanging loosely, left hand in the trouser pocket.",
-        "crop": "head-to-toe with headroom"
+        "crop": "head-to-toe with headroom",
+        "pose_gendered": false
       },
-      "match_strict": true
+      "match_strict": true,
+      "subject_gender": "man"
     },
     {
       "id": "car_windscreen",
@@ -34,7 +41,12 @@
       "angle": "low, shot through a vintage car windscreen",
       "setting": "Mediterranean courtyard, olive trees",
       "light": "hard sun, blue sky, lens flare",
-      "tags": ["back", "outdoor", "sunny", "car"],
+      "tags": [
+        "back",
+        "outdoor",
+        "sunny",
+        "car"
+      ],
       "photography": {
         "lens_mm": 50,
         "aperture": "f/2.8",
@@ -49,9 +61,11 @@
         "saturation": "natural",
         "vignette": "none",
         "pose": "Back to camera, standing upright with level shoulders, head turned to her right into a clean profile, gaze off to frame right, arms relaxed at the sides.",
-        "crop": "hip-up with headroom, framed by the dark windscreen edges and dashboard in the foreground"
+        "crop": "hip-up with headroom, framed by the dark windscreen edges and dashboard in the foreground",
+        "pose_gendered": false
       },
-      "match_strict": true
+      "match_strict": true,
+      "subject_gender": "woman"
     },
     {
       "id": "red_studio",
@@ -60,7 +74,12 @@
       "angle": "high angle from above",
       "setting": "red seamless studio",
       "light": "dramatic red gel light, deep vignette",
-      "tags": ["front", "studio", "high_angle", "bold"],
+      "tags": [
+        "front",
+        "studio",
+        "high_angle",
+        "bold"
+      ],
       "photography": {
         "lens_mm": 24,
         "aperture": "f/8",
@@ -75,9 +94,11 @@
         "saturation": "saturated",
         "vignette": "deep",
         "pose": "Standing with feet together, both hands in the trouser pockets, head tipped back and chin raised to look straight up into the lens, shoulders relaxed.",
-        "crop": "head-to-toe seen from above, head large at the top and feet small at the bottom"
+        "crop": "head-to-toe seen from above, head large at the top and feet small at the bottom",
+        "pose_gendered": false
       },
-      "match_strict": false
+      "match_strict": false,
+      "subject_gender": "man"
     },
     {
       "id": "fence",
@@ -86,7 +107,12 @@
       "angle": "low angle",
       "setting": "chain-link fence, open sky",
       "light": "bright midday sun, clean colour",
-      "tags": ["front", "outdoor", "sunny", "low_angle"],
+      "tags": [
+        "front",
+        "outdoor",
+        "sunny",
+        "low_angle"
+      ],
       "photography": {
         "lens_mm": 35,
         "aperture": "f/4",
@@ -101,9 +127,11 @@
         "saturation": "natural",
         "vignette": "none",
         "pose": "Facing the camera, right arm stretched out to the side holding a fence post at shoulder height, left arm hanging by the side, weight on the back leg, chin slightly lowered, direct gaze into the lens.",
-        "crop": "thigh-up, camera below chest height looking up, open sky behind"
+        "crop": "thigh-up, camera below chest height looking up, open sky behind",
+        "pose_gendered": false
       },
-      "match_strict": true
+      "match_strict": true,
+      "subject_gender": "man"
     },
     {
       "id": "bar_flash",
@@ -112,7 +140,12 @@
       "angle": "eye level",
       "setting": "dim bar, motion-blurred people behind",
       "light": "direct on-camera flash, night",
-      "tags": ["back", "indoor", "night", "flash"],
+      "tags": [
+        "back",
+        "indoor",
+        "night",
+        "flash"
+      ],
       "photography": {
         "lens_mm": 35,
         "aperture": "f/4",
@@ -127,9 +160,11 @@
         "saturation": "natural",
         "vignette": "deep",
         "pose": "Back to camera, body angled slightly to frame left, head turned to her right in profile, right hand raised to chest height holding a glass, left arm relaxed at the side.",
-        "crop": "thigh-up with headroom; dragged shutter blurs the people behind while the flash freezes the subject"
+        "crop": "thigh-up with headroom; dragged shutter blurs the people behind while the flash freezes the subject",
+        "pose_gendered": false
       },
-      "match_strict": true
+      "match_strict": true,
+      "subject_gender": "woman"
     },
     {
       "id": "street_overhead",
@@ -138,7 +173,12 @@
       "angle": "high angle from above",
       "setting": "city street, yellow road lines, bollard",
       "light": "hard sun, strong shadows, muted tones",
-      "tags": ["back", "outdoor", "street", "high_angle"],
+      "tags": [
+        "back",
+        "outdoor",
+        "street",
+        "high_angle"
+      ],
       "photography": {
         "lens_mm": 85,
         "aperture": "f/5.6",
@@ -153,9 +193,11 @@
         "saturation": "muted",
         "vignette": "none",
         "pose": "Back to camera, standing with weight even on both feet, right hand holding a phone to the right ear, left arm hanging straight, head slightly bowed.",
-        "crop": "head-to-toe, small in the frame with lots of road around, seen from above"
+        "crop": "head-to-toe, small in the frame with lots of road around, seen from above",
+        "pose_gendered": false
       },
-      "match_strict": true
+      "match_strict": true,
+      "subject_gender": "man"
     },
     {
       "id": "ledge_seated",
@@ -164,7 +206,12 @@
       "angle": "low angle",
       "setting": "sticker-covered pole, granite wall",
       "light": "soft flash, cool film tone",
-      "tags": ["front", "outdoor", "street", "seated"],
+      "tags": [
+        "front",
+        "outdoor",
+        "street",
+        "seated"
+      ],
       "photography": {
         "lens_mm": 28,
         "aperture": "f/5.6",
@@ -179,9 +226,11 @@
         "saturation": "natural",
         "vignette": "soft",
         "pose": "Seated on a stone ledge leaning back against the wall, both hands behind the head lifting the hair, legs stretched toward the camera with one knee bent, sneaker soles nearest the lens, chin slightly raised, gaze past the camera to frame right.",
-        "crop": "full body, feet closest to a low camera"
+        "crop": "full body, feet closest to a low camera",
+        "pose_gendered": true
       },
-      "match_strict": true
+      "match_strict": true,
+      "subject_gender": "woman"
     },
     {
       "id": "street_walk",
@@ -190,7 +239,12 @@
       "angle": "eye level",
       "setting": "city pavement, blurred car behind",
       "light": "35mm film, natural daylight, grain",
-      "tags": ["front", "outdoor", "street", "film"],
+      "tags": [
+        "front",
+        "outdoor",
+        "street",
+        "film"
+      ],
       "photography": {
         "lens_mm": 50,
         "aperture": "f/2.8",
@@ -205,9 +259,11 @@
         "saturation": "natural",
         "vignette": "none",
         "pose": "Walking toward the camera mid-stride, shoulders square, arms relaxed close to the body, chin level, head turned slightly with the gaze off to frame right.",
-        "crop": "thigh-up with a little headroom; passing car behind blurred by motion"
+        "crop": "thigh-up with a little headroom; passing car behind blurred by motion",
+        "pose_gendered": false
       },
-      "match_strict": true
+      "match_strict": true,
+      "subject_gender": "woman"
     },
     {
       "id": "car_golden",
@@ -216,7 +272,13 @@
       "angle": "slightly high",
       "setting": "parking lot, red vintage car",
       "light": "golden hour, long shadows, warm film",
-      "tags": ["front", "outdoor", "golden_hour", "car", "seated"],
+      "tags": [
+        "front",
+        "outdoor",
+        "golden_hour",
+        "car",
+        "seated"
+      ],
       "photography": {
         "lens_mm": 35,
         "aperture": "f/4",
@@ -231,9 +293,11 @@
         "saturation": "saturated",
         "vignette": "none",
         "pose": "Sitting on the ground leaning back against a car, one leg stretched toward the camera, the other knee bent with both forearms resting on it, head tipped back slightly, eyes closed, laughing.",
-        "crop": "head-to-toe seated, shoes at the bottom edge"
+        "crop": "head-to-toe seated, shoes at the bottom edge",
+        "pose_gendered": false
       },
-      "match_strict": true
+      "match_strict": true,
+      "subject_gender": "woman"
     },
     {
       "id": "sofa_flash",
@@ -242,7 +306,12 @@
       "angle": "high angle",
       "setting": "retro living room, green sofa",
       "light": "direct flash, saturated interior",
-      "tags": ["front", "indoor", "flash", "lying"],
+      "tags": [
+        "front",
+        "indoor",
+        "flash",
+        "lying"
+      ],
       "photography": {
         "lens_mm": 35,
         "aperture": "f/5.6",
@@ -257,9 +326,11 @@
         "saturation": "saturated",
         "vignette": "soft",
         "pose": "Lying on her side along a sofa, propped on the left forearm, right hand holding a phone receiver to the ear, legs bent and stacked toward the bottom left, chin lowered, direct gaze over the sunglasses into the lens.",
-        "crop": "head to knees on a diagonal across the frame, seen from above"
+        "crop": "head to knees on a diagonal across the frame, seen from above",
+        "pose_gendered": true
       },
-      "match_strict": true
+      "match_strict": true,
+      "subject_gender": "woman"
     },
     {
       "id": "court_fisheye",
@@ -268,7 +339,12 @@
       "angle": "low, fisheye lens",
       "setting": "basketball court, apartment blocks, graffiti",
       "light": "sunny, heavy film grain, vignette",
-      "tags": ["front", "outdoor", "fisheye", "film"],
+      "tags": [
+        "front",
+        "outdoor",
+        "fisheye",
+        "film"
+      ],
       "photography": {
         "lens_mm": 12,
         "aperture": "f/8",
@@ -283,9 +359,11 @@
         "saturation": "natural",
         "vignette": "deep",
         "pose": "Standing square to the camera, arms hanging relaxed at the sides, head tilted slightly to her right, chin lowered, direct gaze into the lens.",
-        "crop": "knee-up, strong fisheye curvature with dark circular edges at the corners"
+        "crop": "knee-up, strong fisheye curvature with dark circular edges at the corners",
+        "pose_gendered": false
       },
-      "match_strict": false
+      "match_strict": false,
+      "subject_gender": "woman"
     }
   ]
 }

@@ -150,6 +150,11 @@ docker compose run --rm --no-deps --user root -v ./backend:/app \
 `--user root` is only so pip can add the dev requirements to the image's virtualenv inside this throwaway container;
 `-v ./backend:/app` runs the tests and migrations from your working copy.
 
+`tests/test_style_library_private.py` checks that the style-library reference photos are not published by the web
+app, so it needs `apps/web` as well. Under the command above only `backend` is mounted, and those three tests
+**skip** (the reason names the folder they looked in). Run them from a full checkout - the host virtualenv above, or
+by mounting the repository root (`-v .:/repo -w /repo/backend`) - before trusting that the library is still private.
+
 Covered: ledger maths, insufficient credits, concurrent holds, full shoot flow (upload → analyse → confirm → shoot →
 keep → redo → finish), idempotent replays, workspace isolation, rejected inputs, QA catching a colour error,
 and the sweeper refunding a crashed shoot.

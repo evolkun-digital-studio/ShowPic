@@ -249,8 +249,12 @@ def style_seed(shoot_id: uuid.UUID, position: int) -> int:
     return shoot_id.int % 2**31 + position
 
 
-def choose_style(shoot: Shoot, output: Output, preset: dict, garment_meta: dict | None) -> dict | None:
-    """The library entry for this image. A redo reuses the entry stored in the output's generation_meta."""
+def choose_style(
+    shoot: Shoot, output: Output, preset: dict, garment_meta: dict | None, gender: str | None = None
+) -> dict | None:
+    """The library entry for this image. A redo reuses the entry stored in the output's generation_meta.
+    gender (the resolved look's) only biases a free pick: a reference whose subject already matches needs no
+    pose adaptation. An entry the customer chose, or one a redo inherits, is used whatever its subject."""
     entry = style_library.get_entry((output.generation_meta or {}).get("style_reference"))
     if entry:
         return entry
@@ -258,7 +262,7 @@ def choose_style(shoot: Shoot, output: Output, preset: dict, garment_meta: dict 
     if chosen == "none":  # the customer picked a plain preset scene (e.g. white studio): no library photo
         return None
     return style_library.get_entry(chosen) or style_library.pick_reference(
-        preset, garment_meta, style_seed(shoot.id, output.position)
+        preset, garment_meta, style_seed(shoot.id, output.position), gender=gender
     )
 
 
@@ -315,6 +319,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
     task_started = time.perf_counter()
     style_entry = None
     style_png = None  # the STYLE REFERENCE bytes sent, for qa.style_match
+    style_pose_mode = None  # "exact" / "adapted" once a library photo is used (prompts.pose_mode)
     resolved_look = None  # photoshoots: the look used for this image (dataset bias report)
     with sync_session() as db:
         shoot = db.get(Shoot, shoot_id)
@@ -366,7 +371,13 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
             previous_preview = output.preview_key  # restored if a streamed partial replaced it and the try fails
             # Every on-model shoot is styled from one library photo; flat lays have no model, so none
             if shoot.preset_snapshot.get("kind") != "flatlay":
-                style_entry = choose_style(shoot, output, shoot.preset_snapshot, apparel.Apparel_json)
+                # a brand model's own photos set the person, so their gender never steers the pick
+                look_gender = None if bm else prompts.resolve_look(shoot.look, output.position)["gender"]
+                style_entry = choose_style(
+                    shoot, output, shoot.preset_snapshot, apparel.Apparel_json, gender=look_gender
+                )
+                if style_entry:
+                    style_pose_mode = prompts.pose_mode(style_entry, look_gender)
             refs, image_labels = provider_inputs(bm_pngs, style_entry)
             style_png = refs[image_labels.index(prompts.STYLE_REFERENCE) - 1] if style_entry else None  # for QA
             # What is actually sent: product PNG and references at the configured sizes / format
@@ -584,6 +595,10 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
                     **({"resolved_look": resolved_look} if resolved_look is not None else {}),
                     "references": refs_used,
                     "style_reference": style_entry["id"] if style_entry else None,
+                    # who the reference shows, and whether its pose was copied or restaged for the chosen gender,
+                    # so the dataset can measure whether adapted poses score worse than exact ones
+                    "style_subject_gender": style_entry["subject_gender"] if style_entry else None,
+                    "style_pose_mode": style_pose_mode,
                     "input_images": image_labels,
                     "input_image_sizes": input_sizes,  # [w, h] per input image, same order as input_images
                     **({"style_strength": style_strength} if style_strength else {}),
