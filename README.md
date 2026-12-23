@@ -28,6 +28,7 @@ Model names, size and quality are set in `.env`; verify prices in `backend/app/a
 
 ```
 apps/web            Next.js 15 (App Router, TypeScript, Tailwind, TanStack Query)
+apps/mobile         iOS + Android app: Expo (React Native, Expo Router, TypeScript, TanStack Query)
 backend/app
   main.py           FastAPI app, CORS, request IDs, /healthz
   core/             config, auth (JWT), errors, Redis (rate limits, pub/sub), S3 storage
