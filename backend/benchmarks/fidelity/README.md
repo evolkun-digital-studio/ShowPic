@@ -62,3 +62,19 @@ python scripts/evaluate_fidelity.py signals --manifest /private/dataset/pairs-sp
 Thresholds and logistic combinations are fit on `development` and reported on the chosen split. Model signals
 (`openclip`, `siglip2`, `dinov2`, `dinov2reg`, `fashion`) need `requirements-vision.txt` and their
 `VISION_*_ENABLED` flag. See `docs/phase2-visual-intelligence.md`.
+
+For a CPU comparison of current QA, DINOv2, OpenCLIP and SigLIP2, install the optional vision requirements in the
+benchmark environment, set `VISION_DEVICE=cpu`, and enable `VISION_DINOV2_ENABLED`, `VISION_OPENCLIP_ENABLED`, and
+`VISION_SIGLIP_ENABLED`. Run all four signals on the same consented manifest:
+
+```bash
+python scripts/evaluate_fidelity.py signals --manifest /private/dataset/pairs-split.jsonl \
+  --signals current_qa,dinov2,openclip,siglip2 --split validation \
+  --output-dir /private/reports/fidelity-v2-cpu \
+  --mlflow-experiment fidelity/v2-cpu
+```
+
+`signals.json` records each pair's component scores, inference latency, process RSS where observable, model metadata,
+and PASS/REVIEW decisions with correctness. Experimental thresholds are fitted on the development split; an
+unavailable model has a null decision. Production colour QA retains its existing threshold. Combined logistic scores
+remain benchmark comparisons. MLflow availability does not affect production QA.

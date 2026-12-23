@@ -201,6 +201,8 @@ SIGNALS: dict[str, Signal] = {
 # Combined experiments (brief section 10): each is a logistic model over these components, fit on development.
 COMBINATIONS: dict[str, tuple[str, ...]] = {
     "colour+dinov2": ("qa_colour", "qa_palette", "dinov2_global", "dinov2_local"),
+    "colour+openclip": ("qa_colour", "qa_palette", "openclip"),
+    "colour+dinov2+openclip": ("qa_colour", "qa_palette", "dinov2_global", "dinov2_local", "openclip"),
     "colour+siglip": ("qa_colour", "qa_palette", "siglip2"),
     "dinov2+siglip": ("dinov2_global", "dinov2_local", "siglip2"),
     "colour+texture": ("qa_colour", "qa_palette", "texture_lbp"),

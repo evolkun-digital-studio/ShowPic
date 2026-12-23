@@ -430,6 +430,11 @@ def qa_status(score: float) -> str:
 
 def qa_details(report: dict, **extra) -> dict:
     details = {k: v for k, v in report.items() if k != "signature"} | extra
+
+    if "failure_reasons" not in details:
+        from app.ai.fidelity.reasons import failure_reasons
+
+        details["failure_reasons"] = failure_reasons(report, pass_threshold=settings.qa_pass_threshold)
     if report["score"] < settings.qa_review_threshold:
         details["low_confidence"] = True  # the UI warns: compare colour and logo before keeping
     return details
@@ -704,6 +709,9 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=No
                     category=g_category,
                     timings=attempt_timings,
                 )
+            from app.ai.fidelity.reasons import failure_reasons
+
+            report["failure_reasons"] = failure_reasons(report, pass_threshold=settings.qa_pass_threshold)
             candidate_key = storage.candidate_key(shoot.workspace_id, shoot.id, output.id, attempt_id)
             upload = uploads.submit(_timed_put, candidate_key, result.image_png)
             _finish_attempt(
@@ -731,6 +739,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=No
                 "cost_usd": str(c[1].cost_usd),
                 "mask_source": c[2].get("mask_source"),
                 "mask_coverage": c[2].get("mask_coverage"),
+                "failure_reasons": c[2].get("failure_reasons", []),
             }
             for c in candidates
         ]

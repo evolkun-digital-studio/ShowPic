@@ -396,8 +396,11 @@ def test_split_leakage_is_rejected_for_rated_pairs(tmp_path):
 
 def test_signal_evaluation_end_to_end_with_fake_models(tmp_path, monkeypatch):
     from scripts import evaluate_fidelity as ev
+    from app.ai import imaging
 
-    reg = fake_registry(enabled=("vision_openclip_enabled",))
+    monkeypatch.setattr(imaging, "output_Apparel_mask",
+                        lambda image, category: (np.ones((image.height, image.width), bool), "test_mask"))
+    reg = fake_registry(enabled=("vision_openclip_enabled", "vision_dinov2_enabled", "vision_siglip_enabled"))
     import app.vision
 
     monkeypatch.setattr(app.vision, "registry", reg)
@@ -408,14 +411,33 @@ def test_signal_evaluation_end_to_end_with_fake_models(tmp_path, monkeypatch):
             colour = (30 + 15 * i, 60, 150)
             rows.append(_rated_pair(tmp_path, f"{split}-{i}", f"{split}-g{i}", split, acceptable=good, colour=colour,
                                     out=colour if good else (200, 60, 30)))
-    report = ev.evaluate_signals(_write(tmp_path, rows), ["current_qa", "texture", "openclip"], "validation")
+    report = ev.evaluate_signals(_write(tmp_path, rows),
+                                 ["current_qa", "openclip", "dinov2", "siglip2"], "validation")
     assert report["pairs"] == 12 and report["fit_pairs"] == 12
     assert report["components"]["openclip"]["auroc_unacceptable"] == 1.0  # fake embedder sees the colour swap
     assert "vs_baseline" in report["components"]["openclip"] and "operating_point" in report["components"]["qa_score"]
-    assert set(report["latency"]) >= {"segmentation_prep", "current_qa", "openclip"}
+    assert set(report["latency"]) >= {"segmentation_prep", "current_qa", "openclip", "dinov2", "siglip2"}
+    assert set(report["memory_mb"]) == {"current_qa", "openclip", "dinov2", "siglip2"}
+    assert "colour+dinov2+openclip" in report["combinations"]
+    assert all(set(row["decisions"]) >= {"qa_score", "openclip", "siglip2", "dinov2_global"}
+               for row in report["predictions"])
+    assert report["decisions"]["qa_score"]["scored_pairs"] == 12
+    assert report["decisions"]["qa_score"]["correct"] + report["decisions"]["qa_score"]["incorrect"] == 12
+    assert all(row["memory_mb"]["siglip2"]["peak_rss_delta_mb"] >= 0 for row in report["predictions"])
     assert report["models"][0]["key"] == "openclip-b32" and report["models"][0]["loaded"]
     with pytest.raises(ValueError, match="must differ"):
         ev.evaluate_signals(_write(tmp_path, rows), ["texture"], "development")
+
+
+def test_benchmark_records_unavailable_signal_without_inventing_a_decision():
+    from scripts.evaluate_fidelity import benchmark_decisions
+
+    fit = [{"components": {"qa_score": 0.9}, "severity": "none"}]
+    rows = [{"components": {"qa_score": 0.9}, "acceptable": True}]
+    result = benchmark_decisions(rows, fit, ["qa_score", "siglip2"])
+    assert rows[0]["decisions"]["siglip2"]["decision"] is None
+    assert rows[0]["decisions"]["siglip2"]["correct"] is None
+    assert result["siglip2"]["scored_pairs"] == 0
 
 
 # ---------------------------------------------------------------- EXCLUSIVE V1

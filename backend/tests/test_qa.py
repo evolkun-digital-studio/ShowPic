@@ -137,6 +137,23 @@ def test_qa_status_never_fails(monkeypatch):
     assert "low_confidence" not in pipeline.qa_details({"score": 0.7, "signature": [0.0]})
 
 
+async def test_fidelity_failure_reasons_require_real_scores_and_thresholds(monkeypatch):
+    from app.ai.fidelity.reasons import failure_reasons
+    from app.core.config import settings
+    from app.workers import pipeline
+
+    monkeypatch.setattr(settings, "qa_pass_threshold", 0.8)
+    report = {"score": 0.45, "components": {"colour": 0.0, "palette": 0.8}}
+    assert failure_reasons(report, pass_threshold=0.8) == ["COLOR_MISMATCH", "FIDELITY_SCORE_LOW"]
+    assert pipeline.qa_details(report)["failure_reasons"] == ["COLOR_MISMATCH", "FIDELITY_SCORE_LOW"]
+    assert failure_reasons({"score": 0.9, "components": {"colour": 0.9}}, pass_threshold=0.8,
+                           identity_score=0.2, semantic_score=0.3) == []
+    assert failure_reasons({"score": 0.9, "components": {"colour": 0.9}}, pass_threshold=0.8,
+                           identity_score=0.2, identity_threshold=0.5,
+                           semantic_score=0.3, semantic_threshold=0.6) == [
+                               "GARMENT_IDENTITY_LOW", "SEMANTIC_SIMILARITY_LOW"]
+
+
 async def test_low_score_shoot_keeps_images_reviewable(client, monkeypatch):
     """End to end: even when QA scores every image terribly, nothing is 'failed' and Keep still works."""
     from app.ai import qa
@@ -144,9 +161,13 @@ async def test_low_score_shoot_keeps_images_reviewable(client, monkeypatch):
 
     monkeypatch.setattr(settings, "qa_review_threshold", 0.65)  # code default, independent of a local .env
 
+    calls = 0
+
     def terrible(*args, **kwargs):
+        nonlocal calls
+        calls += 1
         return {
-            "score": 0.12,
+            "score": 0.12 if calls % 2 else 0.3,
             "components": {"colour": 0.0, "palette": 0.3},
             "delta_e": 60.0,
             "output_colours": [],
@@ -173,5 +194,10 @@ async def test_low_score_shoot_keeps_images_reviewable(client, monkeypatch):
     assert s["status"] == "done", s
     assert all(o["status"] == "needs_review" for o in s["outputs"]), s["outputs"]
     assert all(o["qa_details"]["low_confidence"] for o in s["outputs"])
+    assert all(o["qa_details"]["attempts"] == 2 for o in s["outputs"])
+    assert all(o["qa_details"]["selected_attempt"] == 2 and o["qa_score"] == 0.3 for o in s["outputs"])
+    assert all(len(o["qa_details"]["candidate_attempts"]) == 2 for o in s["outputs"])
+    assert all(all(c["failure_reasons"] == ["COLOR_MISMATCH", "FIDELITY_SCORE_LOW"]
+                   for c in o["qa_details"]["candidate_attempts"]) for o in s["outputs"])
     r = await client.post(f"/v1/shoots/{s['id']}/outputs/{s['outputs'][0]['id']}/keep", headers=h)
     assert r.status_code == 200 and r.json()["kept"]

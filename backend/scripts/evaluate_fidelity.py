@@ -145,10 +145,27 @@ def evaluate(manifest: Path, split: str, *, verify_images: bool = True) -> dict:
 
 
 def _peak_rss_mb() -> float:
-    import resource
+    try:
+        import resource
+    except ImportError:
+        return _rss_mb() or 0.0
 
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     return round(peak / (1024 * 1024) if sys.platform == "darwin" else peak / 1024, 1)
+
+
+def _rss_mb() -> float | None:
+    """Resident process memory, including native model allocations, where observable."""
+    statm = Path("/proc/self/statm")
+    if statm.is_file():
+        pages = int(statm.read_text().split()[1])
+        return round(pages * os.sysconf("SC_PAGE_SIZE") / (1024 * 1024), 1)
+    try:
+        import psutil
+
+        return round(psutil.Process(os.getpid()).memory_info().rss / (1024 * 1024), 1)
+    except ImportError:
+        return None
 
 
 def signal_rows(manifest: Path, splits: tuple[str, ...], names: list[str], *, registry=None) -> list[dict]:
@@ -177,7 +194,17 @@ def signal_rows(manifest: Path, splits: tuple[str, ...], names: list[str], *, re
         prep_ms = round((time.perf_counter() - prep_started) * 1000, 1)
         ctx = {"registry": registry, "source_qa": source_qa, "preset_kind": pair.preset_kind,
                "category": pair.category}
-        components, latency, errors = signals.run_signals(names, src_view, gen_view, ctx)
+        components, latency, errors, memory = {}, {}, {}, {}
+        for name in names:
+            before, peak_before = _rss_mb(), _peak_rss_mb()
+            scored, timing, failed = signals.run_signals([name], src_view, gen_view, ctx)
+            components.update(scored)
+            latency.update(timing)
+            errors.update(failed)
+            after = _rss_mb()
+            memory[name] = {"rss_before_mb": before, "rss_after_mb": after,
+                            "rss_delta_mb": round(after - before, 1) if before is not None and after is not None else None,
+                            "peak_rss_delta_mb": round(max(0, _peak_rss_mb() - peak_before), 1)}
         rows.append({
             "pair_id": pair.pair_id, "garment_id": pair.garment_id, "split": pair.split,
             "acceptable": pair.acceptable, "severity": pair.severity, "category": pair.category,
@@ -186,7 +213,8 @@ def signal_rows(manifest: Path, splits: tuple[str, ...], names: list[str], *, re
             "overall_identity": mean_rating(pair, "overall_identity") if pair.ratings else None,
             "keep_rate": intent_rate(pair, "keep_intent"),
             "ratings": [(r.rater_id, r.overall_identity) for r in pair.ratings or []],
-            "components": components, "latency_ms": {"segmentation_prep": prep_ms, **latency}, "errors": errors,
+            "components": components, "latency_ms": {"segmentation_prep": prep_ms, **latency},
+            "memory_mb": memory, "errors": errors,
             "mask_source": gen_view.mask_source,
         })
     return rows
@@ -253,6 +281,44 @@ def combination_metrics(rows: list[dict], fit_rows: list[dict], features: tuple[
     return out
 
 
+def benchmark_decisions(rows: list[dict], fit_rows: list[dict], names: list[str]) -> dict:
+    """Apply development-only thresholds to the same held-out labelled pairs.
+
+    The current QA keeps its production threshold. An experimental signal with
+    no usable development threshold is unavailable, not silently marked correct.
+    """
+    from app.ai.fidelity import metrics as fm
+    from app.core.config import settings
+
+    thresholds = {}
+    summaries = {}
+    for name in names:
+        fit = [r for r in fit_rows if r["components"].get(name) is not None]
+        threshold = (settings.qa_pass_threshold if name == "qa_score" else
+                     fm.threshold_for_max_severe_fa([r["components"][name] for r in fit],
+                                                    [r["severity"] for r in fit]) if fit else None)
+        thresholds[name] = threshold
+        scored = 0
+        correct = 0
+        for row in rows:
+            score = row["components"].get(name)
+            if score is None or threshold is None:
+                decision, is_correct = None, None
+            else:
+                decision = "PASS" if score >= threshold else "REVIEW"
+                is_correct = (decision == "PASS") == row["acceptable"]
+                scored += 1
+                correct += is_correct
+            row.setdefault("decisions", {})[name] = {"score": score, "threshold": threshold,
+                                                      "decision": decision, "correct": is_correct}
+        summaries[name] = {"threshold": threshold,
+                           "threshold_source": "production" if name == "qa_score" else "development",
+                           "scored_pairs": scored, "correct": correct,
+                           "incorrect": scored - correct,
+                           "accuracy": correct / scored if scored else None}
+    return summaries
+
+
 def evaluate_signals(manifest: Path, names: list[str], split: str, fit_split: str = "development") -> dict:
     import statistics as st
 
@@ -268,14 +334,30 @@ def evaluate_signals(manifest: Path, names: list[str], split: str, fit_split: st
     rows = signal_rows(manifest, (fit_split, split), names)
     fit_rows = [r for r in rows if r["split"] == fit_split]
     eval_rows = [r for r in rows if r["split"] == split]
-    component_names = sorted({k for r in eval_rows for k in r["components"]})
+    expected = {"current_qa": {"qa_score", "qa_colour", "qa_palette"},
+                "openclip": {"openclip"}, "siglip2": {"siglip2"},
+                "dinov2": {"dinov2_global", "dinov2_local"},
+                "dinov2reg": {"dinov2reg_global", "dinov2reg_local"}}
+    component_names = sorted({k for r in eval_rows for k in r["components"]} |
+                             set().union(*(expected.get(n, set()) for n in names)))
     baseline = "qa_score" if "current_qa" in names else None
     latency = {}
     for name in ["segmentation_prep", *names]:
         values = [r["latency_ms"][name] for r in eval_rows if name in r["latency_ms"]]
         if values:
             latency[name] = {"p50_ms": st.median(values), "p95_ms": percentile(values, 0.95)}
-    available = set(next(iter(eval_rows))["components"]) if eval_rows else set()
+    available = set().union(*(set(r["components"]) for r in eval_rows))
+    decision_names = sorted((set(component_names) - {"mask_coverage"}) &
+                            {"qa_score", "qa_colour", "qa_palette", "openclip", "siglip2", "dinov2_global",
+                             "dinov2_local", "dinov2reg_global", "dinov2reg_local"})
+    decisions = benchmark_decisions(eval_rows, fit_rows, decision_names)
+    memory = {}
+    for name in names:
+        values = [r["memory_mb"][name]["rss_delta_mb"] for r in eval_rows
+                  if r["memory_mb"][name]["rss_delta_mb"] is not None]
+        peaks = [r["memory_mb"][name]["peak_rss_delta_mb"] for r in eval_rows]
+        memory[name] = {"rss_delta_p50_mb": st.median(values) if values else None,
+                        "peak_rss_delta_max_mb": max(peaks) if peaks else None}
     return {
         "benchmark_version": load_pairs(manifest, require_splits=True, verify_images=False)[0].benchmark_version,
         "manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest(),
@@ -288,7 +370,8 @@ def evaluate_signals(manifest: Path, names: list[str], split: str, fit_split: st
                        if c != "mask_coverage"},
         "combinations": {k: combination_metrics(eval_rows, fit_rows, v)
                          for k, v in signals.COMBINATIONS.items() if set(v) <= available},
-        "latency": latency, "peak_rss_mb": _peak_rss_mb(), "models": registry.status(),
+        "decisions": decisions, "latency": latency, "memory_mb": memory,
+        "peak_rss_mb": _peak_rss_mb(), "models": registry.status(),
         "errors": {n: sum(n in r["errors"] for r in eval_rows) for n in names},
         "versions": version_info(),
         "predictions": [{k: v for k, v in r.items() if k != "ratings"} for r in eval_rows],
@@ -301,7 +384,8 @@ def log_signals_to_mlflow(report: dict, experiment: str) -> str:
     from app.ml.tracking import start_benchmark_run
 
     params = {"signals": ",".join(report["signals"]), "fit_split": report["fit_split"],
-              "crop_version": report["crop_version"], "pairs": report["pairs"]}
+              "crop_version": report["crop_version"], "pairs": report["pairs"],
+              "dataset_version": report["benchmark_version"], "manifest_sha256": report["manifest_sha256"]}
     for model in report["models"]:
         if model.get("metadata"):
             params[f"model.{model['key']}"] = f"{model['metadata']['model_id']}@{model['metadata']['revision']}"
@@ -320,6 +404,15 @@ def log_signals_to_mlflow(report: dict, experiment: str) -> str:
         for name, lat in report["latency"].items():
             flat[f"latency.{name}.p50_ms"] = lat["p50_ms"]
             flat[f"latency.{name}.p95_ms"] = lat["p95_ms"]
+        for name, decision in report["decisions"].items():
+            if decision["threshold"] is not None:
+                params[f"threshold.{name}"] = decision["threshold"]
+            if decision["accuracy"] is not None:
+                flat[f"decision.{name}.accuracy"] = decision["accuracy"]
+        for name, mem in report["memory_mb"].items():
+            if mem["peak_rss_delta_max_mb"] is not None:
+                flat[f"memory.{name}.peak_rss_delta_max_mb"] = mem["peak_rss_delta_max_mb"]
+        mlflow.log_params({k: v for k, v in params.items() if k.startswith("threshold.")})
         mlflow.log_metrics({k.replace("+", "_"): float(v) for k, v in flat.items()})
         mlflow.log_dict({k: v for k, v in report.items() if k != "predictions"}, "signals_report.json")
         return run.info.run_id
