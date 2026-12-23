@@ -1,5 +1,5 @@
 """Mock provider: no API key, no cost. Composes the real Apparel onto a studio backdrop so the whole
-pipeline (QA, keep, redo, credits) can be exercised locally. Every 5th seed shifts the hue on purpose,
+pipeline (QA, keep, redo, credits) can be exercised locally. Every 5th nonce shifts the hue on purpose,
 so you can watch QA catch a colour error and retry."""
 
 import random
@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 from app.ai import imaging
-from app.ai.providers.base import GenerationRequest, GenerationResult, ImageProvider
+from app.ai.providers.base import GenerationRequest, GenerationResult, ImageProvider, OnPartial
 
 BACKDROPS = {"studio": (236, 234, 230), "lifestyle": (205, 214, 200), "flatlay": (245, 240, 232)}
 
@@ -18,9 +18,23 @@ class MockProvider(ImageProvider):
     name = "mock"
     supports_seed = True
 
+    def generate_stream(self, req: GenerationRequest, on_partial: OnPartial) -> GenerationResult:
+        """Streams req.partial_images blurred, smaller frames of the final image (like a render resolving)."""
+        start = time.perf_counter()
+        result = self.generate(req)
+        if req.partial_images > 0:
+            final = imaging.load(result.image_png)
+            for i in range(req.partial_images):
+                blur = 12 * (req.partial_images - i)
+                frame = final.reduce(2).filter(ImageFilter.GaussianBlur(blur))
+                if result.first_partial_ms is None:
+                    result.first_partial_ms = int((time.perf_counter() - start) * 1000)
+                on_partial(i, imaging.to_png(frame))
+        return result
+
     def generate(self, req: GenerationRequest) -> GenerationResult:
         start = time.perf_counter()
-        rng = random.Random(req.seed)
+        rng = random.Random(req.nonce)
         time.sleep(rng.uniform(0.5, 1.5))
         w, h = (int(v) for v in req.size.split("x"))
         bg = BACKDROPS.get(req.preset_kind, BACKDROPS["studio"])
@@ -33,21 +47,21 @@ class MockProvider(ImageProvider):
         Apparel = imaging.load(req.Apparel_png)
         mask = imaging.Apparel_mask(Apparel)
         alpha = Image.fromarray((mask * 255).astype(np.uint8)).resize(Apparel.size).filter(ImageFilter.GaussianBlur(2))
-        if req.seed % 5 == 0:
+        if req.nonce % 5 == 0:
             Apparel = _shift_hue(Apparel, 0.18)  # deliberate error for QA to catch
         scale = min(w * 0.7 / Apparel.width, h * 0.7 / Apparel.height)
         size = (int(Apparel.width * scale), int(Apparel.height * scale))
         Apparel, alpha = Apparel.resize(size), alpha.resize(size)
         jitter = rng.randint(-w // 20, w // 20)
         canvas.paste(Apparel, ((w - size[0]) // 2 + jitter, (h - size[1]) // 2), alpha)
-        draw.text((24, 24), f"MOCK - {req.preset_kind} - seed {req.seed}", fill=(90, 90, 90))
+        draw.text((24, 24), f"MOCK - {req.preset_kind} - nonce {req.nonce}", fill=(90, 90, 90))
 
         return GenerationResult(
             image_png=imaging.to_png(canvas),
             provider=self.name,
             model="mock-1",
             latency_ms=int((time.perf_counter() - start) * 1000),
-            meta={"seed": req.seed},
+            meta={"nonce": req.nonce},
         )
 
 

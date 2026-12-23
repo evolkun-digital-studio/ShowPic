@@ -151,13 +151,15 @@ async def test_every_output_has_durable_attempt_lineage_and_stage_timings(client
     assert set(metrics["stage_latency_ms"]["first_preview_ms"]) == {"p50", "p95", "p99"}
 
 
-async def test_seed_is_recorded_only_when_the_provider_uses_it(client, monkeypatch):
+async def test_seed_is_sent_only_when_the_provider_uses_it(client, monkeypatch):
+    """attempt_nonce (column "seed") is always recorded and is NOT a seed; a provider gets one in its settings only
+    when it really accepts a seed."""
     monkeypatch.setattr(MockProvider, "supports_seed", False)
     h = await signup(client, f"seed-{uuid.uuid4().hex[:6]}@example.com")
     g = await ready_Apparel(client, h)
     shoot = await new_shoot(client, h, g, n=1)
     out = output_row(shoot["outputs"][0]["id"])
-    assert out.seed is None and "seed" not in out.generation_meta
+    assert out.attempt_nonce is not None and "seed" not in out.generation_meta
     assert all("seed" not in a.provider_settings for a in attempts(out.id))
 
 

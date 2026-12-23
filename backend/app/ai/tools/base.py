@@ -57,6 +57,10 @@ class TryParams(Params):
     style_id: str | None = Field(default=None, max_length=40)
     camera: Literal[tuple(prompts.CAMERA_ANGLES)] = "auto"  # type: ignore[valid-type]
     light: Literal[tuple(prompts.LIGHTS)] = "auto"  # type: ignore[valid-type]
+    # How closely the library photo is followed (prompts module docstring). match: its photography is copied and
+    # camera / light are ignored; loose: the reference is mood only and camera / light win. Stored shoots without
+    # it are treated as loose, so they regenerate exactly as before.
+    style_strength: Literal[prompts.STYLE_STRENGTHS] = prompts.DEFAULT_STYLE_STRENGTH  # type: ignore[valid-type]
 
     @field_validator("style_id")
     @classmethod
@@ -130,7 +134,7 @@ class Tool:
                 "Use image 2 for back details." if shoot.preset_snapshot.get("back") else "",
                 *self.style_lines(),
                 prompts.FIDELITY_RULES,
-                prompts.REALISM_RULES,
+                *prompts.realism_rules(styled=bool(self.style)),  # a style reference sets the grade itself
                 "PRESERVE: " + self.preserve,
             ]
         )
@@ -156,7 +160,7 @@ class Tool:
                 prompt=self.text,
                 Apparel_png=self.png,
                 reference_pngs=self.refs,
-                seed=output.seed,
+                nonce=output.attempt_nonce,
                 size=settings.image_size,
                 quality=settings.image_quality,
                 preset_kind=self.name,
