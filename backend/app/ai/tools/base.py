@@ -3,16 +3,18 @@
 import uuid
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.ai import imaging, prompts, qa
-from app.ai.prompts import MAX_CUSTOM_PROMPT, MAX_REFERENCE_NOTE
+from app.ai.prompts import MAX_CUSTOM_PROMPT
 from app.ai.providers.base import GenerationRequest, GenerationResult
 from app.core.config import settings
 from app.core.errors import AppError
 
-ReferenceRole = Literal["model", "outfit", "pose"]
-MAX_REFS_TOTAL = 6
+LEGACY_FIELDS = ("references", "reference_note", "model_ref_mode")
+REFERENCE_MODE_REMOVED = (
+    "Reference photos are no longer supported: every shoot is now styled from the ShowPic editorial library"
+)
 
 
 class Params(BaseModel):
@@ -33,12 +35,9 @@ class Look(Params):
     vary_model: bool = False
 
 
-class ReferenceIn(Params):
-    key: str = Field(min_length=1, max_length=500)
-    role: ReferenceRole
-
-
 class ReferenceOut(BaseModel):
+    """Read-only: reference photos stored on shoots made before the style library replaced them."""
+
     key: str
     role: str
     url: str | None
@@ -48,16 +47,37 @@ class TryParams(Params):
     preset_id: uuid.UUID
     brand_model_id: uuid.UUID | None = None
     priority: Literal["realtime", "batch"] = "realtime"
-    # realistic = our prompt + look options; custom = the brand's scene text; reference = from reference images
-    prompt_mode: Literal["realistic", "custom", "reference"] = "realistic"
+    # realistic = our prompt + look options; custom = the brand's scene text. Both are styled from the library.
+    prompt_mode: Literal["realistic", "custom"] = "realistic"
     custom_prompt: str | None = Field(default=None, max_length=MAX_CUSTOM_PROMPT)
-    look: Look = Look()  # realistic and custom only; ignored (stored as {}) in reference mode
-    # Reference mode only: optional short instruction, e.g. "same vibe but in daylight" (stored in custom_prompt)
-    reference_note: str | None = Field(default=None, max_length=MAX_REFERENCE_NOTE)
-    # Reference mode only: photos uploaded via POST /v1/uploads/sign. See validate_references for the rules.
-    references: list[ReferenceIn] = Field(default_factory=list, max_length=MAX_REFS_TOTAL)
-    model_ref_mode: Literal["inspiration", "same_person"] = "inspiration"
+    look: Look = Look()
     consent_confirmed: bool = False
+    # Guided flow: a library photo id sets the scene ("none" = use the preset's own scene, no library photo;
+    # unset = the worker picks one). camera / light override the angle and light; "auto" leaves them as they are.
+    style_id: str | None = Field(default=None, max_length=40)
+    camera: Literal[tuple(prompts.CAMERA_ANGLES)] = "auto"  # type: ignore[valid-type]
+    light: Literal[tuple(prompts.LIGHTS)] = "auto"  # type: ignore[valid-type]
+
+    @field_validator("style_id")
+    @classmethod
+    def _known_style(cls, v):
+        from app.ai import style_library
+
+        if v is not None and v != "none" and style_library.get_entry(v) is None:
+            raise ValueError("unknown style library entry")
+        return v
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_reference_mode(cls, data):
+        """Old clients may still send reference mode: a clear 400 instead of a generic validation error.
+        AppError is not a ValueError, so pydantic lets it through to the API's error handler."""
+        if isinstance(data, dict):
+            if data.get("prompt_mode") == "reference" or data.get("references") or data.get("reference_note"):
+                raise AppError("reference_mode_removed", REFERENCE_MODE_REMOVED, 400)
+            # empty leftovers from old clients, and model_ref_mode (only meant something with model references)
+            data = {k: v for k, v in data.items() if k not in LEGACY_FIELDS}
+        return data
 
 
 class ShootIn(TryParams):
@@ -83,7 +103,12 @@ class Tool:
     needs_source_photo = True
     accepts_garment = False
     local = False
-    reference = None
+    # Set by the worker when the tool uses a style library photo: {"guide", "entry", "image": 1-based index}
+    style = None
+
+    def wants_style(self, params) -> bool:
+        """True when no preset option was chosen and the style library supplies the pose or scene."""
+        return False
 
     def validate(self, shoot, params):
         if self.needs_garment and not shoot.Apparel_id:
@@ -103,11 +128,21 @@ class Tool:
             [
                 self.instruction(shoot, params),
                 "Use image 2 for back details." if shoot.preset_snapshot.get("back") else "",
+                *self.style_lines(),
                 prompts.FIDELITY_RULES,
                 prompts.REALISM_RULES,
                 "PRESERVE: " + self.preserve,
             ]
         )
+
+    def style_lines(self) -> list[str]:
+        if not self.style:
+            return []
+        return [
+            f"Image {self.style['image']} is the STYLE REFERENCE.",
+            prompts.STYLE_REFERENCE_RULE,
+            "STYLE GUIDE: " + self.style["guide"],
+        ]
 
     def run(self, shoot, output, params):
         from app.workers.pipeline import _generate_with_fallback
@@ -126,7 +161,7 @@ class Tool:
                 quality=settings.image_quality,
                 preset_kind=self.name,
             )
-            result = _generate_with_fallback(shoot, req)
+            result = _generate_with_fallback(shoot, req, getattr(self, "lineage_context", None))
         return result.image_png, result
 
     def qa(self, shoot, output_img, params):

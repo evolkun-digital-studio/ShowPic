@@ -71,7 +71,7 @@ export function Card({ children, className }: { children: ReactNode; className?:
 
 const badgeTones = {
   neutral: "bg-[#E4E6E9] text-[#2B2F33] border-transparent",
-  good: "bg-[#D8FFC4] text-[#1F5A1A] border-transparent",
+  good: "bg-[#0A0A0A] text-white border-transparent",
   warn: "bg-[#FFE4D6] text-[#9A3B0E] border-transparent",
   analysing: "bg-[#FFF4D6] text-[#8A6100] border-transparent",
   bad: "bg-red-50 text-red-700 border-red-200",

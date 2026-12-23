@@ -8,7 +8,9 @@ import { Bookmark, Download, Loader2, Share2, UserRoundPlus } from "lucide-react
 import { ActionTile, Card, ErrorBox, Img, Pill, StudioShell, btnPrimary, btnSecondary, cx } from "@/components/studio/StudioShell";
 import { ANGLES, POSES, SCENES } from "@/config/studio";
 import { api } from "@/lib/api";
+import { ProtectedImage } from "@/components/ProtectedImage";
 import { editLook, getShoot, isLookSaved, toggleSavedLook } from "@/lib/studio-api";
+import { isDemoId } from "@/lib/studio-mode";
 import type { Angle, Pose, Scene } from "@/lib/types";
 
 type View = "Apparel" | "On model" | "Compare";
@@ -35,6 +37,9 @@ function Look() {
 
   const data = shoot.data;
   const current = data?.images.find((i) => i.id === selected) ?? data?.images[0];
+  // Demo shoots show canned sample images: never place them next to the user's garment as if generated from it.
+  const demo = isDemoId(id);
+  const shownView: View = demo ? "On model" : view;
 
   useEffect(() => {
     if (current) { setPose(current.pose); setAngle(current.angle); setScene(current.scene); setSaved(isLookSaved(current.id)); }
@@ -65,7 +70,8 @@ function Look() {
     }
   }
 
-  /** Real shoots download only the metadata-free copy of a kept image; demo images are plain files. */
+  /** Real shoots download the metadata-free copy. An image not kept yet is kept first (it uses the credit
+   *  already reserved for it when the shoot started), then downloaded. Demo images are plain files. */
   async function download() {
     const img = current!;
     if (img.position === undefined) {
@@ -75,17 +81,21 @@ function Look() {
       a.click();
       return;
     }
-    if (!img.downloadUrl) {
-      setNotice("Keep this image on the shoot page first; downloads are metadata-free copies of kept images.");
-      return;
-    }
     setDownloading(true);
-    setNotice("Removing metadata...");
+    setNotice(null);
     try {
-      await api.downloadOutput({ download_url: img.downloadUrl, position: img.position });
-      setNotice("Metadata removed - download started.");
+      let url = img.downloadUrl;
+      if (!url) {
+        setNotice("Saving this image to your shoot...");
+        url = (await api.keep(data!.id, img.id)).download_url;
+        void qc.invalidateQueries({ queryKey: ["studio-shoot", id] });
+      }
+      if (!url) throw new Error("This image can't be downloaded yet - try again in a moment.");
+      setNotice("Preparing download...");
+      await api.downloadOutput({ download_url: url, position: img.position });
+      setNotice("Download started.");
     } catch (e) {
-      setNotice(e instanceof Error ? `${e.message}` : "Cleaning failed - retry.");
+      setNotice(e instanceof Error ? e.message : "Download failed - try again.");
     } finally {
       setDownloading(false);
     }
@@ -112,31 +122,41 @@ function Look() {
       <div className="mb-6 flex flex-wrap items-end gap-4">
         <div className="mr-auto min-w-0">
           <p className="text-[12px] font-semibold tracking-wider text-sp-text3">STEP 3 · THE LOOK</p>
-          <h1 className="mt-1 break-words text-[24px] font-normal sm:text-[30px]"><span className="text-sp-text">{data.apparel.name} on {data.modelName}</span> <span className="text-sp-text3">· {current.scene}</span></h1>
+          <h1 className="mt-1 break-words text-[24px] font-normal sm:text-[30px]"><span className="text-sp-text">{demo ? "Sample look" : `${data.apparel.name} on ${data.modelName}`}</span> <span className="text-sp-text3">· {current.scene}</span></h1>
         </div>
-        <div role="group" aria-label="View" className="flex w-full rounded-full border border-white bg-sp-card p-1 sm:w-auto">
+        {!demo && <div role="group" aria-label="View" className="flex w-full rounded-full border border-white bg-sp-card p-1 sm:w-auto">
           {(["Apparel", "On model", "Compare"] as View[]).map((v) => (
             <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}
               className={cx("min-h-[44px] flex-1 rounded-full px-3 text-[13px] font-semibold sm:flex-none sm:px-5", view === v ? "bg-white on-white text-[#0B0B0D]" : "text-sp-text2 hover:text-sp-text")}>
               {v}
             </button>
           ))}
-        </div>
+        </div>}
       </div>
+      {demo && (
+        <p role="note" className="mb-6 rounded-[14px] bg-[#FFF4E5] px-4 py-3 text-[13.5px] font-semibold text-[#7A4B00]">
+          Demo: this is a sample image from our gallery. It was not generated from your garment.{" "}
+          <Link href="/shoot" className="underline underline-offset-2">Sign in to shoot your own</Link>
+        </p>
+      )}
 
       <div className="flex flex-wrap gap-6">
         <div className="min-w-0 flex-1 basis-full lg:basis-0">
-          {view === "Compare" ? (
+          {shownView === "Compare" ? (
             <div className="grid grid-cols-2 gap-3 sm:gap-4">
               <figure><ApparelStage /><figcaption className="mt-2 text-[12px] text-sp-text2">Apparel</figcaption></figure>
               <figure>
-                <Img src={current.url} alt={`On model, ${current.pose}, ${current.angle}`} className="outline outline-2 outline-white" sizes="600px" />
+                <ProtectedImage src={current.url} alt={`On model, ${current.pose}, ${current.angle}`} preview={!!current.preview} ratio="3/4" className="rounded-[14px] bg-sp-inset outline outline-2 outline-white" />
                 <figcaption className="mt-2 text-[12px] text-sp-text2">On model · {current.pose} · {current.angle}</figcaption>
               </figure>
             </div>
           ) : (
             <div className="mx-auto max-h-[760px] max-w-[608px]">
-              {view === "Apparel" ? <ApparelStage big /> : <Img src={current.url} alt="On model" ratio="4/5" sizes="(max-width: 640px) 100vw, 608px" />}
+              {shownView === "Apparel" ? <ApparelStage big /> : (
+                <>
+                  <ProtectedImage src={current.url} alt="On model" preview={!!current.preview} ratio="4/5" className="rounded-[14px] bg-sp-inset" />
+                </>
+              )}
             </div>
           )}
         </div>
@@ -181,7 +201,7 @@ function Look() {
               icon={Bookmark}
               label={saved ? "Saved" : "Save"}
               onClick={() => {
-                const now = toggleSavedLook({ shootId: data.id, imageId: current.id, url: current.url, title: `${data.apparel.name} on ${data.modelName} · ${current.scene}` });
+                const now = toggleSavedLook({ shootId: data.id, imageId: current.id, url: current.url, preview: current.preview, title: `${data.apparel.name} on ${data.modelName} · ${current.scene}` });
                 setSaved(now);
                 setNotice(now ? "Saved to My looks." : "Removed from My looks.");
               }}
@@ -198,7 +218,7 @@ function Look() {
           {data.images.map((im, i) => (
             <button key={im.id} type="button" aria-pressed={im.id === current.id} aria-label={`Shot ${i + 1}: ${im.pose}, ${im.angle}`} onClick={() => setSelected(im.id)}
               className={cx("rounded-[14px]", im.id === current.id && "outline outline-2 outline-white")}>
-              <Img src={im.url} alt="" sizes="200px" />
+              <ProtectedImage src={im.url} alt="" preview={!!im.preview} ratio="3/4" className="rounded-[14px] bg-sp-inset" />
             </button>
           ))}
         </div>

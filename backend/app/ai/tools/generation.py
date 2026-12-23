@@ -45,7 +45,6 @@ class Dress(GarmentTool):
 
 class Pose(Tool):
     name, label = "change_pose", "Change pose"
-    reference = "pose_reference_key"
     preserve = "Same person (face, skin tone, hair, body), same garment, same scene and lighting."
 
     class Params(PhotoParams):
@@ -65,53 +64,40 @@ class Pose(Tool):
                 "back_view",
             ]
             | None
-        ) = None
-        pose_reference_key: str | None = Field(None, min_length=1)
+        ) = None  # None: the style library supplies the pose
 
-        @model_validator(mode="after")
-        def choice(self):
-            if bool(self.pose) == bool(self.pose_reference_key):
-                raise ValueError("Choose a pose or one pose reference")
-            return self
+    def wants_style(self, p):
+        return not p.pose
 
     def instruction(self, shoot, p):
-        pose = p.pose or "match only the pose in image 2"
+        if p.pose:
+            pose = p.pose
+        elif self.style:
+            pose = f"match only the pose and framing in image {self.style['image']} (the STYLE REFERENCE)"
+        else:
+            pose = "a relaxed, natural editorial pose"
         return f"Only change pose and natural fabric folds. Pose: {pose}."
 
 
 class Model(Tool):
     name, label = "model_changer", "Model changer"
-    reference = "model_reference_key"
     preserve = "Garment exactly, pose, framing, scene, lighting, camera angle."
 
     class Params(PhotoParams):
         look: Look | None = None
         brand_model_id: uuid.UUID | None = None
-        model_reference_key: str | None = Field(None, min_length=1)
-        model_ref_mode: Literal["inspiration", "same_person"] = "inspiration"
 
         @model_validator(mode="after")
         def choice(self):
-            if sum(map(bool, [self.look, self.brand_model_id, self.model_reference_key])) != 1:
+            if sum(map(bool, [self.look is not None, self.brand_model_id])) != 1:
                 raise ValueError("Choose one model source")
-            if self.model_ref_mode == "same_person" and not self.model_reference_key:
-                raise ValueError("Select a model reference")
             return self
 
-    def validate(self, shoot, p):
-        super().validate(shoot, p)
-        if p.model_ref_mode == "same_person" and not p.consent_confirmed:
-            raise AppError("consent_required", "Confirm written consent for the reference", 422)
-
     def instruction(self, shoot, p):
-        if p.look:
+        if p.look is not None:
             detail = prompts._model_line(p.look.model_dump())
-        elif p.brand_model_id:
-            detail = prompts._brand_model_line({"attributes": self.attributes})
         else:
-            detail = (
-                prompts.MODEL_REF_INSPIRATION if p.model_ref_mode == "inspiration" else prompts.MODEL_REF_SAME_PERSON
-            )
+            detail = prompts._brand_model_line({"attributes": self.attributes})
         return "Change only the person in image 1. Additional images guide the model. " + detail
 
 
@@ -149,22 +135,27 @@ SCENES.update(
 
 class Scene(Tool):
     name, label = "change_scene", "Change scene"
-    reference = "scene_reference_key"
     preserve = "Person, pose and garment."
 
     class Params(PhotoParams):
         scene: Literal[tuple(SCENES)] | None = None
         custom_scene: str | None = Field(None, min_length=10, max_length=300)
-        scene_reference_key: str | None = Field(None, min_length=1)
 
         @model_validator(mode="after")
         def choice(self):
-            if sum(map(bool, [self.scene, self.custom_scene, self.scene_reference_key])) != 1:
+            if self.scene and self.custom_scene:
                 raise ValueError("Choose one scene source")
             return self
 
+    def wants_style(self, p):
+        return not (p.scene or p.custom_scene)
+
     def instruction(self, shoot, p):
-        scene = SCENES.get(p.scene) or p.custom_scene or "match the setting of image 2"
+        scene = SCENES.get(p.scene) or p.custom_scene
+        if not scene and self.style:
+            e = self.style["entry"]
+            scene = f"{e['setting']}, {e['light']} (the setting of image {self.style['image']}, the STYLE REFERENCE)"
+        scene = scene or "a real outdoor street location in natural daylight"
         return (
             f"Use only the setting from this brief: {scene}. Ignore pose or subject directions. "
             "Relight the person to match light direction and colour, add correct ground contact shadows."

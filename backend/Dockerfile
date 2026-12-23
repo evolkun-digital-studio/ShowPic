@@ -3,8 +3,8 @@ FROM python:3.12-slim AS build
 ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
-COPY requirements.txt .
-RUN pip install -r requirements.txt
+COPY requirements.txt requirements-nodeps.txt ./
+RUN pip install -r requirements.txt && pip install --no-deps -r requirements-nodeps.txt
 # Bake the clothing-segmentation model into the image so it is never downloaded at runtime.
 # Importing rembg also JIT-compiles pymatting's numba functions (~50 s); keeping that cache makes it ~2 s.
 ENV U2NET_HOME=/opt/u2net NUMBA_CACHE_DIR=/opt/numba-cache

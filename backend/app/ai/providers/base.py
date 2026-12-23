@@ -30,11 +30,13 @@ class GenerationResult:
     tokens_out: int = 0
     cost_usd: float = 0.0
     latency_ms: int = 0
+    request_id: str | None = None
     meta: dict = field(default_factory=dict)
 
 
 class ImageProvider:
     name = "base"
+    supports_seed = False
 
     def generate(self, req: GenerationRequest) -> GenerationResult:  # pragma: no cover
         raise NotImplementedError

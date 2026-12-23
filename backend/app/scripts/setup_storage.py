@@ -37,7 +37,8 @@ def main(retries: int = 30) -> None:
                     {
                         "AllowedOrigins": settings.cors_origin_list,
                         "AllowedMethods": ["GET", "PUT", "HEAD"],
-                        "AllowedHeaders": ["*"],
+                        # Browser direct uploads send only Content-Type (it is part of the presigned signature)
+                        "AllowedHeaders": ["Content-Type"],
                         "ExposeHeaders": ["ETag"],
                         "MaxAgeSeconds": 3600,
                     }

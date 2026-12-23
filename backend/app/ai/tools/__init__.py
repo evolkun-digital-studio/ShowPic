@@ -1,4 +1,3 @@
-from .base import MAX_REFS_TOTAL as MAX_REFS_TOTAL
 from .base import ReferenceOut as ReferenceOut
 from .base import ShootIn as ShootIn
 from .generation import Angle, Dress, Flatlay, Model, Pose, ScenarioShoot, Scene, TryOn

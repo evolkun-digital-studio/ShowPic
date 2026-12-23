@@ -9,7 +9,7 @@ import pytest
 from app.core.config import settings
 from app.core.errors import AppError
 from app.core.filetokens import make_file_token, read_file_token
-from tests.conftest import api_path, Apparel_photo, get_url, put_url, signup, upload
+from tests.conftest import Apparel_photo, api_path, get_url, put_url, signup, upload
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -20,6 +20,17 @@ async def sign(client, headers, content_type="image/jpeg", size=1000) -> dict:
     )
     assert r.status_code == 200, r.text
     return r.json()[0]
+
+
+async def test_s3_client_timeouts_and_retries_are_bounded():
+    """A failed S3 request must release a worker thread well before broker redelivery."""
+    from app.core import storage
+
+    config = storage.internal.meta.config
+    assert config.connect_timeout == 5
+    assert config.read_timeout == 60
+    assert config.retries == {"mode": "standard", "total_max_attempts": 3}
+    assert config.retries["total_max_attempts"] * (config.connect_timeout + config.read_timeout) < 3600
 
 
 # ---------- tokens ----------

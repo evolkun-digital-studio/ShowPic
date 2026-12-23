@@ -261,7 +261,7 @@ export default function Landing() {
             <p className="mt-3 max-w-sm text-[15px] leading-relaxed text-[#686868]">
               Choose from diverse AI fashion models to match your brand&apos;s creative direction.
             </p>
-            <Link href="/brand-models" className={`${BTN} mt-6`}>Explore AI models</Link>
+            <Link href="/shoot" className={`${BTN} mt-6`}>Start a shoot</Link>
           </div>
           <Reveal>
             <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">

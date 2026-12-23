@@ -129,7 +129,7 @@ export function Pill({ active, onClick, children }: { active?: boolean; onClick?
       onClick={onClick}
       className={cx(
         "min-h-[44px] rounded-full border px-4 text-[13px] font-medium transition",
-        active ? "border-transparent bg-sp-sidebar-active" : "border-sp-border bg-white hover:bg-sp-sidebar-active",
+        active ? "border-transparent bg-[#0A0A0A] text-white" : "border-transparent bg-sp-inset hover:bg-[#E4E4E0]",
       )}
     >
       {children}
@@ -149,7 +149,7 @@ export function Chip({ active, onClick, children, disabled, className }: { activ
       onClick={onClick}
       className={cx(
         chipCls,
-        active ? "border-[#8CCB6E] bg-sp-sidebar-active text-sp-sidebar-active-text" : "border-[#E3E6EA] bg-white hover:bg-[#EEFFE6]",
+        active ? "border-transparent bg-[#0A0A0A] text-white" : "border-transparent bg-sp-inset hover:bg-[#E4E4E0]",
         className,
       )}
     >
@@ -161,7 +161,7 @@ export function Chip({ active, onClick, children, disabled, className }: { activ
 export const btnPrimary =
   "btn-dark inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full px-6 py-3.5 text-sm font-semibold transition";
 export const btnSecondary =
-  "inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full border border-sp-border bg-white px-6 text-sm font-semibold text-sp-primary transition hover:border-sp-secondary disabled:cursor-not-allowed disabled:opacity-40";
+  "inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-sp-inset px-6 text-sm font-semibold text-sp-primary transition hover:bg-[#E4E4E0] disabled:cursor-not-allowed disabled:opacity-40";
 export const PillToggle = Pill;
 
 export function PrimaryButton({ className, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
@@ -249,7 +249,7 @@ function ProfileMenu({ signedIn, name }: { signedIn: boolean; name: string }) {
         <IconCircle icon={User} size={40} />
       </button>
       {open && (
-        <div role="menu" className="sp-panel absolute right-0 top-[calc(100%+8px)] z-40 w-56 rounded-[20px] border border-sp-border bg-sp-card p-2 [box-shadow:var(--sidebar-shadow)]">
+        <div role="menu" className="sp-panel absolute right-0 top-[calc(100%+8px)] z-40 w-56 rounded-[20px] bg-white p-2 [box-shadow:var(--sidebar-shadow)]">
           {name && <p className="truncate px-3 pb-2 pt-1 text-[12px] text-sp-secondary">{name}</p>}
           <Link role="menuitem" href="/settings" className={item}><IconBadge icon={Settings} size={34} /> Settings</Link>
           <button role="menuitem" type="button" onClick={logout} className={item}><IconBadge icon={LogOut} size={34} /> Sign out</button>

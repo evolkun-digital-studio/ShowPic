@@ -6,8 +6,6 @@ import type { Me } from "@/lib/api";
 
 // Older (app) routes share the studio shell: sidebar, header (credits, Get credits, profile menu) and breadcrumb.
 const LABELS: [prefix: string, label: string][] = [
-  ["/garments", "Apparel"],
-  ["/brand-models", "AI models"],
   ["/dashboard", "Shoots"],
   ["/shoots", "Shoots"],
   ["/credits", "Credits"],

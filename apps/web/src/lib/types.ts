@@ -22,6 +22,15 @@ export type ShootRequest = {
   pose?: Pose;
   shots: number;
   tool: ToolId;
+  /** Guided flow (/shoot): server preset slug, library photo id ("none" = plain preset scene), camera, light and
+   *  the model's look. All optional so older callers keep working. */
+  presetSlug?: string;
+  styleId?: string;
+  camera?: string;
+  light?: string;
+  gender?: string;
+  skinTone?: string;
+  sceneLabel?: string;
 };
 
 export type ShotImage = {
@@ -33,6 +42,8 @@ export type ShotImage = {
   /** Real (signed-in) shoots only: position in the shoot, and the metadata-free download URL once the image is kept. */
   position?: number;
   downloadUrl?: string | null;
+  /** A watermarked preview of an unkept image (real shoots); demo images are plain files. */
+  preview?: boolean;
 };
 
 export type ShootStatus = "queued" | "processing" | "done" | "failed";
@@ -47,5 +58,8 @@ export type ShootResult = {
   scene: Scene;
   error?: string | null;
 };
+
+/** ready / rejected (photo problems) / analysis_failed (could not finish; retryable) / timed_out (still running). */
+export type ApparelCheck = { status: "ready" | "rejected" | "analysis_failed" | "timed_out"; issues: string[]; warnings: string[] };
 
 export type LookEdit = { pose: Pose; angle: Angle; scene: Scene };

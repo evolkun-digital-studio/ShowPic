@@ -9,8 +9,10 @@ import { api, uploadFiles, newIdempotencyKey, type ToolSpec, type Job, type Shoo
 import { useRequireAuth } from "@/lib/auth";
 import { useDrawer } from "@/components/useDrawer";
 import { OutputCard, busy, useShootEvents } from "@/components/OutputCard";
+import { FALLBACK_POLL_MS } from "@/lib/shoot-events";
 import { StudioShell, IconBadge, Img, btnPrimary, cx } from "@/components/studio/StudioShell";
 import { ErrorNote } from "@/components/ui";
+import { ProtectedImage } from "@/components/ProtectedImage";
 import { forms, defaults, type Values } from "./Forms";
 import { BottomSheet, SheetSelect } from "@/components/mobile/Sheet";
 import { BeforeAfterSlider, ExamplePreview, GenerateButton, PreviewShimmer, ToolTitle, UploadTile } from "@/components/mobile/ToolMobile";
@@ -336,7 +338,13 @@ function InputPicker({ spec, input, pick, label, second, result, clearResult }: 
                     className="rounded-xl aria-pressed:ring-2"
                     onClick={() => pick({ source_output_id: o.id })}
                   >
-                    <Img src={o.image_url!} alt="Previous result" />
+                    <ProtectedImage
+                      src={o.image_url!}
+                      alt="Previous result"
+                      preview={o.preview}
+                      ratio="3/4"
+                      className="rounded-[14px] bg-sp-inset"
+                    />
                   </button>
                 ))}
         </div>
@@ -406,8 +414,16 @@ function ToolHistory({ name, select }: { name: string; select: (id: string) => v
           .flatMap((p) => p.items)
           .map((s) => (
             <button key={s.id} type="button" className="w-16 shrink-0 text-left text-xs" onClick={() => select(s.id)}>
-              {(s.outputs[0]?.image_url || s.source_url) && (
-                <Img src={(s.outputs[0]?.image_url || s.source_url)!} alt={s.status} ratio="1" />
+              {s.outputs[0]?.image_url ? (
+                <ProtectedImage
+                  src={s.outputs[0].image_url}
+                  alt={s.status}
+                  preview={s.outputs[0].preview}
+                  ratio="1"
+                  className="rounded-[14px] bg-sp-inset"
+                />
+              ) : (
+                s.source_url && <Img src={s.source_url} alt={s.status} ratio="1" />
               )}
               {new Date(s.created_at).toLocaleString()}
             </button>
@@ -421,13 +437,17 @@ function ToolHistory({ name, select }: { name: string; select: (id: string) => v
 }
 
 function ResultsGrid({ id, refresh, mobileFlatlay = false }: { id: string; refresh: () => void; mobileFlatlay?: boolean }) {
+  const liveRef = useRef(false);
   const job = useQuery({
     queryKey: ["shoot", id],
     queryFn: () => api.shoot(id),
-    refetchInterval: (q) => (busy(q.state.data) ? 2500 : false),
+    refetchInterval: (q) => (!liveRef.current && busy(q.state.data) ? FALLBACK_POLL_MS : false),
   });
   const s = job.data;
-  useShootEvents(id, busy(s));
+  const live = useShootEvents(id, !s || busy(s));
+  useEffect(() => {
+    liveRef.current = live;
+  }, [live]);
   const finish = useMutation({ mutationFn: () => api.finalize(id), onSuccess: refresh });
   if (!s) return <ErrorNote error={job.error} />;
   const firstDone = s.outputs.find((o) => o.image_url && ["ready", "needs_review"].includes(o.status));
@@ -505,7 +525,7 @@ function Workspace({ spec }: { spec: ToolSpec }) {
     update((prev) => ({
       ...prev,
       [k]: value,
-      ...(["model", "model_reference_key", "model_ref_mode", "real"].includes(k) ? { consent: "no" } : {}),
+      ...(k === "real" ? { consent: "no" } : {}),
     }));
     renew(newIdempotencyKey());
   };
@@ -519,10 +539,6 @@ function Workspace({ spec }: { spec: ToolSpec }) {
   const Form = forms[name];
   const upload = !!input.source_keys && name !== "remove_background";
   const params = buildParams(name, v, upload);
-  const exact =
-    v.model_ref_mode === "same_person" &&
-    ((v.mode === "reference" && name === "model_changer") || (v.prompt_mode === "reference" && !!v.model));
-  const invalidRef = v.prompt_mode === "reference" && !!v.model && (!!v.brand_model_id || preset?.kind === "flatlay");
   const refresh = () => {
     for (const k of ["shoot", "shoots", "credits", "studio-credits", "tool-history", "Apparels"])
       qc.invalidateQueries({ queryKey: [k] });
@@ -544,7 +560,7 @@ function Workspace({ spec }: { spec: ToolSpec }) {
         document.getElementById("results")?.scrollIntoView({ block: "start" });
     },
   });
-  const disabled = !params || invalidRef || !Object.keys(input).length || (credits.data?.balance ?? -1) < price * count;
+  const disabled = !params || !Object.keys(input).length || (credits.data?.balance ?? -1) < price * count;
   return (
     <>
       <form
@@ -567,8 +583,7 @@ function Workspace({ spec }: { spec: ToolSpec }) {
           second={name === "ai_model_tryon" ? <ModelTile value={v.brand_model_id ?? ""} set={(id) => set("brand_model_id", id)} /> : undefined} />
         {name === "flatlay" && id && <div className="md:hidden"><ResultsGrid key={id} id={id} refresh={refresh} mobileFlatlay /></div>}
         <Form spec={spec} v={v} set={set} presets={options} />
-        {invalidRef && <p>Model references need a model preset and no brand model.</p>}
-        {(v.angle === "back" || (v.pose === "back_view" && v.mode !== "reference")) && (
+        {(v.angle === "back" || (v.pose === "back_view" && v.mode !== "style_library")) && (
           <p>Back details are guessed unless the garment includes a back photo.</p>
         )}
         {upload && (
@@ -581,7 +596,7 @@ function Workspace({ spec }: { spec: ToolSpec }) {
             This photo shows a real person
           </label>
         )}
-        {((upload && v.real !== "no") || exact) && (
+        {upload && v.real !== "no" && (
           <label>
             <input
               type="checkbox"

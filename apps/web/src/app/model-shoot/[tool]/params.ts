@@ -19,52 +19,31 @@ export function buildParams(name: string, v: Values, upload: boolean): Record<st
   const isHex = (s: string) => /^#[a-f0-9]{6}$/i.test(s);
   switch (name) {
     case "ai_model_tryon": {
-      const ref = v.prompt_mode === "reference";
-      const references = ref
-        ? ["model", "outfit", "pose"].filter((role) => v[role]).map((role) => ({ role, key: v[role] }))
-        : [];
-      if (
-        !v.preset_id ||
-        (ref && !references.length) ||
-        (v.prompt_mode === "custom" && (v.custom_prompt ?? "").trim().length < 10)
-      )
-        return null;
-      if (ref && v.model && (v.brand_model_id || (v.model_ref_mode === "same_person" && !consent_confirmed)))
-        return null;
+      const custom = v.prompt_mode === "custom";
+      if (!v.preset_id || (custom && (v.custom_prompt ?? "").trim().length < 10)) return null;
       return {
         preset_id: v.preset_id,
         brand_model_id: v.brand_model_id || null,
-        prompt_mode: v.prompt_mode,
+        prompt_mode: custom ? "custom" : "realistic",
         look,
-        custom_prompt: v.prompt_mode === "custom" ? v.custom_prompt : null,
-        references,
-        model_ref_mode: v.model_ref_mode,
+        custom_prompt: custom ? v.custom_prompt : null,
         consent_confirmed,
-        reference_note: ref ? v.reference_note : null,
       };
     }
     case "dress_tryon":
       return { length: v.length, occasion: v.occasion, look };
     case "change_pose":
-      return v.mode === "reference"
-        ? v.pose_reference_key
-          ? { ...photo, pose_reference_key: v.pose_reference_key }
-          : null
-        : { ...photo, pose: v.pose };
+      // no pose: the backend picks one from the ShowPic style library
+      return v.mode === "style_library" ? photo : { ...photo, pose: v.pose };
     case "model_changer":
       if (v.mode === "brand") return v.brand_model_id ? { ...photo, brand_model_id: v.brand_model_id } : null;
-      if (v.mode === "reference")
-        return v.model_reference_key && (v.model_ref_mode !== "same_person" || consent_confirmed)
-          ? { ...photo, model_reference_key: v.model_reference_key, model_ref_mode: v.model_ref_mode }
-          : null;
       return { ...photo, look };
     case "photo_angle":
       return { ...photo, angle: v.angle };
     case "change_scene":
       if (v.mode === "custom")
         return v.custom_scene?.trim().length >= 10 ? { ...photo, custom_scene: v.custom_scene } : null;
-      if (v.mode === "reference")
-        return v.scene_reference_key ? { ...photo, scene_reference_key: v.scene_reference_key } : null;
+      if (v.mode === "style_library") return photo; // the backend picks a library location
       return { ...photo, scene: v.scene };
     case "colour_changer":
       return isHex(v.target_hex)

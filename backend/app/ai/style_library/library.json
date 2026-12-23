@@ -1,0 +1,104 @@
+{
+  "style_guide": "Candid editorial streetwear photography. Real locations, not a plain studio, except the red studio look. Shot on 35mm film or with direct flash: natural grain, true-to-life skin, slightly imperfect framing. Relaxed, confident, unposed body language. Oversized fits. The garment's print or graphic is the hero of the frame: fully visible, flat, sharp and readable. Back-print garments are shot from behind or over the shoulder.",
+  "entries": [
+    {
+      "id": "garage",
+      "file": "01-garage-back-over-shoulder.jpg",
+      "framing": "full body, back view, looking over shoulder, hand in pocket",
+      "angle": "eye level",
+      "setting": "vaulted brick garage, stacked tyres, car parts",
+      "light": "fluorescent tube, warm film tone",
+      "tags": ["back", "indoor", "gritty", "full_body"]
+    },
+    {
+      "id": "car_windscreen",
+      "file": "02-car-windscreen-back-sun.jpg",
+      "framing": "3/4 body, back view, head turned to profile",
+      "angle": "low, shot through a vintage car windscreen",
+      "setting": "Mediterranean courtyard, olive trees",
+      "light": "hard sun, blue sky, lens flare",
+      "tags": ["back", "outdoor", "sunny", "car"]
+    },
+    {
+      "id": "red_studio",
+      "file": "03-red-studio-high-angle.png",
+      "framing": "full body, front, hands in pockets, looking up at camera",
+      "angle": "high angle from above",
+      "setting": "red seamless studio",
+      "light": "dramatic red gel light, deep vignette",
+      "tags": ["front", "studio", "high_angle", "bold"]
+    },
+    {
+      "id": "fence",
+      "file": "04-fence-low-angle-sky.jpg",
+      "framing": "3/4 body, front, one arm holding a fence post",
+      "angle": "low angle",
+      "setting": "chain-link fence, open sky",
+      "light": "bright midday sun, clean colour",
+      "tags": ["front", "outdoor", "sunny", "low_angle"]
+    },
+    {
+      "id": "bar_flash",
+      "file": "05-bar-flash-back.jpg",
+      "framing": "3/4 body, back view, drink in hand",
+      "angle": "eye level",
+      "setting": "dim bar, motion-blurred people behind",
+      "light": "direct on-camera flash, night",
+      "tags": ["back", "indoor", "night", "flash"]
+    },
+    {
+      "id": "street_overhead",
+      "file": "06-street-overhead-back.jpg",
+      "framing": "full body, back view, on a phone call",
+      "angle": "high angle from above",
+      "setting": "city street, yellow road lines, bollard",
+      "light": "hard sun, strong shadows, muted tones",
+      "tags": ["back", "outdoor", "street", "high_angle"]
+    },
+    {
+      "id": "ledge_seated",
+      "file": "07-ledge-seated-low-angle.jpg",
+      "framing": "full body, seated on a stone ledge, arms behind head",
+      "angle": "low angle",
+      "setting": "sticker-covered pole, granite wall",
+      "light": "soft flash, cool film tone",
+      "tags": ["front", "outdoor", "street", "seated"]
+    },
+    {
+      "id": "street_walk",
+      "file": "08-street-walk-film.jpg",
+      "framing": "3/4 body, front, walking",
+      "angle": "eye level",
+      "setting": "city pavement, blurred car behind",
+      "light": "35mm film, natural daylight, grain",
+      "tags": ["front", "outdoor", "street", "film"]
+    },
+    {
+      "id": "car_golden",
+      "file": "09-car-golden-hour-seated.jpg",
+      "framing": "full body, seated on asphalt leaning on a car, laughing",
+      "angle": "slightly high",
+      "setting": "parking lot, red vintage car",
+      "light": "golden hour, long shadows, warm film",
+      "tags": ["front", "outdoor", "golden_hour", "car", "seated"]
+    },
+    {
+      "id": "sofa_flash",
+      "file": "10-sofa-lying-flash.webp",
+      "framing": "3/4 body, lying on a sofa, retro phone",
+      "angle": "high angle",
+      "setting": "retro living room, green sofa",
+      "light": "direct flash, saturated interior",
+      "tags": ["front", "indoor", "flash", "lying"]
+    },
+    {
+      "id": "court_fisheye",
+      "file": "11-court-fisheye-film.jpg",
+      "framing": "3/4 body, front, head tilted",
+      "angle": "low, fisheye lens",
+      "setting": "basketball court, apartment blocks, graffiti",
+      "light": "sunny, heavy film grain, vignette",
+      "tags": ["front", "outdoor", "fisheye", "film"]
+    }
+  ]
+}

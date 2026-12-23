@@ -15,6 +15,7 @@ on the golden set. Add print (DINOv2 crops), logo (OCR + feature match) and face
 """
 
 import math
+import time
 
 from PIL import Image
 
@@ -69,9 +70,13 @@ def score(
     output: Image.Image,
     preset_kind: str = "studio",
     category: str | None = None,
+    timings: dict | None = None,
 ) -> dict:
     """Apparel_signature must be imaging.ab_signature() of the product photo (not the RGB Apparels.signature)."""
+    qa_started = time.perf_counter()
+    segmentation_started = time.perf_counter()
     mask, mask_source = imaging.output_Apparel_mask(output, category)
+    segmentation_ms = int((time.perf_counter() - segmentation_started) * 1000)
     out_colours = imaging.dominant_colours(output, k=4, mask=mask)
     out_sig = imaging.ab_signature(output, mask)
 
@@ -85,6 +90,9 @@ def score(
     palette_score = imaging.cosine(Apparel_signature, out_sig) if Apparel_signature is not None else 0.5
 
     total = WEIGHTS["colour"] * colour_score + WEIGHTS["palette"] * palette_score
+    if timings is not None:
+        timings["segmentation_ms"] = timings.get("segmentation_ms", 0) + segmentation_ms
+        timings["qa_ms"] = timings.get("qa_ms", 0) + int((time.perf_counter() - qa_started) * 1000)
     return {
         "score": round(total, 4),
         "components": {"colour": round(colour_score, 4), "palette": round(palette_score, 4)},

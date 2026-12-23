@@ -149,8 +149,68 @@ async def test_qa_catches_colour_error():
     assert good_s > 0.8 and bad_s < good_s - 0.2, (good_s, bad_s)
 
 
-async def test_sweeper_fails_stuck_shoot_and_refunds(client):
-    """A worker died mid-shoot: after the heartbeat timeout the sweeper fails it and returns every held credit."""
+async def test_output_cost_includes_every_qa_attempt(client, monkeypatch):
+    """QA retries are separately billed, so output cost must match the sum of successful provider calls."""
+    from decimal import Decimal
+    from unittest import mock
+
+    from sqlalchemy import func, select
+
+    from app.ai import imaging
+    from app.ai.providers.base import GenerationResult
+    from app.db.models import Output, ProviderCall
+    from app.db.session import sync_session
+    from app.workers import pipeline
+
+    h = await signup(client, f"cost-{uuid.uuid4().hex[:6]}@example.com")
+    g = await ready_Apparel(client, h)
+    studio = next(p for p in (await client.get("/v1/presets", headers=h)).json() if p["slug"] == "studio-white")
+    with mock.patch("app.workers.outbox.nudge"):
+        r = await client.post(
+            "/v1/shoots",
+            headers={**h, "Idempotency-Key": f"cost-{uuid.uuid4()}"},
+            json={"Apparel_id": g["id"], "preset_id": studio["id"], "num_images": 1},
+        )
+    assert r.status_code == 201, r.text
+    sid = uuid.UUID(r.json()["id"])
+    oid = uuid.UUID(r.json()["outputs"][0]["id"])
+
+    class CostProvider:
+        name = "cost-test"
+
+        def __init__(self):
+            self.costs = iter((0.12, 0.34))
+
+        def generate(self, req):
+            return GenerationResult(
+                image_png=imaging.reencode(Apparel_photo())[0],
+                provider=self.name,
+                model=req.model,
+                cost_usd=next(self.costs),
+            )
+
+    provider = CostProvider()
+    reports = iter(({"score": 0.70}, {"score": 0.90}))
+    monkeypatch.setattr(pipeline, "route", lambda _: [(provider, "cost-model")])
+    monkeypatch.setattr(pipeline.qa, "score", lambda *args, **kwargs: next(reports))
+    with sync_session() as db:
+        assert pipeline.claim_output(db, oid)
+
+    assert pipeline.generate_output(sid, oid) == "ready"
+
+    with sync_session() as db:
+        output_cost = db.scalar(select(Output.cost_usd).where(Output.id == oid))
+        provider_cost = db.scalar(
+            select(func.sum(ProviderCall.cost_usd)).where(ProviderCall.shoot_id == sid, ProviderCall.success.is_(True))
+        )
+    assert output_cost == provider_cost == Decimal("0.46000")
+
+
+async def test_sweeper_recovers_stuck_shoot_without_losing_credits(client):
+    """A worker died mid-shoot (stale shoot heartbeat, expired output leases): the sweeper reclaims every output and
+    re-runs the shoot to completion. No credit is lost; nothing is charged until an image is kept."""
+    from unittest import mock
+
     from sqlalchemy import text
 
     from app.db.session import sync_session
@@ -159,38 +219,182 @@ async def test_sweeper_fails_stuck_shoot_and_refunds(client):
     h = await signup(client, f"stuck-{uuid.uuid4().hex[:6]}@example.com")
     g = await ready_Apparel(client, h)
     studio = next(p for p in (await client.get("/v1/presets", headers=h)).json() if p["slug"] == "studio-white")
-    from app.workers.celery_app import app as celery_app
-
-    celery_app.conf.task_always_eager = False  # enqueue only; simulate a worker that claimed it and crashed
-    try:
-        from unittest import mock
-
-        with mock.patch("app.modules.shoots.router._enqueue_shoot"):
-            r = await client.post(
-                "/v1/shoots",
-                headers={**h, "Idempotency-Key": "stuck-shoot-01"},
-                json={"Apparel_id": g["id"], "preset_id": studio["id"], "num_images": 3},
-            )
-    finally:
-        celery_app.conf.task_always_eager = True
+    with mock.patch("app.workers.outbox.nudge"):  # committed, never published: as if the worker took it and died
+        r = await client.post(
+            "/v1/shoots",
+            headers={**h, "Idempotency-Key": f"stuck-shoot-{uuid.uuid4()}"},
+            json={"Apparel_id": g["id"], "preset_id": studio["id"], "num_images": 3},
+        )
     sid = r.json()["id"]
     assert (await client.get("/v1/credits", headers=h)).json()["balance"] == 17
     with sync_session() as db:
+        db.execute(text("UPDATE job_outbox SET published_at = now() WHERE payload->>'shoot_id' = :id"), {"id": sid})
         db.execute(
             text("UPDATE shoots SET status='processing', heartbeat_at = now() - interval '1 hour' WHERE id=:id"),
             {"id": sid},
         )
         db.execute(
             text(
-                "UPDATE outputs SET status='generating', updated_at = now() - interval '1 hour' " "WHERE shoot_id=:id"
+                "UPDATE outputs SET status='generating', claim_owner=gen_random_uuid(), "
+                "lease_expires_at = now() - interval '1 minute', updated_at = now() - interval '1 hour' "
+                "WHERE shoot_id=:id"
             ),
             {"id": sid},
         )
-    assert sweep() >= 1
+    summary = sweep()
+    assert summary["reclaimed_outputs"] >= 3 and summary["stuck_shoots"] >= 1
     s = (await client.get(f"/v1/shoots/{sid}", headers=h)).json()
-    assert s["status"] == "failed" and s["finalized"]
-    assert all(o["status"] == "failed" for o in s["outputs"])
+    assert s["status"] == "done" and not s["finalized"]
+    assert all(o["status"] in ("ready", "needs_review") for o in s["outputs"])
+    assert (await client.get("/v1/credits", headers=h)).json()["balance"] == 17  # still held, none charged
+    await client.post(f"/v1/shoots/{sid}/finalize", headers=h)
     assert (await client.get("/v1/credits", headers=h)).json()["balance"] == 20
+
+
+async def test_sweeper_does_not_touch_healthy_inflight_output(client):
+    """An old output timestamp is not evidence of failure while its lease is live."""
+    from unittest import mock
+
+    from sqlalchemy import text
+
+    from app.db.session import sync_session
+    from app.workers.tasks import sweep
+
+    h = await signup(client, f"healthy-{uuid.uuid4().hex[:6]}@example.com")
+    g = await ready_Apparel(client, h)
+    studio = next(p for p in (await client.get("/v1/presets", headers=h)).json() if p["slug"] == "studio-white")
+    with mock.patch("app.workers.outbox.nudge"):
+        r = await client.post(
+            "/v1/shoots",
+            headers={**h, "Idempotency-Key": f"healthy-{uuid.uuid4()}"},
+            json={"Apparel_id": g["id"], "preset_id": studio["id"], "num_images": 1},
+        )
+    assert r.status_code == 201, r.text
+    sid = uuid.UUID(r.json()["id"])
+    oid = uuid.UUID(r.json()["outputs"][0]["id"])
+    with sync_session() as db:
+        db.execute(
+            text("UPDATE job_outbox SET published_at = now() WHERE payload->>'shoot_id' = :id"), {"id": str(sid)}
+        )
+        db.execute(
+            text("UPDATE shoots SET status='processing', heartbeat_at=now(), updated_at=now() WHERE id=:id"),
+            {"id": sid},
+        )
+        db.execute(
+            text(
+                "UPDATE outputs SET status='generating', claim_owner=gen_random_uuid(), "
+                "lease_expires_at = now() + interval '1 minute', updated_at=now() - interval '2 hours' WHERE id=:id"
+            ),
+            {"id": oid},
+        )
+
+    sweep()
+
+    with sync_session() as db:
+        assert db.execute(text("SELECT status FROM outputs WHERE id=:id"), {"id": oid}).scalar_one() == "generating"
+        db.execute(text("UPDATE outputs SET status='failed', credit_state='released' WHERE id=:id"), {"id": oid})
+    assert (await client.get("/v1/credits", headers=h)).json()["balance"] == 19
+
+
+async def test_sweeper_reclaims_orphaned_output_under_done_shoot_once(client):
+    """A dead regenerate worker leaves a generating output with an expired lease under a done shoot: it is reclaimed
+    exactly once and regenerated; the held credit stays held (nothing refunded twice, nothing charged)."""
+    from unittest import mock
+
+    from sqlalchemy import text
+
+    from app.db.session import sync_session
+    from app.workers.tasks import sweep
+
+    h = await signup(client, f"orphan-{uuid.uuid4().hex[:6]}@example.com")
+    g = await ready_Apparel(client, h)
+    studio = next(p for p in (await client.get("/v1/presets", headers=h)).json() if p["slug"] == "studio-white")
+    with mock.patch("app.workers.outbox.nudge"):
+        r = await client.post(
+            "/v1/shoots",
+            headers={**h, "Idempotency-Key": f"orphan-{uuid.uuid4()}"},
+            json={"Apparel_id": g["id"], "preset_id": studio["id"], "num_images": 1},
+        )
+    assert r.status_code == 201, r.text
+    sid = uuid.UUID(r.json()["id"])
+    oid = uuid.UUID(r.json()["outputs"][0]["id"])
+    with sync_session() as db:
+        db.execute(
+            text("UPDATE job_outbox SET published_at = now() WHERE payload->>'shoot_id' = :id"), {"id": str(sid)}
+        )
+        db.execute(text("UPDATE shoots SET status='done', updated_at=now() WHERE id=:id"), {"id": sid})
+        db.execute(
+            text(
+                "UPDATE outputs SET status='generating', claim_owner=gen_random_uuid(), "
+                "lease_expires_at = now() - interval '1 minute', updated_at=now() - interval '2 hours' WHERE id=:id"
+            ),
+            {"id": oid},
+        )
+
+    assert sweep()["reclaimed_outputs"] >= 1
+    with sync_session() as db:
+        image_key = db.execute(text("SELECT image_key FROM outputs WHERE id=:id"), {"id": oid}).scalar_one()
+    sweep()  # a second pass must not reclaim (or refund) the finished output again
+
+    with sync_session() as db:
+        row = db.execute(text("SELECT status, credit_state FROM outputs WHERE id=:id"), {"id": oid}).one()
+        assert row.status in ("ready", "needs_review") and row.credit_state == "held"
+        assert db.execute(text("SELECT image_key FROM outputs WHERE id=:id"), {"id": oid}).scalar_one() == image_key
+        shoot_status = db.execute(text("SELECT status FROM shoots WHERE id=:id"), {"id": sid}).scalar_one()
+    assert shoot_status == "done"
+    assert (await client.get("/v1/credits", headers=h)).json()["balance"] == 19
+
+
+async def test_failed_output_refunds_once_and_ready_outputs_remain_keepable(client):
+    """A per-image worker failure refunds only that image and cannot refund twice on redelivery."""
+    from sqlalchemy import text
+
+    from app.db.session import sync_session
+    from app.modules.credits import ledger
+    from app.workers.pipeline import fail_output
+
+    h = await signup(client, f"partial-{uuid.uuid4().hex[:6]}@example.com")
+    g = await ready_Apparel(client, h)
+    studio = next(p for p in (await client.get("/v1/presets", headers=h)).json() if p["slug"] == "studio-white")
+    r = await client.post(
+        "/v1/shoots",
+        headers={**h, "Idempotency-Key": f"partial-{uuid.uuid4()}"},
+        json={"Apparel_id": g["id"], "preset_id": studio["id"], "num_images": 4},
+    )
+    assert r.status_code == 201, r.text
+    shoot = r.json()
+    failed, keep = shoot["outputs"][:2]
+    sid, failed_id = uuid.UUID(shoot["id"]), uuid.UUID(failed["id"])
+
+    with sync_session() as db:
+        db.execute(text("UPDATE outputs SET status='generating' WHERE id=:id"), {"id": failed_id})
+        workspace_id = db.execute(text("SELECT workspace_id FROM shoots WHERE id=:id"), {"id": sid}).scalar_one()
+
+    fail_output(failed_id, "provider stopped")
+    fail_output(failed_id, "duplicate delivery")
+
+    assert (await client.get("/v1/credits", headers=h)).json()["balance"] == 17
+    with sync_session() as db:
+        assert ledger.remaining_hold(db, sid) == 3
+        failed_releases = db.execute(
+            text(
+                "SELECT COUNT(*) FROM credit_ledger WHERE ref_type='shoot' AND ref_id=:sid "
+                "AND type='release' AND note LIKE :note"
+            ),
+            {"sid": sid, "note": f"%{failed_id}%"},
+        ).scalar_one()
+        assert failed_releases == 1
+
+    r = await client.post(f"/v1/shoots/{sid}/outputs/{keep['id']}/keep", headers=h)
+    assert r.status_code == 200 and r.json()["kept"]
+    with sync_session() as db:
+        assert ledger.remaining_hold(db, sid) == 2
+
+    r = await client.post(f"/v1/shoots/{sid}/finalize", headers=h)
+    assert r.status_code == 200 and r.json()["finalized"]
+    assert (await client.get("/v1/credits", headers=h)).json()["balance"] == 19
+    with sync_session() as db:
+        assert ledger.balance(db, workspace_id) == ledger.ledger_balance(db, workspace_id) == 19
 
 
 async def test_custom_prompt_shoot(client):
@@ -312,7 +516,7 @@ def test_look_brand_model_overrides_appearance_but_not_styling():
     look = {"style": "y2k", "region": "south_asian", "skin_tone": "deep", "hair": "locs"}
     p = prompts.build_prompt(LOOK_PRESET, LOOK_Apparel, {"attributes": {}}, look=look)
     assert "South Asian" not in p and "deep brown" not in p and "locs" not in p
-    assert prompts.STYLES["y2k"] in p and "reference photos" in p
+    assert prompts.STYLES["y2k"] in p and "BRAND MODEL photos" in p
 
 
 def test_look_custom_mode_only_adds_explicit_choices_and_flatlay_skips_model():
@@ -327,6 +531,14 @@ def test_look_custom_mode_only_adds_explicit_choices_and_flatlay_skips_model():
         look={"style": "y2k", "region": "black"},
     )
     assert "MODEL" not in flat and prompts.STYLES["y2k"] not in flat and prompts.STYLE_RULE in flat
+    custom_flat = prompts.build_prompt(
+        {"kind": "flatlay", "prompt_template": "Flat lay."},
+        LOOK_Apparel,
+        None,
+        mode="custom",
+        custom_prompt="A folded jacket on a linen surface",
+    )
+    assert prompts.REALISM_RULES not in custom_flat
 
 
 async def test_look_api_validation_storage_and_options(client):

@@ -22,3 +22,8 @@ python-multipart==0.0.20
 # Apparel segmentation for output QA (CPU). rembg 2.0.69 is the newest release compatible with numpy 2.2 / pillow 11
 rembg==2.0.69
 onnxruntime==1.32.0
+# Forensic preview watermark (app.ai.protection). invisible-watermark itself is in requirements-nodeps.txt and
+# installed with --no-deps: its metadata pulls in torch and the GUI opencv-python, but the dwtDct method needs only
+# these two (opencv-python-headless is also what rembg uses, so the same build is reused).
+opencv-python-headless==5.1.0.95
+PyWavelets==1.8.0

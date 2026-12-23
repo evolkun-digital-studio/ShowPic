@@ -81,6 +81,7 @@ class OpenAIImageProvider(ImageProvider):
             tokens_out=tokens_out,
             cost_usd=cost,
             latency_ms=latency,
+            request_id=getattr(resp, "id", None),
             meta={"revised_prompt": getattr(data, "revised_prompt", None)},
         )
 
@@ -100,6 +101,8 @@ def moderate_image(png: bytes) -> dict:
         openai.InternalServerError,
     ) as exc:
         raise ProviderError(str(exc)) from exc
+    except openai.APIStatusError as exc:  # 400/401/403/404: retrying cannot help
+        raise PermanentProviderError(f"moderation {exc.status_code}") from exc
     r = res.results[0]
     cats = [k for k, v in r.categories.model_dump().items() if v]
     return {"flagged": bool(r.flagged), "categories": cats}

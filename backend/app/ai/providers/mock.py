@@ -16,6 +16,7 @@ BACKDROPS = {"studio": (236, 234, 230), "lifestyle": (205, 214, 200), "flatlay":
 
 class MockProvider(ImageProvider):
     name = "mock"
+    supports_seed = True
 
     def generate(self, req: GenerationRequest) -> GenerationResult:
         start = time.perf_counter()

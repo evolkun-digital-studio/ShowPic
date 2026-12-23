@@ -3,28 +3,34 @@ task can never overwrite each other's work or charge twice."""
 
 import logging
 import random
+import threading
 import time
 import uuid
-from datetime import UTC, datetime
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 
-from app.ai import imaging, prompts, qa
+from app.ai import imaging, prompts, qa, style_library
 from app.ai.providers.base import GenerationRequest, PermanentProviderError, ProviderError
 from app.ai.router import route
 from app.core import storage
 from app.core.config import settings
 from app.core.redis import publish_shoot_event
-from app.db.models import Apparel, BrandModel, Output, ProviderCall, Shoot
+from app.db.models import Apparel, BrandModel, GenerationAttempt, Output, ProviderCall, Shoot
 from app.db.session import sync_session
 from app.modules.credits import ledger
+from app.workers import artifacts, previews
+from app.workers.telemetry import Timings
 
 log = logging.getLogger("pipeline")
 
 
 # ---------------------------------------------------------------- claims and heartbeats
+GLOBAL_CLAIM_LOCK = 0x5348_4F57_5049_43  # arbitrary constant bigint advisory-lock id for generation claims
 def claim_shoot(shoot_id: uuid.UUID) -> bool:
     """Atomically move queued -> processing (or take over a processing shoot whose heartbeat went stale)."""
     with sync_session() as db:
@@ -49,13 +55,108 @@ def heartbeat(shoot_id: uuid.UUID) -> None:
         )
 
 
-def claim_output(db: Session, output_id: uuid.UUID) -> bool:
+def claim_output(db: Session, output_id: uuid.UUID, owner: uuid.UUID | None = None) -> uuid.UUID | None:
+    owner = owner or uuid.uuid4()
+    workspace_id = db.scalar(select(Output.workspace_id).where(Output.id == output_id))
+    if workspace_id is None:
+        return None
+    # Serialise capacity checks + claims: one global lock (provider-wide ceiling, independent of how many worker
+    # replicas/threads exist), then the per-workspace lock. Both are transaction-scoped and held for milliseconds.
+    db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": GLOBAL_CLAIM_LOCK})
+    global_inflight = db.scalar(
+        select(func.count())
+        .select_from(Output)
+        .where(Output.status == "generating", Output.lease_expires_at > func.now())
+    )
+    if int(global_inflight or 0) >= settings.max_global_inflight_generations:
+        return None
+    db.execute(text("SELECT pg_advisory_xact_lock(hashtext(CAST(:ws AS text)))"), {"ws": str(workspace_id)})
+    inflight = db.scalar(
+        select(func.count()).select_from(Output).where(
+            Output.workspace_id == workspace_id,
+            Output.status == "generating",
+            Output.lease_expires_at > func.now(),
+        )
+    )
+    if int(inflight or 0) >= settings.max_workspace_inflight_generations:
+        return None
     res = db.execute(
         update(Output)
-        .where(Output.id == output_id, Output.status == "pending")
-        .values(status="generating", updated_at=func.now())
+        .where(
+            Output.id == output_id,
+            (Output.status == "pending")
+            | ((Output.status == "generating") & (Output.lease_expires_at < func.now())),
+        )
+        .values(
+            status="generating",
+            claim_owner=owner,
+            claimed_at=func.now(),
+            heartbeat_at=func.now(),
+            lease_expires_at=func.now() + timedelta(seconds=settings.generation_lease_seconds),
+            updated_at=func.now(),
+        )
     )
-    return res.rowcount == 1
+    return owner if res.rowcount == 1 else None
+
+
+def heartbeat_output(output_id: uuid.UUID, owner: uuid.UUID, shoot_id: uuid.UUID) -> bool:
+    with sync_session() as db:
+        res = db.execute(
+            update(Output)
+            .where(Output.id == output_id, Output.status == "generating", Output.claim_owner == owner)
+            .values(
+                heartbeat_at=func.now(),
+                lease_expires_at=func.now() + timedelta(seconds=settings.generation_lease_seconds),
+            )
+        )
+        db.execute(
+            update(Shoot).where(Shoot.id == shoot_id, Shoot.status == "processing").values(heartbeat_at=func.now())
+        )
+        return res.rowcount == 1
+
+
+@contextmanager
+def lease_keeper(output_id: uuid.UUID, owner: uuid.UUID, shoot_id: uuid.UUID, interval: float | None = None):
+    """Renew the output lease in a daemon thread while the block runs. Yields an Event that is set if the lease was
+    lost (reclaimed by the sweep after a stall); the final compare-and-set on claim_owner is what actually prevents a
+    stale owner from committing, this only lets it stop early."""
+    lost = threading.Event()
+    stop = threading.Event()
+    period = interval if interval is not None else max(1.0, settings.generation_lease_seconds / 3)
+
+    def renew():
+        while not stop.wait(period):
+            try:
+                if not heartbeat_output(output_id, owner, shoot_id):
+                    lost.set()
+                    return
+            except Exception:  # transient DB error: try again next period; expiry is the safety net
+                log.warning("lease renewal failed for output %s", output_id, exc_info=True)
+
+    thread = threading.Thread(target=renew, name=f"lease-{output_id.hex[:8]}", daemon=True)
+    thread.start()
+    try:
+        yield lost
+    finally:
+        stop.set()
+        thread.join(timeout=5)
+
+
+def requeue_output(output_id: uuid.UUID, owner: uuid.UUID) -> bool:
+    with sync_session() as db:
+        res = db.execute(
+            update(Output)
+            .where(Output.id == output_id, Output.status == "generating", Output.claim_owner == owner)
+            .values(
+                status="pending",
+                claim_owner=None,
+                claimed_at=None,
+                heartbeat_at=None,
+                lease_expires_at=None,
+                updated_at=func.now(),
+            )
+        )
+        return res.rowcount == 1
 
 
 def requeue_shoot(shoot_id: uuid.UUID) -> None:
@@ -74,13 +175,59 @@ def emit(shoot_id, **event) -> None:
     publish_shoot_event(shoot_id, {"shoot_id": str(shoot_id), **event})
 
 
+def emit_output(output_id: uuid.UUID, **extra) -> None:
+    with sync_session() as db:
+        out = db.get(Output, output_id)
+        if not out:
+            return
+        key = out.display_key if out.kept_at and out.display_key else out.preview_key
+        event = {
+            "type": "output",
+            "shoot_id": str(out.shoot_id),
+            "output_id": str(out.id),
+            "output": {
+                "id": str(out.id),
+                "status": out.status,
+                "image_url": storage.presign_get(key),
+                "preview": not bool(out.kept_at and out.display_key),
+                "qa_score": float(out.qa_score) if out.qa_score is not None else None,
+                "qa_details": out.qa_details,
+                "model": out.model,
+                "kept": out.kept_at is not None,
+                "clean_status": out.clean_status,
+                "redo_count": out.redo_count,
+                "redos_left": max(0, settings.max_free_redos_per_output - out.redo_count),
+            },
+            **extra,
+        }
+    publish_shoot_event(event["shoot_id"], event)
+
+
 # ---------------------------------------------------------------- Apparel analysis
 def analyse_Apparel(Apparel_id: uuid.UUID) -> None:
+    analysis_started = time.perf_counter()
     with sync_session() as db:
-        g = db.get(Apparel, Apparel_id)
+        # The row lock is the analysis lease: held while this worker lives (released if its connection dies), so a
+        # duplicate delivery and the stale-analysis sweeper skip a garment that is being analysed right now.
+        g = db.scalar(select(Apparel).where(Apparel.id == Apparel_id).with_for_update(skip_locked=True))
         if not g or g.status not in ("analysing", "uploaded"):
             return
         raw = storage.get_bytes(g.source_keys[0])
+        input_hash = artifacts.digest(raw)
+        cached = artifacts.find(g.id, "garment_analysis", input_hash, artifacts.ANALYSIS_VERSION)
+        if cached and cached.object_key and storage.head(cached.object_key):
+            g.clean_key = cached.object_key
+            g.input_quality = cached.payload["input_quality"]
+            g.Apparel_json = cached.payload["garment_json"]
+            g.signature = cached.payload["signature"]
+            g.status = "rejected" if g.input_quality["issues"] else "ready"
+            log.info(
+                "garment_analysis garment_id=%s workspace_id=%s garment_analysis_ms=%s cache_hit=true",
+                g.id,
+                g.workspace_id,
+                int((time.perf_counter() - analysis_started) * 1000),
+            )
+            return
         try:
             clean_png, img = imaging.reencode(raw)
         except Exception:  # not a decodable image
@@ -107,8 +254,28 @@ def analyse_Apparel(Apparel_id: uuid.UUID) -> None:
             "analysed_at": datetime.now(UTC).isoformat(),
         }
         g.signature = imaging.signature(img)
+        artifacts.put(
+            garment_id=g.id,
+            workspace_id=g.workspace_id,
+            kind="garment_analysis",
+            input_hash=input_hash,
+            algorithm_version=artifacts.ANALYSIS_VERSION,
+            object_key=clean_key,
+            payload={
+                "input_quality": quality,
+                "garment_json": g.Apparel_json,
+                "signature": g.signature,
+                "ab_signature": imaging.ab_signature(img),
+            },
+        )
         # Only hard issues reject; warnings are stored in input_quality and shown to the user
         g.status = "rejected" if quality["issues"] else "ready"
+        log.info(
+            "garment_analysis garment_id=%s workspace_id=%s garment_analysis_ms=%s cache_hit=false",
+            g.id,
+            g.workspace_id,
+            int((time.perf_counter() - analysis_started) * 1000),
+        )
 
 
 # ---------------------------------------------------------------- generation
@@ -137,21 +304,121 @@ def _record_call(db: Session, shoot: Shoot, task: str, provider: str, model: str
     )
 
 
-def _generate_with_fallback(shoot: Shoot, req: GenerationRequest):
-    """Try each (provider, model) on the route. Temporary errors move to the next; the last one is raised."""
+def _start_attempt(
+    shoot: Shoot,
+    output: Output,
+    *,
+    provider: str,
+    model: str,
+    prompt: str,
+    provider_settings: dict,
+    artifact_versions: dict,
+    style_entry: dict | None,
+    lease_owner: uuid.UUID | None,
+    request,
+    timings: dict,
+) -> uuid.UUID:
+    with sync_session() as db:
+        number = int(
+            db.scalar(
+                select(func.coalesce(func.max(GenerationAttempt.attempt_number), 0)).where(
+                    GenerationAttempt.output_id == output.id
+                )
+            )
+            or 0
+        ) + 1
+        queue = ((getattr(request, "delivery_info", None) or {}).get("routing_key") or "unknown")
+        worker = getattr(request, "hostname", None) or "unknown"
+        row = GenerationAttempt(
+            trace_id=output.trace_id,
+            workspace_id=shoot.workspace_id,
+            garment_id=shoot.Apparel_id,
+            shoot_id=shoot.id,
+            output_id=output.id,
+            attempt_number=number,
+            worker_owner=lease_owner,
+            queue=queue,
+            worker_type=worker,
+            provider=provider,
+            provider_model=model,
+            prompt_version=prompts.PROMPT_VERSION,
+            prompt=prompt,
+            input_artifact_versions=artifact_versions,
+            style_reference={"id": style_entry["id"], "version": style_entry.get("version")} if style_entry else None,
+            provider_settings=provider_settings,
+            timings=timings,
+        )
+        db.add(row)
+        db.flush()
+        return row.id
+
+
+def _finish_attempt(attempt_id: uuid.UUID, *, result=None, error=None, report=None, candidate_key=None, timings=None):
+    with sync_session() as db:
+        attempt = db.get(GenerationAttempt, attempt_id)
+        if not attempt:
+            return
+        attempt.completed_at = datetime.now(UTC)
+        attempt.provider_status = "succeeded" if error is None else "failed"
+        attempt.error = str(error)[:1000] if error else None
+        attempt.provider_request_id = getattr(result, "request_id", None)
+        attempt.latency_ms = getattr(result, "latency_ms", None)
+        attempt.cost_usd = Decimal(str(getattr(result, "cost_usd", 0)))
+        attempt.qa_result = {k: v for k, v in (report or {}).items() if k != "signature"} or None
+        attempt.candidate_key = candidate_key
+        attempt.timings = timings or attempt.timings
+
+
+def _generate_with_fallback(shoot: Shoot, req: GenerationRequest, context: dict | None = None):
+    """Try each configured provider. Each real call gets a durable lineage row before network I/O."""
     last_exc: Exception | None = None
     for provider, model in route(shoot.preset_snapshot.get("model_route", "final")):
         req.model = model
+        attempt_id = None
+        timings = dict((context or {}).get("timings") or {})
+        if context:
+            provider_settings = {"size": req.size, "quality": req.quality, "n": 1}
+            if getattr(provider, "supports_seed", False):
+                provider_settings["seed"] = req.seed
+            attempt_id = _start_attempt(
+                shoot,
+                context["output"],
+                provider=provider.name,
+                model=model,
+                prompt=req.prompt,
+                provider_settings=provider_settings,
+                artifact_versions=context.get("artifact_versions", {}),
+                style_entry=context.get("style_entry"),
+                lease_owner=context.get("lease_owner"),
+                request=context.get("request"),
+                timings=timings,
+            )
+        started = time.perf_counter()
         try:
             result = provider.generate(req)
+            timings["provider_generation_ms"] = int((time.perf_counter() - started) * 1000)
             with sync_session() as db:
                 _record_call(db, shoot, "generate", provider.name, model, result)
+            if attempt_id:
+                result.meta["generation_attempt_id"] = str(attempt_id)
+                result.meta["attempt_timings"] = timings
+                result.meta["provider_supports_seed"] = bool(getattr(provider, "supports_seed", False))
             return result
         except ProviderError as exc:
             last_exc = exc
+            timings["provider_generation_ms"] = int((time.perf_counter() - started) * 1000)
             with sync_session() as db:
                 _record_call(db, shoot, "generate", provider.name, model, error=str(exc)[:500])
+            if attempt_id:
+                _finish_attempt(attempt_id, error=exc, timings=timings)
             log.warning("provider %s/%s failed: %s", provider.name, model, exc)
+        except Exception as exc:
+            timings["provider_generation_ms"] = int((time.perf_counter() - started) * 1000)
+            with sync_session() as db:
+                _record_call(db, shoot, "generate", provider.name, model, error=str(exc)[:500])
+            if attempt_id:
+                _finish_attempt(attempt_id, error=exc, timings=timings)
+            raise
     raise last_exc or ProviderError("no provider available")
 
 
@@ -168,221 +435,378 @@ def qa_details(report: dict, **extra) -> dict:
     return details
 
 
-def Apparel_reference_signature(Apparel_png: bytes) -> list[float]:
-    """Lightness-independent a*b* signature of the product photo (its plain background suits Apparel_mask).
-    Computed on demand so it always matches qa.score's output signature, also for older Apparels."""
-    return imaging.ab_signature(imaging.load(Apparel_png))
+def Apparel_reference_signature(apparel: Apparel, Apparel_png: bytes) -> tuple[list[float], dict]:
+    """Return the versioned a*b* signature, computing it once per source/version combination."""
+    input_hash = artifacts.digest(Apparel_png)
+    cached = artifacts.find(apparel.id, "ab_signature", input_hash, artifacts.AB_SIGNATURE_VERSION)
+    if cached:
+        return cached.payload["vector"], artifacts.versions(input_hash)
+    vector = imaging.ab_signature(imaging.load(Apparel_png))
+    artifacts.put(
+        garment_id=apparel.id,
+        workspace_id=apparel.workspace_id,
+        kind="ab_signature",
+        input_hash=input_hash,
+        algorithm_version=artifacts.AB_SIGNATURE_VERSION,
+        payload={"vector": vector},
+        object_key=apparel.clean_key,
+    )
+    return vector, artifacts.versions(input_hash)
 
 
-REF_ROLE_ORDER = ("model", "outfit", "pose")
-MAX_INPUT_IMAGES = 8  # product + brand model / reference images sent to the provider
+def _normalised_png(data: bytes) -> bytes:
+    return imaging.to_png(imaging.load(data))
+
+
+def _reencoded(data: bytes) -> bytes:
+    return imaging.reencode(data)[0]
+
+
+MAX_INPUT_IMAGES = 8  # product + brand model photos + style reference sent to the provider
 MAX_BRAND_MODEL_REFS = 3
 
 
-def clean_reference_key(key: str) -> str:
-    return key.rsplit(".", 1)[0] + "-clean.png"
+def style_seed(shoot_id: uuid.UUID, position: int) -> int:
+    """Stable per image: neighbouring images of one shoot walk through different library entries."""
+    return shoot_id.int % 2**31 + position
 
 
-def prepare_references(shoot_id: uuid.UUID) -> list[dict]:
-    """Re-encode each shoot reference once (strips metadata, max 2048 px) and store "<key>-clean.png".
-    Idempotent: references that already have a clean_key are skipped. Returns the updated list."""
-    with sync_session() as db:
-        shoot = db.get(Shoot, shoot_id)
-        refs = [dict(r) for r in (shoot.references or [])]
-        todo = [r for r in refs if not r.get("clean_key")]
-        if not todo:
-            return refs
-        for r in todo:
-            try:
-                clean_png, _ = imaging.reencode(storage.get_bytes(r["key"]))
-            except Exception as exc:
-                raise PermanentProviderError(f"{r['role']} reference image could not be read") from exc
-            r["clean_key"] = clean_reference_key(r["key"])
-            storage.put_bytes(r["clean_key"], clean_png)
-        shoot.references = refs  # new list, so the JSONB change is saved
-    return refs
+def choose_style(shoot: Shoot, output: Output, preset: dict, garment_meta: dict | None) -> dict | None:
+    """The library entry for this image. A redo reuses the entry stored in the output's generation_meta."""
+    entry = style_library.get_entry((output.generation_meta or {}).get("style_reference"))
+    if entry:
+        return entry
+    chosen = (shoot.params or {}).get("style_id")
+    if chosen == "none":  # the customer picked a plain preset scene (e.g. white studio): no library photo
+        return None
+    return style_library.get_entry(chosen) or style_library.pick_reference(
+        preset, garment_meta, style_seed(shoot.id, output.position)
+    )
 
 
-def provider_inputs(brand_model_pngs: list[bytes], refs: list[dict]):
-    """Fixed order after the product: brand model photos, then model, outfit and pose references, capped so
-    the product plus these is at most MAX_INPUT_IMAGES. Returns (pngs, labels incl. PRODUCT, references used)."""
+def provider_inputs(brand_model_pngs: list[bytes], style_entry: dict | None):
+    """Fixed order after the product: brand model photos, then the style library photo, capped so the product
+    plus these is at most MAX_INPUT_IMAGES. Returns (pngs, labels incl. PRODUCT)."""
     labels = [prompts.PRODUCT]
     pngs: list[bytes] = []
-    for png in brand_model_pngs[:MAX_BRAND_MODEL_REFS]:
+    for png in brand_model_pngs[: min(MAX_BRAND_MODEL_REFS, MAX_INPUT_IMAGES - 2)]:
         pngs.append(png)
         labels.append(prompts.BRAND_MODEL)
-    used = []
-    for role in REF_ROLE_ORDER:
-        for r in refs:
-            if r["role"] != role or len(labels) >= MAX_INPUT_IMAGES:
-                continue
-            pngs.append(storage.get_bytes(r["clean_key"]))
-            labels.append(prompts.REF_LABELS[role])
-            used.append({"key": r["key"], "role": role})
-    return pngs, labels, used
+    if style_entry and len(labels) < MAX_INPUT_IMAGES:
+        pngs.append(style_library.library_png(style_entry))
+        labels.append(prompts.STYLE_REFERENCE)
+    return pngs, labels
 
 
-def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
-    """Generate one image, QA it, retry once with a new seed if it fails QA. Returns final output status.
-    Caller must already have claimed the output (status 'generating').
-    Redo goes through here too, so it reuses the shoot's mode and stored (already cleaned) references."""
-    with sync_session() as db:
-        reference_mode = db.get(Shoot, shoot_id).prompt_mode == "reference"
-    # Only reference mode sends reference images; the other modes never load them
-    references = prepare_references(shoot_id) if reference_mode else []
+def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=None, request=None) -> str:
+    """Generate and QA one leased output. Final state is committed only by the current lease owner."""
+    task_started = datetime.now(UTC)
+    style_entry = None
+    telemetry = Timings(shoot_id=shoot_id, output_id=output_id, attempt_id=None, garment_id=None)
+    telemetry.set("garment_analysis_ms", 0)  # reusable artifact work is outside the per-output critical path
+    headers = getattr(request, "headers", None) or {}
+    try:
+        enqueued_at = datetime.fromisoformat(headers.get("enqueued_at"))
+        telemetry.set("queue_wait_ms", (task_started - enqueued_at).total_seconds() * 1000)
+    except (TypeError, ValueError):
+        pass
+
     with sync_session() as db:
         shoot = db.get(Shoot, shoot_id)
+        output = db.get(Output, output_id)
+        position = output.position
+        ws_name, ws_owner = previews.workspace_identity(db, shoot.workspace_id)
+        telemetry.dimensions.update(trace_id=str(output.trace_id), garment_id=str(shoot.Apparel_id))
         from app.ai.tools import registry
 
         engine = registry[shoot.tool]() if shoot.tool != "photoshoot" else None
+        if _spend_today(db) >= settings.daily_ai_spend_cap_usd and not (engine and engine.local):
+            raise PermanentProviderError("daily AI spend cap reached")
+        artifact_versions = {}
         if engine:
             import io
 
             from PIL import Image
 
             params = engine.Params.model_validate(shoot.params)
-            output = db.get(Output, output_id)
-            if not engine.local and _spend_today(db) >= settings.daily_ai_spend_cap_usd:
-                raise PermanentProviderError("daily AI spend cap reached")
             engine.position = output.position
             engine.category = shoot.preset_snapshot.get("category")
-            engine.png = storage.get_bytes(shoot.source_keys[0])
-            engine.refs = [storage.get_bytes(k) for k in shoot.source_keys[1:]]
-            if shoot.brand_model_id:
-                model = db.get(BrandModel, shoot.brand_model_id)
-                engine.refs.extend(imaging.reencode(storage.get_bytes(k))[0] for k in model.reference_keys[:3])
-                engine.attributes = model.attributes
-            if hasattr(engine, "prepare"):  # tools that choose extra inputs per image (scenario shoot)
+            with telemetry.stage("storage_read_ms"):
+                engine.png = artifacts.object_bytes(shoot.source_keys[0])
+                engine.refs = [artifacts.object_bytes(k) for k in shoot.source_keys[1:]]
+                if shoot.brand_model_id:
+                    model = db.get(BrandModel, shoot.brand_model_id)
+                    engine.refs.extend(
+                        artifacts.object_bytes(k, transform_version=artifacts.REENCODE_VERSION, transform=_reencoded)
+                        for k in model.reference_keys[:3]
+                    )
+                    engine.attributes = model.attributes
+            if hasattr(engine, "prepare"):
                 engine.prepare(db, shoot, output)
+            artifact_versions = {
+                "input_hash": artifacts.digest(engine.png),
+                "preprocessing": artifacts.PREPROCESSING_VERSION,
+            }
+            engine.style = None
+            if not engine.local and engine.wants_style(params):
+                style_entry = choose_style(shoot, output, {}, None)
+                engine.refs.append(style_library.library_png(style_entry))
+                engine.style = {
+                    "guide": style_library.style_guide(),
+                    "entry": style_entry,
+                    "image": len(engine.refs) + 1,
+                }
             image_labels, refs_used = ["source"], shoot.source_keys[1:]
+            prompt = engine.prompt(shoot, params) if not engine.local else engine.name
         else:
             apparel = db.get(Apparel, shoot.Apparel_id)
             bm = db.get(BrandModel, shoot.brand_model_id) if shoot.brand_model_id else None
-            if _spend_today(db) >= settings.daily_ai_spend_cap_usd:
-                raise PermanentProviderError("daily AI spend cap reached")
-            Apparel_png = storage.get_bytes(apparel.clean_key)
-            bm_pngs = [
-                imaging.to_png(imaging.load(storage.get_bytes(k)))
-                for k in (bm.reference_keys if bm else [])[:MAX_BRAND_MODEL_REFS]
-            ]
-            refs, image_labels, refs_used = provider_inputs(bm_pngs, references)
-            position = db.get(Output, output_id).position
-            prompt = prompts.build_prompt(
-                shoot.preset_snapshot,
-                apparel.Apparel_json,
-                {"attributes": bm.attributes} if bm else None,
-                mode=shoot.prompt_mode,
-                custom_prompt=shoot.custom_prompt,
-                position=position,
-                look=shoot.look,
-                image_labels=image_labels,
-                model_ref_mode=shoot.model_ref_mode,
-                reference_note=shoot.custom_prompt if reference_mode else None,
-            )
-            if prompts.REALISM_RULES not in prompt:
-                prompt += "\n" + prompts.REALISM_RULES
-            prompt += "\nPRESERVE: " + registry["ai_model_tryon"].preserve
+            with telemetry.stage("storage_read_ms"):
+                Apparel_png = artifacts.object_bytes(apparel.clean_key)
+                bm_pngs = [
+                    artifacts.object_bytes(k, transform_version=artifacts.BRAND_REF_VERSION, transform=_normalised_png)
+                    for k in (bm.reference_keys if bm else [])[:MAX_BRAND_MODEL_REFS]
+                ]
+            if shoot.preset_snapshot.get("kind") != "flatlay":
+                style_entry = choose_style(shoot, output, shoot.preset_snapshot, apparel.Apparel_json)
+            refs, image_labels = provider_inputs(bm_pngs, style_entry)
+            mode = "custom" if shoot.prompt_mode == "custom" else "realistic"
+            with telemetry.stage("prompt_build_ms"):
+                prompt = prompts.build_prompt(
+                    shoot.preset_snapshot,
+                    apparel.Apparel_json,
+                    {"attributes": bm.attributes} if bm else None,
+                    mode=mode,
+                    custom_prompt=shoot.custom_prompt,
+                    position=output.position,
+                    look=shoot.look,
+                    image_labels=image_labels,
+                    style={"guide": style_library.style_guide(), "entry": style_entry} if style_entry else None,
+                )
+                direction = prompts.direction_lines(shoot.params.get("camera"), shoot.params.get("light"))
+                if direction:
+                    prompt += "\n" + "\n".join(direction)
+                prompt += "\nPRESERVE: " + registry["ai_model_tryon"].preserve
+            refs_used = []
             g_json, g_category = apparel.Apparel_json, apparel.category
-            g_sig = Apparel_reference_signature(Apparel_png)
+            g_sig, artifact_versions = Apparel_reference_signature(apparel, Apparel_png)
             preset_kind = shoot.preset_snapshot.get("kind", "studio")
 
-    best = None
-    qa_attempts = []
-    total_generation_cost = Decimal("0")
-    for attempt in range(1 if engine and engine.local else 2):  # first try + one QA retry with a new seed
-        heartbeat(shoot_id)
-        seed = random.randint(1, 2**31 - 1)
-        if engine:
-            output.seed = seed
-            png, result = engine.run(shoot, output, params)
-            prompt = engine.text
-            if engine.local:
-                with sync_session() as db:
-                    _record_call(db, shoot, "generate", "local", engine.name, result)
-            qa_started = time.perf_counter()
-            with Image.open(io.BytesIO(png)) as image:
-                report = engine.qa(shoot, image, params)
-        else:
-            req = GenerationRequest(
-                prompt=prompt,
-                Apparel_png=Apparel_png,
-                reference_pngs=refs,
-                size=settings.image_size,
-                quality=settings.image_quality,
-                seed=seed,
-                preset_kind=shoot.preset_snapshot.get("kind", "studio"),
+    candidates = []
+    total_cost = Decimal("0")
+    # Candidate uploads run in the background so the protected preview can be rendered while the full-resolution
+    # PNG is still uploading. The selected candidate's object becomes the output's image_key (one upload, not two).
+    uploads = ThreadPoolExecutor(max_workers=2, thread_name_prefix=f"cand-{output_id.hex[:8]}")
+    try:
+        for qa_retry in range(1 if engine and engine.local else 2):
+            if lease_owner and not heartbeat_output(output_id, lease_owner, shoot_id):
+                return "discarded"
+            seed = random.randint(1, 2**31 - 1)
+            attempt_timings = dict(telemetry.values)
+            context = {
+                "output": output,
+                "artifact_versions": artifact_versions,
+                "style_entry": style_entry,
+                "lease_owner": lease_owner,
+                "request": request,
+                "timings": attempt_timings,
+            }
+            if engine:
+                output.seed = seed
+                if engine.local:
+                    attempt_id = _start_attempt(
+                        shoot,
+                        output,
+                        provider="local",
+                        model=engine.name,
+                        prompt=prompt,
+                        provider_settings={},
+                        artifact_versions=artifact_versions,
+                        style_entry=style_entry,
+                        lease_owner=lease_owner,
+                        request=request,
+                        timings=attempt_timings,
+                    )
+                    started = time.perf_counter()
+                    png, result = engine.run(shoot, output, params)
+                    attempt_timings["provider_generation_ms"] = int((time.perf_counter() - started) * 1000)
+                    with sync_session() as db:
+                        _record_call(db, shoot, "generate", "local", engine.name, result)
+                else:
+                    engine.lineage_context = context
+                    png, result = engine.run(shoot, output, params)
+                    attempt_id = uuid.UUID(result.meta["generation_attempt_id"])
+                    attempt_timings = result.meta["attempt_timings"]
+                result_at = time.perf_counter()
+                prompt = engine.text or prompt
+                qa_started = time.perf_counter()
+                with Image.open(io.BytesIO(png)) as image:
+                    report = engine.qa(shoot, image, params)
+                attempt_timings["qa_ms"] = int((time.perf_counter() - qa_started) * 1000)
+            else:
+                req = GenerationRequest(
+                    prompt=prompt,
+                    Apparel_png=Apparel_png,
+                    reference_pngs=refs,
+                    size=settings.image_size,
+                    quality=settings.image_quality,
+                    seed=seed,
+                    preset_kind=shoot.preset_snapshot.get("kind", "studio"),
+                )
+                result = _generate_with_fallback(shoot, req, context)
+                result_at = time.perf_counter()
+                attempt_id = uuid.UUID(result.meta["generation_attempt_id"])
+                attempt_timings = result.meta["attempt_timings"]
+                decode_started = time.perf_counter()
+                image = imaging.load(result.image_png)
+                attempt_timings["image_decode_ms"] = int((time.perf_counter() - decode_started) * 1000)
+                report = qa.score(
+                    g_json,
+                    g_sig,
+                    image,
+                    preset_kind=preset_kind,
+                    category=g_category,
+                    timings=attempt_timings,
+                )
+            candidate_key = storage.candidate_key(shoot.workspace_id, shoot.id, output.id, attempt_id)
+            upload = uploads.submit(_timed_put, candidate_key, result.image_png)
+            _finish_attempt(
+                attempt_id, result=result, report=report, candidate_key=candidate_key, timings=attempt_timings
             )
-            result = _generate_with_fallback(shoot, req)
-            qa_started = time.perf_counter()
-            report = qa.score(
-                g_json, g_sig, imaging.load(result.image_png), preset_kind=preset_kind, category=g_category
+            total_cost += Decimal(str(result.cost_usd))
+            candidates.append(
+                (report["score"], result, report, seed, qa_retry, attempt_id, attempt_timings, candidate_key, upload,
+                 result_at)
             )
-        qa_attempts.append({
-            "index": attempt + 1,
-            "score": report["score"],
-            "qa_latency_ms": round((time.perf_counter() - qa_started) * 1000),
-            "generation_latency_ms": result.latency_ms,
-            "provider": result.provider,
-            "model": result.model,
-            "cost_usd": str(result.cost_usd),
-            "mask_source": report.get("mask_source"),
-            "mask_coverage": report.get("mask_coverage"),
-        })
-        total_generation_cost += Decimal(str(result.cost_usd))
-        candidate = (report["score"], result, report, seed, attempt)
-        if best is None or candidate[0] > best[0]:
-            best = candidate
-        if report["score"] >= settings.qa_pass_threshold:
-            break
+            if report["score"] >= settings.qa_pass_threshold:
+                break
 
-    score, result, report, seed, attempt = best
-    status = qa_status(score)
+        (score, result, report, seed, qa_retry, selected_attempt_id, attempt_timings, key, selected_upload,
+         result_at) = max(candidates, key=lambda x: x[0])  # fmt: skip
+        status = qa_status(score)
+
+        post_started = time.perf_counter()
+        shown = previews.build_preview(
+            result.image_png,
+            workspace_id=shoot.workspace_id,
+            shoot_id=shoot.id,
+            position=position,
+            output_id=output_id,
+            name=ws_name,
+            owner=ws_owner,
+            timings=attempt_timings,
+        )
+        attempt_timings["postprocess_ms"] = int((time.perf_counter() - post_started) * 1000)
+        # image_key must exist before it is committed; this normally finished while the preview was rendering.
+        wait_started = time.perf_counter()
+        attempt_timings["storage_write_ms"] = attempt_timings.get("storage_write_ms", 0) + selected_upload.result()
+        attempt_timings["candidate_upload_wait_ms"] = int((time.perf_counter() - wait_started) * 1000)
+    finally:
+        uploads.shutdown(wait=True)
 
     with sync_session() as db:
-        out = db.get(Output, output_id)
-        key = storage.output_key(shoot.workspace_id, shoot.id, out.position)
-        storage.put_bytes(key, result.image_png)
-        # compare-and-set: if the sweeper already failed this output, discard our result
+        predicate = [Output.id == output_id, Output.status == "generating"]
+        if lease_owner:
+            predicate.append(Output.claim_owner == lease_owner)
+        provider_seed = seed if result.meta.get("provider_supports_seed") else None
+        clean_meta = {k: v for k, v in result.meta.items() if k not in {"attempt_timings", "seed"}}
         res = db.execute(
             update(Output)
-            .where(Output.id == output_id, Output.status == "generating")
+            .where(*predicate)
             .values(
                 status=status,
                 image_key=key,
+                preview_key=shown["preview_key"],
+                display_key=None,
                 qa_score=score,
-                qa_details=qa_details(
-                    report,
-                    qa_version="colour-palette-v1",
-                    attempts=len(qa_attempts),
-                    selected_attempt=attempt + 1,
-                    candidate_attempts=qa_attempts,
-                ),
+                qa_details=qa_details(report, attempts=len(candidates)),
                 signature=report.get("signature"),
                 model=result.model,
                 provider=result.provider,
                 prompt=prompt,
-                seed=seed,
+                seed=provider_seed,
                 generation_meta={
                     "prompt_version": prompts.PROMPT_VERSION,
                     "preset": shoot.preset_snapshot.get("slug"),
                     "preset_version": shoot.preset_snapshot.get("version"),
                     "prompt_mode": shoot.prompt_mode,
                     "look": shoot.look,
-                    "model_ref_mode": shoot.model_ref_mode,
                     "references": refs_used,
+                    "style_reference": style_entry["id"] if style_entry else None,
                     "input_images": image_labels,
-                    **result.meta,
+                    "input_artifact_versions": artifact_versions,
+                    "generation_attempt_id": str(selected_attempt_id),
+                    "preview": shown["meta"],
+                    **clean_meta,
                     **(getattr(engine, "extra_meta", None) or {}),
                 },
-                cost_usd=Output.cost_usd + total_generation_cost,
+                cost_usd=Output.cost_usd + total_cost,
+                claim_owner=None,
+                claimed_at=None,
+                heartbeat_at=None,
+                lease_expires_at=None,
                 updated_at=func.now(),
             )
             .execution_options(synchronize_session=False)
         )
         if res.rowcount == 0:
+            # Another owner finished (or the lease was reclaimed). Our preview is unreachable; candidates stay as
+            # discarded lineage and are removed by the candidate retention sweep.
+            try:
+                storage.delete_key(shown["preview_key"])
+            except Exception:
+                log.warning("could not delete discarded preview %s", shown["preview_key"], exc_info=True)
+            db.execute(
+                update(GenerationAttempt)
+                .where(GenerationAttempt.id.in_([c[5] for c in candidates]))
+                .values(discarded=True, selected=False)
+            )
+            telemetry.values = attempt_timings
+            telemetry.emit(success=False, outcome="discarded_late_result", attempt=len(candidates))
             return "discarded"
-    emit(shoot_id, type="output", output_id=str(output_id), status=status, qa_score=score)
+        attempt_timings["provider_to_preview_ms"] = int((time.perf_counter() - result_at) * 1000)
+        attempt_timings["first_preview_ms"] = int((datetime.now(UTC) - task_started).total_seconds() * 1000) + int(
+            attempt_timings.get("queue_wait_ms", 0)
+        )
+        for candidate in candidates:
+            db.execute(
+                update(GenerationAttempt)
+                .where(GenerationAttempt.id == candidate[5])
+                .values(
+                    selected=candidate[5] == selected_attempt_id,
+                    discarded=candidate[5] != selected_attempt_id,
+                    **({"timings": attempt_timings} if candidate[5] == selected_attempt_id else {}),
+                )
+            )
+        shoot_row = db.get(Shoot, shoot_id)
+        if "first_preview_ms" not in (shoot_row.performance or {}):  # first image of the shoot the user could see
+            first = int((datetime.now(UTC) - shoot_row.created_at).total_seconds() * 1000)
+            shoot_row.performance = {**(shoot_row.performance or {}), "first_preview_ms": first}
+
+    telemetry.values = attempt_timings
+    telemetry.dimensions["attempt_id"] = str(selected_attempt_id)
+    telemetry.emit(
+        success=True,
+        queue=((getattr(request, "delivery_info", None) or {}).get("routing_key")),
+        worker=getattr(request, "hostname", None),
+        provider=result.provider,
+        model=result.model,
+        attempt=len(candidates),
+    )
+    emit_output(
+        output_id,
+        attempt_id=str(selected_attempt_id),
+        trace_id=str(output.trace_id),
+        garment_id=str(shoot.Apparel_id),
+        preview_available=True,
+    )
     return status
+
+
+def _timed_put(key: str, data: bytes) -> int:
+    started = time.perf_counter()
+    storage.put_bytes(key, data)
+    return int((time.perf_counter() - started) * 1000)
 
 
 def rescore_output(output_id: uuid.UUID) -> str | None:
@@ -407,7 +831,7 @@ def rescore_output(output_id: uuid.UUID) -> str | None:
         preset_kind = shoot.preset_snapshot.get("kind", "studio")
         shoot_id = shoot.id
 
-    g_sig = Apparel_reference_signature(storage.get_bytes(clean_key))
+    g_sig, _ = Apparel_reference_signature(apparel, storage.get_bytes(clean_key))
     report = qa.score(
         g_json, g_sig, imaging.load(storage.get_bytes(image_key)), preset_kind=preset_kind, category=g_category
     )
@@ -449,13 +873,37 @@ def rescore_output(output_id: uuid.UUID) -> str | None:
     return status
 
 
-def fail_output(output_id: uuid.UUID, reason: str) -> None:
+def fail_output(output_id: uuid.UUID, reason: str, *, lease_owner: uuid.UUID | None = None) -> None:
+    """generating -> failed. The output's own reservation (and only that) is returned, exactly once: the row lock +
+    credit_state='held' check means a second failure, or an output whose credit was never re-reserved, releases
+    nothing from the shoot's shared hold."""
     with sync_session() as db:
+        predicate = [Output.id == output_id, Output.status == "generating"]
+        if lease_owner:
+            predicate.append(Output.claim_owner == lease_owner)
+        out = db.scalar(select(Output).where(*predicate).with_for_update())
+        if out is None:
+            return
+        had_hold = out.credit_state == "held"
         db.execute(
             update(Output)
-            .where(Output.id == output_id, Output.status == "generating")
-            .values(status="failed", qa_details={"error": reason[:500]}, updated_at=func.now())
+            .where(Output.id == output_id)
+            .values(
+                status="failed",
+                qa_details={"error": reason[:500]},
+                credit_state="released" if had_hold else out.credit_state,
+                claim_owner=None,
+                claimed_at=None,
+                heartbeat_at=None,
+                lease_expires_at=None,
+                updated_at=func.now(),
+            )
+            .execution_options(synchronize_session=False)
         )
+        if had_hold:
+            shoot = db.get(Shoot, out.shoot_id)
+            cost = int(shoot.preset_snapshot.get("credits_per_image", 1))
+            ledger.release_for_output(db, shoot.workspace_id, shoot.id, output_id, cost)
 
 
 def finish_shoot(shoot_id: uuid.UUID) -> str:
@@ -474,7 +922,21 @@ def finish_shoot(shoot_id: uuid.UUID) -> str:
         if res.rowcount and not ok:
             shoot = db.get(Shoot, shoot_id)
             ledger.release_remaining(db, shoot.workspace_id, shoot_id, note="shoot failed")
-            shoot.finalized_at = datetime.now(UTC)
+            db.execute(
+                update(Output)
+                .where(Output.shoot_id == shoot_id, Output.credit_state == "held")
+                .values(credit_state="released")
+            )
+        if res.rowcount:
+            shoot = db.get(Shoot, shoot_id)
+            shoot_total_ms = int((datetime.now(UTC) - shoot.created_at).total_seconds() * 1000)
+            shoot.performance = {**(shoot.performance or {}), "shoot_total_ms": shoot_total_ms}
+            for attempt in db.scalars(
+                select(GenerationAttempt).where(
+                    GenerationAttempt.shoot_id == shoot_id, GenerationAttempt.selected.is_(True)
+                )
+            ):
+                attempt.timings = {**(attempt.timings or {}), "shoot_total_ms": shoot_total_ms}
     emit(shoot_id, type="shoot", status=new_status)
     return new_status
 
@@ -487,6 +949,17 @@ def fail_shoot(shoot_id: uuid.UUID, reason: str) -> None:
         )
         shoot = db.get(Shoot, shoot_id)
         if shoot and shoot.status in ("queued", "processing"):
+            cost = int(shoot.preset_snapshot.get("credits_per_image", 1))
+            failed_held = db.scalars(
+                select(Output).where(
+                    Output.shoot_id == shoot_id,
+                    Output.status == "failed",
+                    Output.credit_state == "held",
+                )
+            ).all()
+            for output in failed_held:
+                ledger.release_for_output(db, shoot.workspace_id, shoot.id, output.id, cost)
+                output.credit_state = "released"
             ok = db.scalar(
                 select(func.count())
                 .select_from(Output)
@@ -496,5 +969,4 @@ def fail_shoot(shoot_id: uuid.UUID, reason: str) -> None:
             shoot.error = reason[:500]
             if not ok and shoot.finalized_at is None:
                 ledger.release_remaining(db, shoot.workspace_id, shoot_id, note=f"failed: {reason[:80]}")
-                shoot.finalized_at = datetime.now(UTC)
     emit(shoot_id, type="shoot", status="failed", error=reason)
