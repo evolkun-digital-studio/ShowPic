@@ -17,6 +17,11 @@ FAILURE_TYPES = (
     "GARMENT_PARTIALLY_MISSING", "MULTIPLE_MAJOR_CHANGES",
 )
 ATTRIBUTES = ("colour", "category", "logo", "print", "text", "components", "texture", "silhouette")
+# garment-fidelity-benchmark-v1: pass/fail labels (current-QA baseline). showpic-fidelity-benchmark-v1 adds graded,
+# per-rater ratings (Phase 2 brief section 9) and is the version every new-signal experiment must use.
+BENCHMARK_VERSIONS = ("garment-fidelity-benchmark-v1", "showpic-fidelity-benchmark-v1")
+RATING_DIMENSIONS = ("colour", "logo", "print", "material", "construction", "silhouette", "overall_identity",
+                     "realism")
 
 
 class StrictModel(BaseModel):
@@ -69,6 +74,31 @@ class Adjudication(StrictModel):
         return self
 
 
+class Rating(StrictModel):
+    """One blinded rater's judgement. Scores are 1 (unrecognisable) .. 5 (faithful); None = not applicable/visible."""
+
+    rater_id: str = Field(min_length=1)
+    blinded: bool = Field(strict=True)
+    colour: int | None = Field(None, ge=1, le=5)
+    logo: int | None = Field(None, ge=1, le=5)
+    print: int | None = Field(None, ge=1, le=5)
+    material: int | None = Field(None, ge=1, le=5)
+    construction: int | None = Field(None, ge=1, le=5)
+    silhouette: int | None = Field(None, ge=1, le=5)
+    overall_identity: int = Field(ge=1, le=5)
+    realism: int = Field(ge=1, le=5)
+    keep_intent: bool = Field(strict=True)
+    redo_intent: bool = Field(strict=True)
+
+    @model_validator(mode="after")
+    def intents(self):
+        if self.keep_intent and self.redo_intent:
+            raise ValueError("A rater cannot both keep and redo the same image")
+        if not self.blinded:
+            raise ValueError("Ratings must be blinded (rater did not see which system or score produced the image)")
+        return self
+
+
 class Pair(StrictModel):
     benchmark_version: str
     pair_id: str = Field(min_length=1)
@@ -85,11 +115,23 @@ class Pair(StrictModel):
     severity: str
     labels: Labels
     failure_types: list[str]
+    # showpic-fidelity-benchmark-v1 only
+    ratings: list[Rating] | None = None
+    material: str | None = None  # denim, canvas, leather, knit, fleece, corduroy, wool, ... (slice key)
+    attributes: list[str] = Field(default_factory=list)  # light, dark, patterned, logo, printed, difficult_material
 
     @model_validator(mode="after")
     def consistent(self):
-        if self.benchmark_version != "garment-fidelity-benchmark-v1":
+        if self.benchmark_version not in BENCHMARK_VERSIONS:
             raise ValueError("Unsupported benchmark version")
+        if self.benchmark_version == "showpic-fidelity-benchmark-v1":
+            if not self.ratings:
+                raise ValueError("showpic-fidelity-benchmark-v1 pairs need at least one rating")
+            raters = [r.rater_id for r in self.ratings]
+            if len(set(raters)) != len(raters):
+                raise ValueError("Duplicate rater on one pair")
+        elif self.ratings is not None:
+            raise ValueError("ratings require showpic-fidelity-benchmark-v1")
         if self.split is not None and self.split not in SPLITS:
             raise ValueError("Unknown split")
         if self.preset_kind not in ("studio", "flatlay", "lifestyle"):
@@ -147,6 +189,8 @@ def load_pairs(manifest: Path, *, require_splits: bool = False, verify_images: b
             raise ValueError(f"Manifest line {number}: {exc}") from exc
     if not pairs:
         raise ValueError("Manifest is empty")
+    if len({pair.benchmark_version for pair in pairs}) > 1:
+        raise ValueError("Manifest mixes benchmark versions")
     if any(len(value) > 1 for value in splits_by_garment.values()):
         raise ValueError("Garment identity spans splits")
     if any(len(value) > 1 for value in garment_by_source.values()):
@@ -154,6 +198,15 @@ def load_pairs(manifest: Path, *, require_splits: bool = False, verify_images: b
     if any(len(value) > 1 for value in splits_by_source.values()):
         raise ValueError("One source image spans splits")
     return pairs
+
+
+def mean_rating(pair: Pair, dimension: str) -> float | None:
+    values = [getattr(r, dimension) for r in pair.ratings or [] if getattr(r, dimension) is not None]
+    return sum(values) / len(values) if values else None
+
+
+def intent_rate(pair: Pair, intent: str) -> float | None:
+    return sum(getattr(r, intent) for r in pair.ratings) / len(pair.ratings) if pair.ratings else None
 
 
 def assigned_split(garment_id: str, salt: str) -> str:

@@ -121,6 +121,49 @@ def start_run(
         yield run
 
 
+def hardware_tags() -> dict[str, str]:
+    import os
+    import platform
+
+    tags = {"hw.platform": platform.platform(), "hw.machine": platform.machine(), "hw.cpus": str(os.cpu_count())}
+    try:  # only when torch is already installed (vision environment); never imported just for this
+        import torch
+
+        tags["hw.torch"] = torch.__version__
+        tags["hw.cuda"] = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "none"
+    except ImportError:
+        tags["hw.torch"] = "absent"
+    return tags
+
+
+@contextmanager
+def start_benchmark_run(
+    experiment: str, name: str, *, benchmark_version: str, manifest_sha256: str, split: str,
+    params: dict | None = None, tags: dict | None = None,
+) -> Iterator["object"]:
+    """An MLflow run tied to an exact fidelity-benchmark manifest (Phase 2 experiments, e.g. fidelity/dinov2-v1).
+
+    The benchmark is not a dataset export, so this does not go through start_run(); it records the manifest hash,
+    split, git sha and hardware instead. Only metrics/metadata are logged: never images or pair identifiers."""
+    import mlflow
+
+    if settings.mlflow_tracking_uri:
+        mlflow.set_tracking_uri(settings.mlflow_tracking_uri)
+    mlflow.set_experiment(experiment)
+    run_tags = {
+        "benchmark.version": benchmark_version,
+        "benchmark.manifest_sha256": manifest_sha256,
+        "benchmark.split": split,
+        "code.git_sha": _git_sha() or "unknown",
+        **hardware_tags(),
+        **(tags or {}),
+    }
+    with mlflow.start_run(run_name=name, tags=run_tags) as run:
+        if params:
+            mlflow.log_params(params)
+        yield run
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Log a dataset export as a metadata-only MLflow run.")
     p.add_argument("--dataset-version", required=True)

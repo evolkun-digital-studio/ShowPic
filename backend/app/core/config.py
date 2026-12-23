@@ -114,6 +114,24 @@ class Settings(BaseSettings):
     # MLflow tracking server (app.ml.tracking); empty = MLflow's own default (MLFLOW_TRACKING_URI or ./mlruns)
     mlflow_tracking_uri: str = ""
 
+    # Phase 2 visual intelligence (app.vision, docs/phase2-visual-intelligence.md). Every flag defaults to off and the
+    # production path (GPT generation -> colour/palette QA -> preview) runs unchanged with all of them off. Model
+    # flags only allow a registered model to load; nothing in the paid path gates on their scores.
+    vision_openclip_enabled: bool = False
+    vision_siglip_enabled: bool = False
+    vision_dinov2_enabled: bool = False
+    vision_fashion_enabled: bool = False
+    vision_sam_enabled: bool = False
+    vision_grounding_dino_enabled: bool = False
+    vision_device: str = "cpu"  # cpu | cuda | mps; the registry falls back to cpu when the device is missing
+    vision_model_dir: str = ""  # weights cache (HF_HOME-style); empty = library default. Never downloaded in tests.
+    # Shadow fidelity: computes and stores per-component scores for each selected candidate; never changes status.
+    fidelity_v2_enabled: bool = False
+    retrieval_experiment_enabled: bool = False  # offline only; may never influence paid generation in Phase 2
+    # EXCLUSIVE V1 finishing (app.ai.aesthetic): writes a derived artifact next to the untouched raw candidate.
+    aesthetic_finishing_enabled: bool = False
+    aesthetic_max_garment_delta_e: float = 3.0  # CIEDE-style Lab distance the grade may move the garment's mean colour
+
     @property
     def cors_origin_list(self) -> list[str]:
         # Never a wildcard: the API sends credentials, and the web app is same-origin through /api anyway

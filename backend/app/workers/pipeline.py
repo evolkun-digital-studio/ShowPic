@@ -864,6 +864,10 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=No
                     **({"timings": attempt_timings} if candidate[5] == selected_attempt_id else {}),
                 )
             )
+        if settings.aesthetic_finishing_enabled or settings.fidelity_v2_enabled:
+            from app.workers import visual
+
+            visual.enqueue(db, output, selected_attempt_id)  # same transaction as the committed candidate
         shoot_row = db.get(Shoot, shoot_id)
         if "first_preview_ms" not in (shoot_row.performance or {}):  # first image of the shoot the user could see
             first = int((datetime.now(UTC) - shoot_row.created_at).total_seconds() * 1000)

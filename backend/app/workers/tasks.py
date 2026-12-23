@@ -176,6 +176,29 @@ def build_display(self, output_id: str):
     return made
 
 
+# ---------------------------------------------------------------- Phase 2 (flag-gated, failure-isolated)
+@app.task(name="visual.finish_output")
+def finish_output_task(output_id: str, attempt_id: str):
+    from app.workers import visual
+
+    try:
+        return visual.finish_output(uuid.UUID(output_id), uuid.UUID(attempt_id))
+    except Exception:  # the raw candidate is untouched; finishing is an optional derived artifact
+        log.exception("EXCLUSIVE finishing failed for output %s", output_id)
+        return "failed"
+
+
+@app.task(name="visual.fidelity_shadow")
+def fidelity_shadow_task(output_id: str, attempt_id: str):
+    from app.workers import visual
+
+    try:
+        return visual.fidelity_shadow(uuid.UUID(output_id), uuid.UUID(attempt_id))
+    except Exception:  # shadow mode: never affects the output
+        log.exception("shadow fidelity failed for output %s", output_id)
+        return "failed"
+
+
 def enqueue_clean(output_id, *, recovery: bool = False) -> None:
     """recovery=True re-publishes after an earlier job was lost: the original logical key is already published."""
     from app.workers import outbox
