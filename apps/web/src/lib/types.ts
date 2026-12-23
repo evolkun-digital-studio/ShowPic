@@ -53,6 +53,13 @@ export type ShotImage = {
   downloadUrl?: string | null;
   /** A watermarked preview of an unkept image (real shoots); demo images are plain files. */
   preview?: boolean;
+  /** Real shoots only (undefined for demo images, which count as allowed): free regenerations left / used, kept. */
+  redosLeft?: number;
+  redoCount?: number;
+  kept?: boolean;
+  /** Real shoots only: the output's own status. pending / generating = a regeneration is running (the old image is
+   *  still shown); failed = the last regeneration failed (the previous image is still shown). */
+  status?: "pending" | "generating" | "ready" | "needs_review" | "failed";
 };
 
 export type ShootStatus = "queued" | "processing" | "done" | "failed";
@@ -66,8 +73,9 @@ export type ShootResult = {
   modelName: string;
   scene: Scene;
   error?: string | null;
+  /** Real shoots: finalised (images can no longer be regenerated). */
+  finalised?: boolean;
 };
 
 export type ApparelCheck = { status: "ready" | "rejected"; issues: string[]; warnings: string[] };
 
-export type LookEdit = { pose: Pose; angle: Angle; scene: Scene };

@@ -3,16 +3,47 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { Bookmark, Download, Loader2, Share2, UserRoundPlus } from "lucide-react";
 import { ActionTile, Card, ErrorBox, Img, Pill, StudioShell, btnPrimary, btnSecondary, cx } from "@/components/studio/StudioShell";
-import { ANGLES, POSES, SCENES } from "@/config/studio";
-import { api } from "@/lib/api";
+import { ApiError, api, type RedoReason } from "@/lib/api";
 import { ProtectedImage } from "@/components/ProtectedImage";
-import { editLook, getShoot, isLookSaved, toggleSavedLook } from "@/lib/studio-api";
-import type { Angle, Pose, Scene } from "@/lib/types";
+import { getShoot, isLookSaved, regenerateLook, toggleSavedLook } from "@/lib/studio-api";
+import type { ShootResult, ShotImage } from "@/lib/types";
 
 type View = "Apparel" | "On model" | "Compare";
+
+/** What the user can say was wrong; none selected sends "other". Stored with the redo (outputs.redo_reasons). */
+const REDO_REASONS: { id: RedoReason; label: string }[] = [
+  { id: "colour", label: "Colour" },
+  { id: "logo", label: "Logo" },
+  { id: "print", label: "Print" },
+  { id: "fit", label: "Fit" },
+  { id: "face", label: "Face" },
+  { id: "pose", label: "Pose" },
+  { id: "background", label: "Background" },
+  { id: "other", label: "Other" },
+];
+
+/** /redo errors that mean "this image can't be regenerated right now": shown as plain text under a disabled button. */
+const BLOCKING_COPY: Record<string, string> = {
+  redo_limit: "No free regenerations left for this image.",
+  already_kept: "This image is saved and can't be regenerated.",
+  shoot_finalised: "This shoot is finished.",
+  output_busy: "Still generating…",
+};
+
+const isRegenerating = (img: ShotImage) => img.status === "pending" || img.status === "generating";
+
+/** Why the current image can't be regenerated, from what the server last told us; null = allowed. Demo images
+ *  carry none of these fields, so they are always allowed. */
+function blockedReason(shoot: ShootResult, img: ShotImage): string | null {
+  if (isRegenerating(img)) return BLOCKING_COPY.output_busy;
+  if (img.kept) return BLOCKING_COPY.already_kept;
+  if (shoot.finalised) return BLOCKING_COPY.shoot_finalised;
+  if (img.redosLeft === 0) return BLOCKING_COPY.redo_limit;
+  return null;
+}
 
 function Look() {
   const { id } = useParams<{ id: string }>();
@@ -21,15 +52,21 @@ function Look() {
   const shoot = useQuery({
     queryKey: ["studio-shoot", id],
     queryFn: () => getShoot(id),
-    refetchInterval: (q) => (q.state.data?.status === "done" || q.state.data?.status === "failed" ? false : 2000),
+    // Poll while the shoot runs, and while any image is being regenerated: a redo only sets that output back to
+    // pending, the shoot itself stays "done", so shoot status alone would never restart polling.
+    refetchInterval: (q) => {
+      const d = q.state.data;
+      if (!d) return 2000;
+      return d.status === "done" || d.status === "failed" ? (d.images.some(isRegenerating) ? 2000 : false) : 2000;
+    },
   });
   const [view, setView] = useState<View>("Compare");
   const [selected, setSelected] = useState<string | null>(params.get("image"));
-  const [pose, setPose] = useState<Pose>("Standing");
-  const [angle, setAngle] = useState<Angle>("Front");
-  const [scene, setScene] = useState<Scene>("Studio");
-  const [applying, setApplying] = useState(false);
-  const [applyError, setApplyError] = useState<string | null>(null);
+  const [reason, setReason] = useState<RedoReason | null>(null);
+  const [regenerating, setRegenerating] = useState(false);
+  const [regenError, setRegenError] = useState<string | null>(null);
+  // A blocking answer from /redo (e.g. the spend cap, or limits the cached data did not know yet), per image
+  const [serverBlock, setServerBlock] = useState<{ imageId: string; message: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -38,8 +75,20 @@ function Look() {
   const current = data?.images.find((i) => i.id === selected) ?? data?.images[0];
 
   useEffect(() => {
-    if (current) { setPose(current.pose); setAngle(current.angle); setScene(current.scene); setSaved(isLookSaved(current.id)); }
+    if (current) { setSaved(isLookSaved(current.id)); setReason(null); setRegenError(null); }
   }, [current?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Announce when a regeneration finishes (the role="status" notice line); the new image replaces the old one in place
+  const wasRegenerating = useRef<Record<string, boolean>>({});
+  useEffect(() => {
+    for (const img of data?.images ?? []) {
+      const busy = isRegenerating(img);
+      if (wasRegenerating.current[img.id] && !busy) {
+        setNotice(img.status === "failed" ? "Regeneration failed. The previous version is still shown." : "New version ready.");
+      }
+      wasRegenerating.current[img.id] = busy;
+    }
+  }, [data]);
 
   if (shoot.isLoading) return <div className="flex justify-center py-24 text-sp-text2"><Loader2 className="animate-spin" aria-label="Loading" /></div>;
   if (shoot.isError || !data) return <div className="p-8"><ErrorBox message={shoot.error instanceof Error ? shoot.error.message : "Could not load this look."} onRetry={() => shoot.refetch()} /></div>;
@@ -52,17 +101,29 @@ function Look() {
     );
   }
 
-  async function apply() {
-    setApplyError(null);
-    setApplying(true);
+  const blocked = blockedReason(data, current) ?? (serverBlock?.imageId === current.id ? serverBlock.message : null);
+
+  async function regenerate() {
+    const img = current!;
+    setRegenError(null);
+    setRegenerating(true);
+    setNotice("Regenerating this image…");
     try {
-      const img = await editLook(data!.id, current!.id, { pose, angle, scene });
+      const fresh = await regenerateLook(data!.id, img.id, reason ?? "other");
       await qc.invalidateQueries({ queryKey: ["studio-shoot", id] });
-      if (img) setSelected(img.id);
+      if (fresh) { setSelected(fresh.id); setNotice("New version ready."); } // demo: a new image is added at once
+      setReason(null);
     } catch (e) {
-      setApplyError(e instanceof Error ? e.message : "Could not apply the changes.");
+      setNotice(null);
+      if (e instanceof ApiError && (e.code in BLOCKING_COPY || e.code === "spend_cap_reached")) {
+        // the server knew something the cached shoot did not: show it as the button's reason, and refresh
+        setServerBlock({ imageId: img.id, message: BLOCKING_COPY[e.code] ?? e.message });
+        void qc.invalidateQueries({ queryKey: ["studio-shoot", id] });
+      } else {
+        setRegenError(e instanceof Error ? e.message : "Could not regenerate this image.");
+      }
     } finally {
-      setApplying(false);
+      setRegenerating(false);
     }
   }
 
@@ -164,19 +225,38 @@ function Look() {
           </Card>
 
           <Card className="!p-5 sm:!p-6">
-            {([["Pose", POSES, pose, setPose], ["Camera angle", ANGLES, angle, setAngle], ["Scene", SCENES.filter((s) => s !== "Runway"), scene, setScene]] as const).map(([label, opts, val, set]) => (
-              <div key={label}>
-                <p className="mb-2 text-[12px] font-semibold text-sp-text2">{label}</p>
-                <div role="group" aria-label={label} className="flex flex-wrap gap-2">
-                  {opts.map((o) => <Pill key={o} active={o === val} onClick={() => (set as (v: string) => void)(o)}>{o}</Pill>)}
+            <div>
+              <h2 className="text-[15px] font-bold">Not happy with this shot?</h2>
+              <p className="mt-1 text-[13px] text-sp-text2">Generate a new version of this image. Your apparel, model and scene stay the same.</p>
+            </div>
+            {!blocked && (
+              <div>
+                <p className="mb-2 text-[12px] font-semibold text-sp-text3">What&apos;s wrong? (optional)</p>
+                <div role="group" aria-label="What's wrong? (optional)" className="flex flex-wrap gap-2">
+                  {REDO_REASONS.map((r) => (
+                    <Pill key={r.id} active={reason === r.id} onClick={() => setReason(reason === r.id ? null : r.id)}>{r.label}</Pill>
+                  ))}
                 </div>
               </div>
-            ))}
-            {applyError && <ErrorBox message={applyError} onRetry={apply} />}
-            <button type="button" onClick={apply} disabled={applying} className={cx(btnPrimary, "w-full")}>
-              {applying && <Loader2 size={16} className="animate-spin" aria-hidden />}
-              {applying ? "Applying…" : "Apply changes · 1 credit"}
-            </button>
+            )}
+            {regenError && <ErrorBox message={regenError} onRetry={regenerate} />}
+            <div>
+              <button
+                type="button"
+                onClick={regenerate}
+                disabled={regenerating || !!blocked}
+                aria-describedby={blocked ? "regenerate-blocked" : undefined}
+                className={cx(btnPrimary, "w-full")}
+              >
+                {(regenerating || isRegenerating(current)) && <Loader2 size={16} className="animate-spin" aria-hidden />}
+                {regenerating || isRegenerating(current)
+                  ? "Regenerating…"
+                  : current.redosLeft === undefined || (blocked && current.redosLeft > 0) // the count only matters when it is what stops you
+                    ? "Regenerate"
+                    : `Regenerate · ${current.redosLeft} left`}
+              </button>
+              {blocked && <p id="regenerate-blocked" className="mt-2 text-[13px] text-sp-text2">{blocked}</p>}
+            </div>
           </Card>
 
           <div className="grid grid-cols-4 gap-1 card-glow rounded-[24px] p-2 sm:p-4 [&>*]:min-w-0">

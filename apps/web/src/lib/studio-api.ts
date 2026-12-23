@@ -1,9 +1,9 @@
 // Studio-screen client. Signed in → the real FastAPI back end (via the shared `api` client);
 // signed out or using demo data → an in-browser mock, so the whole flow works without a back end.
-import { API_URL, api, newIdempotencyKey, tokenStore, uploadFiles, type Shoot } from "@/lib/api";
+import { API_URL, api, newIdempotencyKey, tokenStore, uploadFiles, type RedoReason, type Shoot } from "@/lib/api";
 import { ANGLES, BACKEND_CATEGORY, MOCK_MODELS, MOCK_RESULTS, POSES } from "@/config/studio";
 import type {
-  AiModel, ApparelCategory, ApparelCheck, LookEdit, Scene, ShootRequest, ShootResult, ShotImage, UploadedApparel,
+  AiModel, ApparelCategory, ApparelCheck, Scene, ShootRequest, ShootResult, ShotImage, UploadedApparel,
 } from "@/lib/types";
 
 const isLive = () => !!tokenStore.get();
@@ -161,7 +161,9 @@ function fromLive(s: Shoot, apparel: { name: string; url: string | null; categor
     status: s.status,
     shots: s.num_images,
     images: s.outputs
-      .filter((o) => o.image_url && (o.status === "ready" || o.status === "needs_review"))
+      // Finished images, plus images being regenerated (or whose regeneration failed): a redo regenerates the same
+      // output in place, so it keeps showing its previous image until the new one is ready.
+      .filter((o) => o.image_url && (o.status === "ready" || o.status === "needs_review" || o.redo_count > 0))
       .map((o, i) => ({
         id: o.id,
         url: o.image_url!,
@@ -171,11 +173,16 @@ function fromLive(s: Shoot, apparel: { name: string; url: string | null; categor
         position: o.position,
         downloadUrl: o.download_url, // null until kept: raw generated files are never downloadable
         preview: o.preview,
+        redosLeft: o.redos_left,
+        redoCount: o.redo_count,
+        kept: o.kept,
+        status: o.status,
       })),
     apparel: { ...apparel, sku: (s.Apparel_id ?? s.id).slice(0, 8).toUpperCase() },
     modelName: "AI model",
     scene,
     error: s.error,
+    finalised: s.finalized,
   };
 }
 
@@ -199,19 +206,28 @@ export async function getShoot(id: string): Promise<ShootResult> {
   };
 }
 
-/** Re-shoots one image with a new pose/angle/scene. Returns the new image. */
-export async function editLook(shootId: string, imageId: string, edit: LookEdit): Promise<ShotImage | null> {
+/** Generates a new version of one image with the same apparel, model and scene (POST .../redo: free up to the
+ *  server's limit, no credit). `reason` is what the user said was wrong ("other" when they did not say); it is stored
+ *  in outputs.redo_reasons. Real shoots regenerate the same output in place and return null: the new image arrives
+ *  through getShoot polling. Demo shoots append a new demo image and return it. */
+export async function regenerateLook(
+  shootId: string,
+  imageId: string,
+  reason: RedoReason = "other",
+): Promise<ShotImage | null> {
   if (!isMock(shootId)) {
-    // TODO(back end): no pose/angle/scene edit endpoint yet; a redo is the closest match.
-    await api.redo(shootId, imageId, "pose");
-    return null; // the regenerated output arrives through getShoot polling
+    await api.redo(shootId, imageId, reason);
+    return null;
   }
   const m = readMocks()[shootId];
   if (!m) throw new Error("Shoot not found.");
+  const source = m.images.find((i) => i.id === imageId) ?? m.images[0];
   const img: ShotImage = {
     id: `${shootId}-${m.images.length}`,
     url: MOCK_RESULTS[(m.images.length + 3) % MOCK_RESULTS.length],
-    ...edit,
+    pose: source?.pose ?? POSES[0],
+    angle: source?.angle ?? ANGLES[0],
+    scene: source?.scene ?? m.scene,
   };
   await new Promise((r) => setTimeout(r, 900));
   writeMock({ ...m, images: [...m.images, img] });
