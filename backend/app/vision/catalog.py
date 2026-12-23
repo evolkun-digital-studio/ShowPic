@@ -2,9 +2,9 @@
 
 Selection (docs/phase2-visual-intelligence.md, section "Models"): the cheapest credible member of each family is the
 first candidate; larger variants are added only if the benchmark says the small one is the bottleneck.
-`revision="main"` is resolved to the exact commit/tag at load time and recorded in every artifact; pin a commit here
-once a model is chosen for anything beyond experiments. Licences were checked against the model cards as known at the
-time of writing and must be re-verified before shipping (licence="unverified" blocks shipping, not experiments).
+Embedding candidates are pinned to the HF commit verified on 2026-12-23 (Phase 2B); the loaded revision is still
+recorded in every artifact. SAM2 / Grounding DINO stay on "main" until they get an adapter. Licences were read from
+the HF model cards on that date; re-verify before shipping ("(verify)" blocks shipping, not experiments).
 """
 
 from app.vision.base import ModelSpec
@@ -18,24 +18,25 @@ SPECS: tuple[ModelSpec, ...] = (
         key="openclip-b32",
         family="openclip",
         model_id="ViT-B-32/laion2b_s34b_b79k",
+        # HF laion/CLIP-ViT-B-32-laion2B-s34B-b79K @ 1a25a446712ba5ee05982a381eed697ef9b435cf
         revision="laion2b_s34b_b79k",
         preprocessing_version="openclip-default-224-v1",
         dims=512,
         flag="vision_openclip_enabled",
         capabilities=EMBED,
-        licence="code MIT; LAION-2B weights MIT (verify)",
+        licence="MIT (code + weights; HF card checked 2026-12-23)",
         loader="openclip",
     ),
     ModelSpec(
         key="siglip2-b16",
         family="siglip2",
         model_id="google/siglip2-base-patch16-224",
-        revision="main",
+        revision="75de2d55ec2d0b4efc50b3e9ad70dba96a7b2fa2",
         preprocessing_version="hf-siglip2-224-v1",
         dims=768,
         flag="vision_siglip_enabled",
         capabilities=EMBED,
-        licence="Apache-2.0 (verify)",
+        licence="Apache-2.0 (HF card checked 2026-12-23)",
         loader="hf_siglip",
     ),
     # Structural features: global CLS + patch tokens. Registers variant gives cleaner patch maps (fewer artefact
@@ -44,24 +45,24 @@ SPECS: tuple[ModelSpec, ...] = (
         key="dinov2-small",
         family="dinov2",
         model_id="facebook/dinov2-small",
-        revision="main",
+        revision="ed25f3a31f01632728cabb09d1542f84ab7b0056",
         preprocessing_version="hf-dinov2-224-v1",
         dims=384,
         flag="vision_dinov2_enabled",
         capabilities=FEATURES | {"embed_image"},
-        licence="Apache-2.0 (verify)",
+        licence="Apache-2.0 (HF card checked 2026-12-23)",
         loader="hf_dinov2",
     ),
     ModelSpec(
         key="dinov2-reg-small",
         family="dinov2",
         model_id="facebook/dinov2-with-registers-small",
-        revision="main",
+        revision="0d9846e56b43a21fa46d7f3f5070f0506a5795a9",
         preprocessing_version="hf-dinov2-224-v1",
         dims=384,
         flag="vision_dinov2_enabled",
         capabilities=FEATURES | {"embed_image"},
-        licence="Apache-2.0 (verify)",
+        licence="Apache-2.0 (HF card checked 2026-12-23)",
         loader="hf_dinov2",
     ),
     # The ONE fashion-domain candidate: a SigLIP fine-tuned on fashion product data, loadable through open_clip, so
@@ -71,12 +72,12 @@ SPECS: tuple[ModelSpec, ...] = (
         key="fashion-siglip",
         family="fashion",
         model_id="hf-hub:Marqo/marqo-fashionSigLIP",
-        revision="main",
+        revision="c56244cc94f92419e8369fa71efdaf403b124ce8",
         preprocessing_version="openclip-default-224-v1",
         dims=768,
         flag="vision_fashion_enabled",
         capabilities=EMBED,
-        licence="Apache-2.0 (verify)",
+        licence="Apache-2.0, no usage restrictions on card (checked 2026-12-23)",
         loader="openclip",
     ),
     # Phase 2C. Registered so flags, status and artifact identity exist; adapters arrive with the segmentation

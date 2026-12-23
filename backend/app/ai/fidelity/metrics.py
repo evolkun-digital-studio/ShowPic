@@ -207,3 +207,25 @@ def rater_agreement(per_pair_ratings: list[list[tuple[str, float]]]) -> float | 
                 if r is not None:
                     values.append(r)
     return float(np.mean(values)) if values else None
+
+
+def krippendorff_alpha(units: list[list[float]], metric: str = "interval") -> float | None:
+    """Krippendorff's alpha over units (one list of rater values per pair; missing ratings simply absent).
+
+    metric "interval" for 1-5 ratings, "nominal" for KEEP/REDO. Units with fewer than two values are not pairable and
+    are ignored. 1 = perfect agreement, 0 = chance, < 0 = systematic disagreement. None when not computable."""
+    pairable = [np.asarray(u, float) for u in units if len(u) >= 2]
+    if not pairable:
+        return None
+    values = np.concatenate(pairable)
+    n = len(values)
+
+    def delta(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+        diff = a[:, None] - b[None, :]
+        return diff**2 if metric == "interval" else (diff != 0).astype(float)
+
+    observed = sum(delta(u, u).sum() / (len(u) - 1) for u in pairable) / n
+    expected = delta(values, values).sum() / (n * (n - 1))
+    if expected == 0:
+        return 1.0 if observed == 0 else None
+    return float(1 - observed / expected)

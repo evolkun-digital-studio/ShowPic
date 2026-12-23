@@ -155,7 +155,7 @@ def signal_rows(manifest: Path, splits: tuple[str, ...], names: list[str], *, re
     """Component scores for every pair in `splits`. Sources are prepared once per image hash (cached features)."""
     from app.ai import imaging
     from app.ai.fidelity import signals
-    from app.ai.fidelity.benchmark import intent_rate, mean_rating
+    from app.ai.fidelity.benchmark import RATING_DIMENSIONS, intent_rate, mean_rating
 
     if registry is None:
         from app.vision import registry
@@ -184,7 +184,10 @@ def signal_rows(manifest: Path, splits: tuple[str, ...], names: list[str], *, re
             "material": pair.material, "attributes": pair.attributes, "failure_types": pair.failure_types,
             "sampling_group": pair.sampling_group,
             "overall_identity": mean_rating(pair, "overall_identity") if pair.ratings else None,
+            "dimensions": {d: mean_rating(pair, d) for d in RATING_DIMENSIONS} if pair.ratings else {},
             "keep_rate": intent_rate(pair, "keep_intent"),
+            "redo_rate": intent_rate(pair, "redo_intent"),
+            "reasons": sorted({x for r in pair.ratings or [] for x in r.failure_reasons}),
             "ratings": [(r.rater_id, r.overall_identity) for r in pair.ratings or []],
             "components": components, "latency_ms": {"segmentation_prep": prep_ms, **latency}, "errors": errors,
             "mask_source": gen_view.mask_source,
@@ -215,11 +218,24 @@ def component_metrics(rows: list[dict], fit_rows: list[dict], name: str, baselin
         "kendall_identity": fm.kendall_tau_b([r["components"][name] for r in rated],
                                              [r["overall_identity"] for r in rated]),
     }
+    for intent, key in (("keep_rate", "auroc_keep"), ("redo_rate", "auroc_redo")):
+        have = [r for r in usable if r[intent] is not None]
+        if have:  # KEEP: higher score should mean kept; REDO: lower score should mean redone
+            target = [r[intent] >= 0.5 for r in have]
+            sc = [r["components"][name] for r in have]
+            out[key] = fm.auroc(sc if intent == "keep_rate" else [-x for x in sc], target)
+    out["by_dimension_spearman"] = {
+        d: fm.spearman(*zip(*[(r["components"][name], r["dimensions"][d]) for r in usable
+                              if r["dimensions"].get(d) is not None], strict=True))
+        if sum(r["dimensions"].get(d) is not None for r in usable) >= 3 else None
+        for d in ("colour", "logo", "print", "material", "construction", "silhouette", "overall_identity")
+    }
     fit_usable = [r for r in fit_rows if r["components"].get(name) is not None]
     threshold = fm.threshold_for_max_severe_fa([r["components"][name] for r in fit_usable],
                                                [r["severity"] for r in fit_usable]) if fit_usable else None
     if threshold is not None:  # chosen on the fit split, reported on the evaluation split
         out["operating_point"] = fm.operating_point(scores, good, [r["severity"] for r in usable], threshold)
+        out["failure_analysis"] = failure_analysis(usable, name, threshold)
     if baseline and name != baseline:
         both = [r for r in usable if r["components"].get(baseline) is not None]
         if both:
@@ -227,6 +243,37 @@ def component_metrics(rows: list[dict], fit_rows: list[dict], name: str, baselin
                 [r["components"][baseline] for r in both], [r["components"][name] for r in both],
                 [r["acceptable"] for r in both], [r["garment_id"] for r in both])
     return out
+
+
+def failure_analysis(rows: list[dict], name: str, threshold: float) -> dict:
+    """Severe false accepts (score passes, humans say major/critical) and false rejects (score fails a faithful
+    garment), grouped so the WHY is visible. Automatic flags only cover what the data can show (segmentation
+    fallback, tiny masks); pose/lighting/model-limitation calls need a human looking at the listed pairs."""
+    def describe(r):
+        flags = []
+        if r["mask_source"] != "cloth_seg":
+            flags.append("segmentation_fallback")
+        if r["components"].get("mask_coverage", 1) < 0.05:
+            flags.append("tiny_mask_or_crop")
+        return {"pair_id": r["pair_id"], "score": round(r["components"][name], 4), "severity": r["severity"],
+                "failure_types": r["failure_types"], "reasons": r["reasons"], "category": r["category"],
+                "material": r["material"], "mask_source": r["mask_source"], "flags": flags}
+
+    def group(items):
+        return {
+            "count": len(items),
+            "by_failure_type": dict(Counter(f for i in items for f in i["failure_types"])),
+            "by_reason": dict(Counter(x for i in items for x in i["reasons"])),
+            "by_category": dict(Counter(i["category"] for i in items)),
+            "by_material": dict(Counter(i["material"] for i in items if i["material"])),
+            "by_flag": dict(Counter(f for i in items for f in i["flags"])),
+            "pairs": items,
+        }
+
+    severe_fa = [describe(r) for r in rows if r["components"][name] >= threshold
+                 and r["severity"] in ("major", "critical")]
+    false_rej = [describe(r) for r in rows if r["components"][name] < threshold and r["acceptable"]]
+    return {"threshold": threshold, "severe_false_accepts": group(severe_fa), "false_rejects": group(false_rej)}
 
 
 def combination_metrics(rows: list[dict], fit_rows: list[dict], features: tuple[str, ...]) -> dict:

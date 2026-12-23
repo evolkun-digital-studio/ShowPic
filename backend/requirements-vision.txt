@@ -5,6 +5,6 @@
 # Versions are a starting point for the 2B benchmark; record the installed versions in every MLflow run.
 torch>=2.5
 torchvision>=0.20
-open_clip_torch>=2.29
+open_clip_torch>=2.29  # local-dir: loading of the pinned Marqo snapshot
 transformers>=4.56  # SigLIP2 and DINOv2-with-registers
 huggingface_hub>=0.26

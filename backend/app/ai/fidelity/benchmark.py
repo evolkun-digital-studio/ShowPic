@@ -15,7 +15,14 @@ FAILURE_TYPES = (
     "COLLAR_CHANGED", "SLEEVE_CHANGED", "CLOSURE_CHANGED", "TEXTURE_CHANGED",
     "SILHOUETTE_CHANGED", "GARMENT_CATEGORY_CHANGED", "GARMENT_OCCLUDED",
     "GARMENT_PARTIALLY_MISSING", "MULTIPLE_MAJOR_CHANGES",
+    "DETAIL_MISSING", "DETAIL_ADDED",  # Phase 2B rater reasons "missing detail" / "hallucinated detail"
 )
+# Short failure reasons a rater may tick (Phase 2B annotation tool) and the failure type each maps to.
+FAILURE_REASONS = {
+    "wrong_colour": "COLOUR_CHANGED", "missing_logo": "LOGO_MISSING", "altered_print": "PRINT_CHANGED",
+    "wrong_material": "TEXTURE_CHANGED", "missing_detail": "DETAIL_MISSING", "wrong_silhouette": "SILHOUETTE_CHANGED",
+    "hallucinated_detail": "DETAIL_ADDED", "other": None,
+}
 ATTRIBUTES = ("colour", "category", "logo", "print", "text", "components", "texture", "silhouette")
 # garment-fidelity-benchmark-v1: pass/fail labels (current-QA baseline). showpic-fidelity-benchmark-v1 adds graded,
 # per-rater ratings (Phase 2 brief section 9) and is the version every new-signal experiment must use.
@@ -89,6 +96,15 @@ class Rating(StrictModel):
     realism: int = Field(ge=1, le=5)
     keep_intent: bool = Field(strict=True)
     redo_intent: bool = Field(strict=True)
+    failure_reasons: list[str] = Field(default_factory=list)
+
+    @field_validator("failure_reasons")
+    @classmethod
+    def known_reasons(cls, value: list[str]) -> list[str]:
+        unknown = set(value) - set(FAILURE_REASONS)
+        if unknown or len(set(value)) != len(value):
+            raise ValueError(f"failure_reasons must be distinct values of {sorted(FAILURE_REASONS)}")
+        return value
 
     @model_validator(mode="after")
     def intents(self):
@@ -97,6 +113,27 @@ class Rating(StrictModel):
         if not self.blinded:
             raise ValueError("Ratings must be blinded (rater did not see which system or score produced the image)")
         return self
+
+
+class Lineage(StrictModel):
+    """Where a benchmark pair came from. Opaque refs only (HMAC of internal ids): no names, emails or raw UUIDs."""
+
+    workspace_ref: str = Field(min_length=8)
+    garment_ref: str = Field(min_length=8)
+    shoot_ref: str = Field(min_length=8)
+    output_ref: str = Field(min_length=8)
+    attempt_ref: str = Field(min_length=8)
+    attempt_number: int = Field(ge=1)
+    source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    source_versions: dict = Field(default_factory=dict)  # generation_attempts.input_artifact_versions
+    provider: str
+    provider_model: str
+    prompt_version: str | None = None
+    qa_version: str | None = None
+    production_qa_score: float | None = None  # never shown to raters
+    selected: bool = Field(strict=True)
+    outcome: str  # kept | delivered | redone | discarded_qa | needs_review
+    redo_reason: str | None = None
 
 
 class Pair(StrictModel):
@@ -119,6 +156,7 @@ class Pair(StrictModel):
     ratings: list[Rating] | None = None
     material: str | None = None  # denim, canvas, leather, knit, fleece, corduroy, wool, ... (slice key)
     attributes: list[str] = Field(default_factory=list)  # light, dark, patterned, logo, printed, difficult_material
+    lineage: Lineage | None = None
 
     @model_validator(mode="after")
     def consistent(self):
@@ -127,6 +165,10 @@ class Pair(StrictModel):
         if self.benchmark_version == "showpic-fidelity-benchmark-v1":
             if not self.ratings:
                 raise ValueError("showpic-fidelity-benchmark-v1 pairs need at least one rating")
+            if self.lineage is None:
+                raise ValueError("showpic-fidelity-benchmark-v1 pairs need lineage")
+            if self.lineage.source_sha256 != self.source.sha256:
+                raise ValueError("lineage source_sha256 does not match the source image")
             raters = [r.rater_id for r in self.ratings]
             if len(set(raters)) != len(raters):
                 raise ValueError("Duplicate rater on one pair")
@@ -158,6 +200,7 @@ def load_pairs(manifest: Path, *, require_splits: bool = False, verify_images: b
     garment_by_source = defaultdict(set)
     splits_by_source = defaultdict(set)
     seen_outputs = set()
+    seen_attempts = set()
     for number, line in enumerate(manifest.read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip():
             continue
@@ -179,6 +222,10 @@ def load_pairs(manifest: Path, *, require_splits: bool = False, verify_images: b
                         raise ValueError(f"Image hash mismatch: {ref.path}")
                     with Image.open(path) as image:
                         image.verify()
+            if pair.lineage is not None:
+                if pair.lineage.attempt_ref in seen_attempts:
+                    raise ValueError("Generation attempt used twice")
+                seen_attempts.add(pair.lineage.attempt_ref)
             seen_ids.add(pair.pair_id)
             seen_outputs.add(pair.generated.sha256)
             splits_by_garment[pair.garment_id].add(pair.split)

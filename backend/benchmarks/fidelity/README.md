@@ -62,3 +62,21 @@ python scripts/evaluate_fidelity.py signals --manifest /private/dataset/pairs-sp
 Thresholds and logistic combinations are fit on `development` and reported on the chosen split. Model signals
 (`openclip`, `siglip2`, `dinov2`, `dinov2reg`, `fashion`) need `requirements-vision.txt` and their
 `VISION_*_ENABLED` flag. See `docs/phase2-visual-intelligence.md`.
+
+## 5. Phase 2B collection and blinded rating (`scripts/benchmark_v1.py`)
+
+Instead of hand-writing `pairs.jsonl`, collect real pairs with full lineage and rate them blind:
+
+```bash
+python scripts/benchmark_v1.py inventory                                   # aggregate counts, safe to share
+BENCHMARK_ID_SALT=<private> python scripts/benchmark_v1.py collect --dir /private/bench-v1
+python scripts/benchmark_v1.py serve --dir /private/bench-v1               # tag garments, then rate pairs
+python scripts/benchmark_v1.py status --dir /private/bench-v1              # progress + Krippendorff alpha
+python scripts/benchmark_v1.py build --dir /private/bench-v1 --output /private/bench-v1/pairs.jsonl --min-raters 2
+python scripts/evaluate_fidelity.py split --manifest /private/bench-v1/pairs.jsonl --output /private/bench-v1/pairs-split.jsonl --salt showpic-v1
+```
+
+Only `ml_consent` workspaces are collected; ids leave as HMAC refs. Pairs whose raters strongly disagree (overall range
+>= 3, or KEEP vs REDO) stay out until decided in `adjudications.jsonl`
+(`{"pair_id", "adjudicator_id", "acceptable", "severity", "failure_types"}`). See
+`docs/phase2b-fidelity-benchmark.md`.
