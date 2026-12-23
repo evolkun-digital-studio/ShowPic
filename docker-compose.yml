@@ -6,6 +6,7 @@
 
 x-backend: &backend
   build: ./backend
+  volumes: ["./backend:/app"]
   env_file: .env
   environment:
     DATABASE_URL: postgresql+asyncpg://studio:studio@db:5432/studio
@@ -14,6 +15,8 @@ x-backend: &backend
     BROKER_URL: redis://redis:6379/1
     S3_ENDPOINT_INTERNAL: http://minio:9000
     S3_ENDPOINT_PUBLIC: http://localhost:9000
+    METADATA_CLEANER_URL: http://metadata-cleaner:5000
+    MLFLOW_TRACKING_URI: http://mlflow:5000  # experiment tracking (app.ml.tracking); optional for the app itself
   depends_on:
     db: { condition: service_healthy }
     redis: { condition: service_healthy }
@@ -55,6 +58,48 @@ services:
     ports: ["9000:9000", "9001:9001"]
     volumes: [miniodata:/data]
 
+  # Removes metadata from kept images before download (ExifTool). Internal only: no host port.
+  metadata-cleaner:
+    build: ./services/metadata-cleaner
+    environment:
+      CLEANER_TOKEN: ${CLEANER_TOKEN}
+    expose: ["5000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json,urllib.request;assert json.load(urllib.request.urlopen('http://localhost:5000/healthz'))['exiftool']"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  # Experiment tracking tied to exact dataset exports (SHOWPIC_DATASET_V1.md, "Experiment tracking").
+  # Runs in database "mlflow" on the db service and stores artifacts in MinIO bucket "mlflow" (both created on start).
+  # UI: http://localhost:5005, bound to 127.0.0.1 only.
+  mlflow:
+    build: ./services/mlflow
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGUSER: studio
+      PGPASSWORD: studio
+      MLFLOW_DB: mlflow
+      MLFLOW_BUCKET: mlflow
+      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+      AWS_ACCESS_KEY_ID: minioadmin
+      AWS_SECRET_ACCESS_KEY: minioadmin
+      MLFLOW_ALLOWED_HOSTS: localhost:5005,127.0.0.1:5005,mlflow:5000,mlflow
+      # no background job consumers (GenAI/evaluation jobs, ~1 GB of RAM): this server only tracks runs
+      MLFLOW_SERVER_ENABLE_JOB_EXECUTION: "false"
+    ports: ["127.0.0.1:5005:5000"]
+    depends_on:
+      db: { condition: service_healthy }
+      minio: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:5000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
   # Runs migrations, seeds presets, creates the storage bucket + CORS, then exits
   migrate:
     <<: *backend
@@ -65,19 +110,51 @@ services:
     <<: *backend
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
     ports: ["8000:8000"]
-    volumes: ["./backend/app:/app/app"]
+    volumes: ["./backend/app:/app/app", "./datasets:/app/datasets"]  # datasets: GET /v1/admin/datasets
     depends_on:
       migrate: { condition: service_completed_successfully }
+      metadata-cleaner: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/healthz')"]
       interval: 10s
       timeout: 3s
       retries: 10
 
-  worker:
+  worker-generation:
     <<: *backend
-    # threads pool: AI calls are I/O bound, so threads beat prefork processes on memory
-    command: celery -A app.workers.celery_app worker -Q realtime,batch,exports,maintenance -P threads -c 8 --loglevel=INFO
+    command: celery -A app.workers.celery_app worker -Q realtime-generation -P threads -c ${GENERATION_WORKER_CONCURRENCY:-2} --loglevel=INFO
+    volumes: ["./backend/app:/app/app"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      metadata-cleaner: { condition: service_healthy }
+
+  worker-analysis:
+    <<: *backend
+    command: celery -A app.workers.celery_app worker -Q analysis-vision-qa -P threads -c ${ANALYSIS_WORKER_CONCURRENCY:-2} --loglevel=INFO
+    volumes: ["./backend/app:/app/app"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  worker-postprocess:
+    <<: *backend
+    command: celery -A app.workers.celery_app worker -Q postprocess-exports -P threads -c ${POSTPROCESS_WORKER_CONCURRENCY:-2} --loglevel=INFO
+    volumes: ["./backend/app:/app/app", "./datasets:/app/datasets"]  # datasets: exports.build_dataset writes here
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      metadata-cleaner: { condition: service_healthy }
+
+  worker-maintenance:
+    <<: *backend
+    command: celery -A app.workers.celery_app worker -Q maintenance -P solo --loglevel=INFO
+    volumes: ["./backend/app:/app/app"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  # Publishes committed job_outbox rows to Celery (SKIP LOCKED: safe to run more than one).
+  # beat's maintenance.dispatch_outbox is a 1 s backstop if this process is down.
+  outbox-dispatcher:
+    <<: *backend
+    command: python -m app.workers.outbox
     volumes: ["./backend/app:/app/app"]
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -92,6 +169,7 @@ services:
     build:
       context: ./apps/web
       args:
+        NEXT_PUBLIC_ASSET_BASE_URL: ${NEXT_PUBLIC_ASSET_BASE_URL:-} # public image asset base URL, baked in at build time
         NEXT_PUBLIC_API_URL: ""                # relative /api -> same origin
         API_INTERNAL_URL: http://api:8000      # rewrite target, baked in at build time (standalone output)
     environment:

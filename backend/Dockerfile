@@ -3,12 +3,14 @@ FROM python:3.12-slim AS build
 ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
-COPY requirements.txt .
-RUN pip install -r requirements.txt
+COPY requirements.txt requirements-nodeps.txt ./
+RUN pip install -r requirements.txt && pip install --no-deps -r requirements-nodeps.txt
 # Bake the clothing-segmentation model into the image so it is never downloaded at runtime.
 # Importing rembg also JIT-compiles pymatting's numba functions (~50 s); keeping that cache makes it ~2 s.
 ENV U2NET_HOME=/opt/u2net NUMBA_CACHE_DIR=/opt/numba-cache
 RUN python -c "from rembg import new_session; new_session('u2net_cloth_seg')"
+RUN python -c "from rembg import new_session; new_session('u2net_human_seg')"
+RUN python -c "from rembg import new_session; new_session('isnet-general-use')"
 
 FROM python:3.12-slim
 RUN useradd --create-home --uid 1000 app
@@ -20,6 +22,8 @@ RUN chmod -R a+rX /opt/u2net
 COPY alembic.ini ./
 COPY alembic ./alembic
 COPY app ./app
+COPY scripts ./scripts
+COPY assets ./assets
 ENV PATH="/opt/venv/bin:$PATH" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 # Segmentation model baked in at build time (readable by the app user); numba cache pre-compiled and writable
 ENV U2NET_HOME=/opt/u2net NUMBA_CACHE_DIR=/opt/numba-cache

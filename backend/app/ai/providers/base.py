@@ -12,7 +12,7 @@ class PermanentProviderError(Exception):
 @dataclass
 class GenerationRequest:
     prompt: str
-    garment_png: bytes
+    Apparel_png: bytes
     reference_pngs: list[bytes] = field(default_factory=list)
     model: str = ""
     size: str = "1024x1536"
@@ -30,11 +30,13 @@ class GenerationResult:
     tokens_out: int = 0
     cost_usd: float = 0.0
     latency_ms: int = 0
+    request_id: str | None = None
     meta: dict = field(default_factory=dict)
 
 
 class ImageProvider:
     name = "base"
+    supports_seed = False
 
     def generate(self, req: GenerationRequest) -> GenerationResult:  # pragma: no cover
         raise NotImplementedError

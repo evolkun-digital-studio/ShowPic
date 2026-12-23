@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import storage
 from app.core.errors import AppError
 from app.core.security import CurrentUser, current_user
+from app.core.uploads import verify_upload
 from app.db.models import BrandModel
 from app.db.session import get_db
 
@@ -61,9 +62,15 @@ async def create_model(
 ):
     if body.real_person and body.reference_keys and not body.consent_confirmed:
         raise AppError("consent_required", "Confirm you have the person's written consent to use their likeness", 422)
-    prefix = f"ws/{user.workspace_id}/uploads/"
-    if any(not k.startswith(prefix) or storage.head(k) is None for k in body.reference_keys):
-        raise AppError("invalid_reference", "Reference image missing or not owned by this workspace", 400)
+    for key in body.reference_keys:
+        try:
+            await verify_upload(db, user.workspace_id, key)
+        except AppError as exc:
+            if exc.code in ("upload_missing", "forbidden_key", "invalid_upload_intent"):
+                raise AppError(
+                    "invalid_reference", "Reference image missing or not owned by this workspace", 400
+                ) from exc
+            raise
     m = BrandModel(
         workspace_id=user.workspace_id,
         name=body.name,

@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { Badge, Button, Card, Empty, PageHeader, statusTone } from "@/components/ui";
+import { ProtectedImage } from "@/components/ProtectedImage";
 import { api } from "@/lib/api";
 
 export default function Dashboard() {
@@ -18,14 +19,14 @@ export default function Dashboard() {
         title="Shoots"
         subtitle="Every shoot, newest first."
         action={
-          <Link href="/shoots/new">
+          <Link href="/model-shoot/scenario-shoot">
             <Button>New shoot</Button>
           </Link>
         }
       />
       {shoots.data?.length === 0 && (
         <Empty title="No shoots yet">
-          <Link href="/garments" className="underline">Upload a garment</Link> to start your first shoot.
+          <Link href="/shoot" className="underline">Start your first shoot</Link>.
         </Empty>
       )}
       <div className="grid gap-4 md:grid-cols-2">
@@ -33,17 +34,18 @@ export default function Dashboard() {
           const kept = s.outputs.filter((o) => o.kept).length;
           return (
             <Link key={s.id} href={`/shoots/${s.id}`}>
-              <Card className="flex gap-4 p-4 transition hover:border-ink-mute">
-                <div className="grid w-40 shrink-0 grid-cols-2 gap-1">
+              <Card className="flex gap-3 p-3 transition hover:border-ink-mute sm:gap-4 sm:p-4">
+                <div className="grid w-28 shrink-0 grid-cols-2 gap-1 sm:w-40">
                   {s.outputs.slice(0, 4).map((o) => (
-                    <div key={o.id} className="aspect-[2/3] overflow-hidden rounded bg-paper">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      {o.image_url && <img src={o.image_url} alt="" className="h-full w-full object-cover" />}
+                    <div key={o.id} className="relative aspect-[2/3] overflow-hidden rounded visual-card">
+                      {o.image_url && (
+                        <ProtectedImage src={o.image_url} alt="" preview={o.preview} fill />
+                      )}
                     </div>
                   ))}
                 </div>
                 <div className="min-w-0 space-y-2">
-                  <p className="font-medium">{s.preset_name}</p>
+                  <p className="break-words font-medium">{s.preset_name}</p>
                   <div className="flex flex-wrap gap-1.5">
                     <Badge tone={statusTone(s.status)}>{s.status}</Badge>
                     {s.finalized && <Badge>finalised</Badge>}

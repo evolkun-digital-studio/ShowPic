@@ -1,0 +1,4 @@
+# Installed with `pip install --no-deps -r requirements-nodeps.txt` AFTER requirements.txt.
+# invisible-watermark declares torch + opencv-python (GUI) as dependencies; we only use its dwtDct method, which needs
+# numpy, opencv-python-headless and PyWavelets (pinned in requirements.txt). See app/ai/protection.py.
+invisible-watermark==0.2.0

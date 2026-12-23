@@ -2,5 +2,152 @@
 @tailwind components;
 @tailwind utilities;
 
-:root { color-scheme: light; }
-body { @apply bg-paper text-ink antialiased; }
+:root {
+  color-scheme: light;
+  --site-background: #FFFFFF;
+  --site-section: #F0F5FA;
+  --site-border: #E2E8F0;
+  --visual-soft-blue: #E6F2FF;
+  --visual-ice-blue: #F0F8FF;
+  --visual-powder-blue: #D6EBFF;
+  --visual-frosted-white: rgba(255, 255, 255, 0.75);
+}
+.visual-demo { background: linear-gradient(180deg, var(--visual-ice-blue) 0%, var(--visual-powder-blue) 100%); }
+.visual-card { background: var(--visual-soft-blue); }
+.visual-frosted { background: var(--visual-frosted-white); }
+.visual-monochrome g { filter: grayscale(1); }
+body { @apply text-ink antialiased; background: var(--site-background); }
+body { overscroll-behavior-y: none; }
+[role="dialog"], [role="menu"] { overscroll-behavior: contain; }
+
+
+/* ShowPic theme tokens (shared by every page). */
+:root {
+  --bg-page: #FFFFFF;
+  --text-on-page: #0A0A0A;
+  --text-on-page-muted: #6B6B6B;
+  --text-on-page-2: var(--text-on-page-muted);
+  --card-bg: #F5F5F3;
+  --card-border: #EBEBE8;
+  --text-primary: #0A0A0A;
+  --text-secondary: #6B6B6B;
+  --surface-inset: #EDEDEA;
+  --badge-bg: #EDEDEA;
+  --badge-icon: #2B2F33;
+  --badge-bg-active: #FFFFFF;
+  --badge-border: #E4E6E9;
+  --accent-active: #EDEDEA;
+  /* The one supporting colour: used sparingly for progress, selection marks and live status. */
+  --accent: #E5482A;
+  --tile-hover-bg: var(--accent-active);
+  --btn-bg: #0A0A0A;
+  --btn-text: #FFFFFF;
+  --btn-hover: #2A2A2A;
+  --sidebar-bg: var(--card-bg);
+  --sidebar-text: var(--text-secondary);
+  --sidebar-hover: rgba(10, 10, 10, 0.05);
+  --sidebar-divider: rgba(10, 10, 10, 0.08);
+  --sidebar-active: #FFFFFF;
+  --sidebar-active-text: var(--text-primary);
+  --sidebar-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 12px 32px rgba(0, 0, 0, 0.06);
+  /* Context-aware text tones: page colours on the blue, card colours inside cards (see .card-glow / .ui-card). */
+  --tone-1: var(--text-on-page);
+  --tone-2: var(--text-on-page-muted);
+}
+
+.sp { background: var(--bg-page); color: var(--tone-1); color-scheme: light; }
+.card-glow, .ui-card, .sp-panel { --tone-1: var(--text-primary); --tone-2: var(--text-secondary); color: var(--tone-1); }
+
+/* IconBadge: light grey circle, thin dark icon. Turns white when active (sidebar) or when its host is hovered. */
+.sp .icon-circle.icon-badge { background-color: var(--badge-bg); color: var(--badge-icon); transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease; }
+.sp .sidebar-nav [aria-current="page"] .icon-circle.icon-badge,
+.sp .badge-host:hover .icon-circle.icon-badge,
+.sp .badge-host[aria-pressed="true"] .icon-circle.icon-badge { background-color: var(--badge-bg-active); }
+.sp .badge-arrow:hover:not(:disabled) .icon-circle.icon-badge { background-color: var(--badge-bg-active); box-shadow: inset 0 0 0 1px var(--badge-border); }
+.sp .badge-arrow:disabled { opacity: 0.4; cursor: default; }
+.sp :focus-visible { outline: 2px solid var(--text-primary); outline-offset: 2px; }
+.sp-scroll { scrollbar-width: none; }
+.sp-scroll::-webkit-scrollbar { display: none; }
+
+/* Dark pill button (PrimaryButton). */
+.sp .btn-dark, .sp .btn-dark:visited { background-color: var(--btn-bg); color: var(--btn-text); }
+.sp .btn-dark:hover:not(:disabled) { background-color: var(--btn-hover); color: var(--btn-text); }
+.sp .btn-dark:disabled, .sp .btn-dark[aria-disabled="true"] { opacity: 0.4; cursor: not-allowed; }
+
+/* Upload dropzone (shared by /shoot, /apparel, /models). */
+.dropzone { background: var(--card-bg); border: 1.5px dashed transparent; color: var(--text-secondary); transition: border-color 150ms ease; }
+.dropzone:hover, .dropzone[data-dragging="true"] { border-color: var(--text-primary); }
+
+/* Shared ShowPic card: light surface; a lime glow fades in from the bottom on hover (or keyboard focus inside).
+   Plain CSS so it never depends on the Tailwind build. */
+.card-glow {
+  position: relative;
+  isolation: isolate;
+  background: var(--card-bg);
+}
+.card-glow::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: #EFEFEC;
+  opacity: 0;
+  transition: opacity 250ms ease;
+  pointer-events: none;
+}
+.card-glow:hover::before, .card-glow:focus-within::before { opacity: 1; }
+.card-glow.no-glow::before { display: none; }
+.card-glow .text-white, .card-light .group:hover .group-hover\:text-white, .card-light.group:hover .group-hover\:text-white { color: var(--text-primary); }
+/* Home feature card: its white dots/borders flip dark on the light surface. */
+.card-light .bg-white:not(.icon-circle) { background-color: #0F1113; }
+.card-light .border-white { border-color: #0F1113; }
+.card-light .text-sp-text3 { color: #8A929C; }
+@media (prefers-reduced-motion: reduce) { .card-glow::before { transition: none; } }
+/* Dark-on-white surfaces (white header button, white icon circles) keep dark text in every state. */
+.sp .on-white, .sp .on-white:hover, .sp .on-white:visited, .sp .on-white:focus-visible { color: #0B0B0D; }
+
+.tool-form :is(select, textarea, input[type="text"]) {
+  @apply mt-1.5 block min-h-10 w-full rounded-xl border border-sp-border bg-white px-3 py-2 text-sm;
+  color: var(--text-primary);
+  font-weight: 400;
+}
+.tool-form select { @apply h-10 py-0; }
+.tool-form :is(label, legend) { font-size: 13px; font-weight: 500; color: var(--text-secondary); }
+/* Form body: selects pair up two per row (dense fill), everything else spans the full width. */
+.tool-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: row dense; gap: 14px 12px; align-content: start; }
+.tool-body > * { grid-column: span 2; min-width: 0; }
+.tool-body > label:has(> select) { grid-column: span 1; }
+.tool-form details label { @apply my-2 block; }
+.tool-form input[type="checkbox"] { accent-color: var(--text-primary); }
+
+/* ===== Mobile app shell (<768px) ===== */
+@keyframes m-sheet-in { from { transform: translateY(100%); } to { transform: translateY(0); } }
+@keyframes m-sheet-out { from { transform: translateY(0); } to { transform: translateY(100%); } }
+@keyframes m-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes m-page-in { from { transform: translateX(100%); } to { transform: translateX(0); } }
+@keyframes m-page-out { from { transform: translateX(0); } to { transform: translateX(100%); } }
+@keyframes m-shimmer { from { background-position: -200% 0; } to { background-position: 200% 0; } }
+.m-sheet-in { animation: m-sheet-in 420ms cubic-bezier(.2, 1.15, .35, 1) both; }
+.m-sheet-out { animation: m-sheet-out 240ms ease-in both; }
+.m-fade-in { animation: m-fade-in 200ms ease-out both; }
+.m-shimmer { background: linear-gradient(100deg, #E3EEF0 20%, #F6FBFB 45%, #E3EEF0 70%) 0 0 / 200% 100%; animation: m-shimmer 1.4s linear infinite; }
+@media (max-width: 767px) {
+  .m-page-in { animation: m-page-in 320ms cubic-bezier(.22, 1, .36, 1) backwards; }
+  .tool-form.card-glow::before { display: none; }
+  .m-page-out { animation: m-page-out 180ms ease-in both; }
+  .m-tap { transition: transform 120ms ease; -webkit-tap-highlight-color: transparent; }
+  .m-tap:active:not(:disabled) { transform: scale(.97); }
+  /* SheetSelect: the native select gives way to the bottom-sheet row. */
+  .tool-form select.sheet-native { display: none; }
+  .tool-form .sheet-row { display: flex; }
+  .tool-body > label:has(> select) { grid-column: span 2; }
+  .tool-flatlay .tool-body > label:has(> select) { grid-column: span 1; }
+  .tool-form :is(textarea, input[type="text"]) { border-radius: 14px; min-height: 48px; font-size: 16px; }
+  .tool-form textarea { min-height: 96px; }
+}
+@media (min-width: 768px) { .sheet-row { display: none !important; } }
+@media (prefers-reduced-motion: reduce) {
+  .m-sheet-in, .m-sheet-out, .m-fade-in, .m-page-in, .m-page-out, .m-shimmer { animation: none !important; }
+  .m-tap:active:not(:disabled) { transform: none; }
+}

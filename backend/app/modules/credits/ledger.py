@@ -72,6 +72,20 @@ def hold_for_shoot(db: Session, workspace_id, shoot_id, cost: int) -> None:
     _insert(db, workspace_id, -cost, "hold", "shoot", shoot_id)
 
 
+def reserve_redo(db: Session, workspace_id, shoot_id, output_id, cost: int) -> None:
+    """Reserve a replacement for a failed output whose original reservation was returned."""
+    _lock(db, workspace_id)
+    available = balance(db, workspace_id)
+    if available < cost:
+        raise AppError(
+            "insufficient_credits",
+            "The failed image was refunded; this redo needs a new temporary credit reservation",
+            402,
+            {"balance": available, "cost": cost},
+        )
+    _insert(db, workspace_id, -cost, "hold", "shoot", shoot_id, f"redo output {output_id}")
+
+
 def remaining_hold(db: Session, shoot_id) -> int:
     row = db.execute(
         text(
@@ -90,6 +104,15 @@ def capture_for_output(db: Session, workspace_id, shoot_id, output_id, cost: int
         raise AppError("hold_exhausted", "This shoot has no held credits left (already finalised?)", 409)
     _insert(db, workspace_id, -cost, "capture", "output", output_id)
     _insert(db, workspace_id, cost, "release", "shoot", shoot_id, "converted to capture")
+
+
+def release_for_output(db: Session, workspace_id, shoot_id, output_id, cost: int) -> int:
+    _lock(db, workspace_id)
+    released = min(cost, remaining_hold(db, shoot_id))
+    if released <= 0:
+        return 0
+    _insert(db, workspace_id, released, "release", "shoot", shoot_id, f"failed output {output_id}")
+    return released
 
 
 def release_remaining(db: Session, workspace_id, shoot_id, note: str = "finalised") -> int:

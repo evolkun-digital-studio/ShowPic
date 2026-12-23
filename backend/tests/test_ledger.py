@@ -61,6 +61,31 @@ def test_capture_after_finalise_is_rejected():
         ledger.capture_for_output(db, ws, shoot, uuid.uuid4(), 1)
 
 
+def test_release_for_failed_output_is_capped_by_remaining_hold():
+    ws = new_workspace(5)
+    shoot = fake_shoot(ws)
+    failed = uuid.uuid4()
+    with sync_session() as db:
+        ledger.hold_for_shoot(db, ws, shoot, 2)
+        assert ledger.release_for_output(db, ws, shoot, failed, 1) == 1
+        assert ledger.remaining_hold(db, shoot) == 1
+        assert ledger.release_remaining(db, ws, shoot) == 1
+        assert ledger.release_for_output(db, ws, shoot, uuid.uuid4(), 1) == 0
+    with sync_session() as db:
+        rows = db.execute(
+            text(
+                "SELECT amount, ref_type, ref_id, note FROM credit_ledger "
+                "WHERE workspace_id=:ws AND type='release' ORDER BY created_at"
+            ),
+            {"ws": ws},
+        ).all()
+        assert [(row.amount, row.ref_type, row.ref_id) for row in rows] == [
+            (1, "shoot", shoot),
+            (1, "shoot", shoot),
+        ]
+        assert str(failed) in rows[0].note
+
+
 def test_concurrent_holds_never_overdraw():
     ws = new_workspace(10)
 

@@ -6,27 +6,27 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from tests.conftest import garment_photo, signup, upload
+from tests.conftest import Apparel_photo, signup, upload
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 SCENE = (768, 1024)  # w, h of the synthetic generated image
-BOX = (0.3, 0.25, 0.7, 0.75)  # garment region in the scene (x0, y0, x1, y1 as fractions)
+BOX = (0.3, 0.25, 0.7, 0.75)  # Apparel region in the scene (x0, y0, x1, y1 as fractions)
 
 
 def _product(colour=(20, 40, 120)):
-    """Product photo, its reference colours and a*b* signature, and the garment crop (no background)."""
+    """Product photo, its reference colours and a*b* signature, and the Apparel crop (no background)."""
     from app.ai import imaging
 
-    img = imaging.load(imaging.reencode(garment_photo(colour=colour))[0])
+    img = imaging.load(imaging.reencode(Apparel_photo(colour=colour))[0])
     gjson = {"colours": imaging.dominant_colours(img)}
     w, h = img.size
-    crop = img.crop((int(w * 0.2), int(h * 0.15), int(w * 0.8), int(h * 0.85)))  # garment_photo's rectangle
+    crop = img.crop((int(w * 0.2), int(h * 0.15), int(w * 0.8), int(h * 0.85)))  # Apparel_photo's rectangle
     return gjson, imaging.ab_signature(img), crop
 
 
-def _night_scene(garment: Image.Image, light: float = 0.85, seed: int = 1) -> Image.Image:
-    """Dark noisy street with neon signs, the garment (scaled by `light`) in the middle."""
+def _night_scene(Apparel: Image.Image, light: float = 0.85, seed: int = 1) -> Image.Image:
+    """Dark noisy street with neon signs, the Apparel (scaled by `light`) in the middle."""
     rng = np.random.default_rng(seed)
     w, h = SCENE
     arr = rng.normal(22, 12, (h, w, 3))
@@ -38,7 +38,7 @@ def _night_scene(garment: Image.Image, light: float = 0.85, seed: int = 1) -> Im
     ):
         arr[int(y0 * h) : int(y1 * h), int(x0 * w) : int(x1 * w)] = colour
     bx0, by0, bx1, by1 = (int(BOX[0] * w), int(BOX[1] * h), int(BOX[2] * w), int(BOX[3] * h))
-    g = np.asarray(garment.resize((bx1 - bx0, by1 - by0)), dtype=np.float64) * light
+    g = np.asarray(Apparel.resize((bx1 - bx0, by1 - by0)), dtype=np.float64) * light
     arr[by0:by1, bx0:bx1] = g + rng.normal(0, 3, g.shape)
     return Image.fromarray(arr.clip(0, 255).astype(np.uint8))
 
@@ -52,15 +52,15 @@ def _known_mask() -> np.ndarray:
 
 @pytest.fixture
 def known_mask(monkeypatch):
-    """Segmentation is tested separately; here the scoring maths gets the exact garment region."""
+    """Segmentation is tested separately; here the scoring maths gets the exact Apparel region."""
     from app.ai import imaging
 
     mask = _known_mask()
-    monkeypatch.setattr(imaging, "output_garment_mask", lambda img, category: (mask, "cloth_seg"))
+    monkeypatch.setattr(imaging, "output_Apparel_mask", lambda img, category: (mask, "cloth_seg"))
     return mask
 
 
-def test_night_scene_matching_garment_passes_and_hue_shift_scores_lower(known_mask):
+def test_night_scene_matching_Apparel_passes_and_hue_shift_scores_lower(known_mask):
     from app.ai import qa
     from app.ai.providers.mock import _shift_hue
 
@@ -74,7 +74,7 @@ def test_night_scene_matching_garment_passes_and_hue_shift_scores_lower(known_ma
 
 
 def test_neon_background_does_not_count(known_mask):
-    """Same garment, very different neon colours around it: the score must not move."""
+    """Same Apparel, very different neon colours around it: the score must not move."""
     from app.ai import qa
 
     gjson, sig, crop = _product()
@@ -83,7 +83,7 @@ def test_neon_background_does_not_count(known_mask):
     assert abs(a - b) < 0.03
 
 
-def test_black_garment_in_darker_light_passes(known_mask):
+def test_black_Apparel_in_darker_light_passes(known_mask):
     from app.ai import imaging, qa
     from app.core.config import settings
 
@@ -96,8 +96,8 @@ def test_black_garment_in_darker_light_passes(known_mask):
     assert report["score"] >= settings.qa_pass_threshold, report
 
 
-def test_black_garment_rendered_white_fails_colour(known_mask):
-    """Neutral garments are judged mainly on staying neutral, but black must not pass as white."""
+def test_black_Apparel_rendered_white_fails_colour(known_mask):
+    """Neutral Apparels are judged mainly on staying neutral, but black must not pass as white."""
     from app.ai import qa
 
     gjson, sig, _ = _product(colour=(25, 25, 28))
@@ -113,12 +113,12 @@ def test_weighted_delta_e_downweights_lightness():
     assert qa.weighted_delta_e([50, 20, -40], [50, 40, -40]) == pytest.approx(20.0)
 
 
-def test_output_garment_mask_falls_back_without_clothing():
+def test_output_Apparel_mask_falls_back_without_clothing():
     """Real rembg model (baked into the image): a flat image has no clothing, so the baseline mask is used."""
     pytest.importorskip("rembg")
     from app.ai import imaging
 
-    mask, source = imaging.output_garment_mask(Image.new("RGB", (512, 768), (128, 128, 128)), "jacket")
+    mask, source = imaging.output_Apparel_mask(Image.new("RGB", (512, 768), (128, 128, 128)), "jacket")
     assert source == "fallback" and mask.shape == (384, 256)
 
 
@@ -157,16 +157,16 @@ async def test_low_score_shoot_keeps_images_reviewable(client, monkeypatch):
 
     monkeypatch.setattr(qa, "score", terrible)
     h = await signup(client, f"lowqa-{uuid.uuid4().hex[:6]}@example.com")
-    key = await upload(client, h, garment_photo())
+    key = await upload(client, h, Apparel_photo())
     r = await client.post(
-        "/v1/garments", headers=h, json={"name": "Jacket", "category": "jacket", "source_keys": [key]}
+        "/v1/Apparels", headers=h, json={"name": "Jacket", "category": "jacket", "source_keys": [key]}
     )
     gid = r.json()["id"]
     night = next(p for p in (await client.get("/v1/presets", headers=h)).json() if p["slug"] == "urban-night")
     r = await client.post(
         "/v1/shoots",
         headers={**h, "Idempotency-Key": "low-qa-shoot-1"},
-        json={"garment_id": gid, "preset_id": night["id"], "num_images": 2},
+        json={"Apparel_id": gid, "preset_id": night["id"], "num_images": 2},
     )
     assert r.status_code == 201, r.text
     s = (await client.get(f"/v1/shoots/{r.json()['id']}", headers=h)).json()

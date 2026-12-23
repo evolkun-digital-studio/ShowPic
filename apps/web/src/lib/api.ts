@@ -3,8 +3,10 @@
 
 // Relative by default: the Next.js server proxies /api/* to the API container (see next.config.mjs), so the
 // browser only ever talks to the origin it loaded the page from. Set NEXT_PUBLIC_API_URL only to bypass the proxy.
+import { authFetch } from "./http";
+import { session } from "./session";
+
 export const API_URL = process.env.NEXT_PUBLIC_API_URL || "/api";
-const TOKEN_KEY = "studio_token";
 
 export type ApiErrorBody = { error: { code: string; message: string; details?: Record<string, unknown> } };
 
@@ -26,13 +28,13 @@ export type Me = {
 
 export type Colour = { hex: string; share: number; lab: number[] };
 
-export type Garment = {
+export type Apparel = {
   id: string;
   name: string;
   category: string;
   status: "uploaded" | "analysing" | "ready" | "rejected";
   confirmed: boolean;
-  garment_json: {
+  Apparel_json: {
     category?: string;
     colours?: Colour[];
     confirmed?: { colour_names?: string[]; material?: string; pattern?: string; must_keep?: string[]; notes?: string };
@@ -72,7 +74,10 @@ export type Output = {
   id: string;
   position: number;
   status: "pending" | "generating" | "ready" | "needs_review" | "failed";
+  /** Unkept: a small watermarked preview. Kept: a clean display copy. Full resolution only via download_url. */
   image_url: string | null;
+  /** image_url is the watermarked preview (unkept): shown with screenshot deterrents. */
+  preview: boolean;
   qa_score: number | null;
   qa_details: {
     delta_e?: number;
@@ -87,19 +92,32 @@ export type Output = {
   kept: boolean;
   redo_count: number;
   redos_left: number;
+  recommended: boolean;
+  /** Scenario shoot only: the library photo used and the filters it matched. */
+  scenario_reference?: { id: string; file: string; applied_filters: Record<string, string> } | null;
+  clean_status: CleanStatus;
+  download_url: string | null;
 };
+
+export type CleanStatus = "none" | "cleaning" | "clean" | "failed";
 
 export type Shoot = {
   id: string;
   status: "queued" | "processing" | "done" | "failed";
-  garment_id: string;
+  Apparel_id: string | null;
+  source_url: string | null;
+  tool: string;
+  params: Record<string, unknown>;
+  warnings: string[];
   preset_id: string;
   preset_name: string | null;
   brand_model_id: string | null;
   num_images: number;
-  prompt_mode: PromptMode;
+  /** "reference" only on shoots made before the style library replaced customer reference photos. */
+  prompt_mode: PromptMode | "reference";
   custom_prompt: string | null;
   look: Partial<Look>;
+  /** Read-only: photos of old reference-mode shoots. New shoots are styled from the ShowPic library. */
   references: ReferenceOut[];
   model_ref_mode: ModelRefMode;
   credits_held: number;
@@ -114,8 +132,8 @@ export type Credits = {
   entries: { id: string; amount: number; type: string; note: string | null; created_at: string }[];
 };
 
-/** realistic = our prompt + look options; custom = your own scene text; reference = from reference images. */
-export type PromptMode = "realistic" | "custom" | "reference";
+/** realistic = our prompt + look options; custom = your own scene text. Both are styled from the ShowPic library. */
+export type PromptMode = "realistic" | "custom";
 
 /** Outfit styling + model appearance. Values come from GET /v1/look-options; "any"/"auto" = not chosen. */
 export type Look = {
@@ -144,33 +162,31 @@ export type LookOptions = {
   max_extras: number;
 };
 
-/** Reference-mode photos. Keys come from uploadFiles(); at most 3 per role and 6 in total. */
+/** Reference photos stored on old shoots (read-only; new shoots cannot add them). */
 export type ReferenceRole = "model" | "outfit" | "pose";
-export type ReferenceIn = { key: string; role: ReferenceRole };
-export type ReferenceOut = ReferenceIn & { url: string | null };
+export type ReferenceOut = { key: string; role: ReferenceRole; url: string | null };
 /** inspiration = similar look, new face; same_person = this exact person (needs their written consent). */
 export type ModelRefMode = "inspiration" | "same_person";
 
 export type RedoReason = "colour" | "logo" | "print" | "fit" | "face" | "pose" | "background" | "other";
 
+/** Compatibility view of the session store. Use `session` (and useSession) for state; never clear the token here on
+ * your own: a 401 expires the session inside authFetch, sign-out goes through session.signOut(). */
 export const tokenStore = {
-  get: () => (typeof window === "undefined" ? null : window.localStorage.getItem(TOKEN_KEY)),
-  set: (t: string) => window.localStorage.setItem(TOKEN_KEY, t),
-  clear: () => window.localStorage.removeItem(TOKEN_KEY),
+  get: () => session.getToken(),
+  set: (t: string) => session.signIn(t),
+  clear: () => session.signOut(),
 };
 
 async function request<T>(path: string, init: RequestInit & { idempotencyKey?: string } = {}): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set("Content-Type", "application/json");
-  const token = tokenStore.get();
-  if (token) headers.set("Authorization", `Bearer ${token}`);
   if (init.idempotencyKey) headers.set("Idempotency-Key", init.idempotencyKey);
-  const res = await fetch(`${API_URL}${path}`, { ...init, headers });
+  const res = await authFetch(session, `${API_URL}${path}`, { ...init, headers });
   if (res.status === 204) return undefined as T;
   const body = await res.json().catch(() => null);
   if (!res.ok) {
     const err = (body as ApiErrorBody | null)?.error;
-    if (res.status === 401) tokenStore.clear();
     throw new ApiError(res.status, err?.code ?? "unknown", err?.message ?? `Request failed (${res.status})`, err?.details);
   }
   return body as T;
@@ -179,11 +195,55 @@ async function request<T>(path: string, init: RequestInit & { idempotencyKey?: s
 const post = <T>(path: string, data?: unknown, opts: { idempotencyKey?: string } = {}) =>
   request<T>(path, { method: "POST", body: data === undefined ? undefined : JSON.stringify(data), ...opts });
 
+export type MlConsent = {
+  ml_consent: boolean;
+  ml_consent_at: string | null;
+  consent_policy_version: string | null;
+  current_policy_version: string;
+};
+
+export type ToolSpec = {
+  name: string; label: string; credits_per_image: number; max_images: number;
+  needs_garment: boolean; needs_source_photo: boolean; accepts_garment: boolean;
+  params: { properties: Record<string, {enum?: string[]; anyOf?: {enum?:string[]}[]}> };
+};
+export type LibraryGender = { gender: string; label: string; cover_url: string | null; count: number };
+export type LibraryScenario = {
+  slug: string; title: string; description: string; cover_url: string | null; count: number; surprise: boolean;
+};
+export type LibraryOption = { value: string; label: string; count: number };
+export type ScenarioOptions = {
+  count: number; time_of_day: LibraryOption[]; camera_angle: LibraryOption[]; framing: LibraryOption[];
+};
+export type PhotoshootIn = {
+  article_image_id: string; article_type?: string | null; gender: string; scenario_slug: string;
+  time_of_day?: string | null; camera_angle?: string | null; framing?: string | null; num_images: number;
+};
+
+export type Job = {
+  garment_id?: string; source_output_id?: string; source_keys?: string[];
+  num_images: number; params: Record<string, unknown>;
+};
+
 export const api = {
+  tools: () => request<ToolSpec[]>("/v1/tools"),
+  toolHistory: (name:string,cursor?:string) => request<{items:Shoot[];next_cursor:string|null}>(
+    "/v1/tools/"+name+"/jobs"+(cursor?"?cursor="+cursor:"")),
+  libraryGenders: () => request<LibraryGender[]>("/v1/models/genders"),
+  scenarios: (gender: string) => request<LibraryScenario[]>(`/v1/scenarios?gender=${encodeURIComponent(gender)}`),
+  scenarioOptions: (slug: string, gender: string) =>
+    request<ScenarioOptions>(`/v1/scenarios/${encodeURIComponent(slug)}/options?gender=${encodeURIComponent(gender)}`),
+  generatePhotoshoot: (body: PhotoshootIn, idempotencyKey: string) =>
+    post<Shoot>("/v1/generate/photoshoot", body, { idempotencyKey }),
+  runTool: (name:string, body:Job, idempotencyKey:string) =>
+    post<Shoot>("/v1/tools/"+name+"/jobs",body,{idempotencyKey}),
   signup: (d: { email: string; password: string; name?: string; brand_name: string }) =>
     post<{ access_token: string }>("/v1/auth/signup", d),
   login: (d: { email: string; password: string }) => post<{ access_token: string }>("/v1/auth/login", d),
   me: () => request<Me>("/v1/auth/me"),
+  mlConsent: () => request<MlConsent>("/v1/workspace/ml-consent"),
+  setMlConsent: (ml_consent: boolean) =>
+    request<MlConsent>("/v1/workspace/ml-consent", { method: "PATCH", body: JSON.stringify({ ml_consent }) }),
 
   credits: () => request<Credits>("/v1/credits"),
   devGrant: (amount: number) => post<Credits>("/v1/credits/dev-grant", { amount }),
@@ -198,40 +258,103 @@ export const api = {
     consent_confirmed: boolean;
   }) => post<BrandModel>("/v1/brand-models", d),
 
-  garments: () => request<Garment[]>("/v1/garments"),
-  garment: (id: string) => request<Garment>(`/v1/garments/${id}`),
-  createGarment: (d: { name: string; category: string; source_keys: string[] }) => post<Garment>("/v1/garments", d),
-  confirmGarment: (
+  Apparels: () => request<Apparel[]>("/v1/Apparels"),
+  Apparel: (id: string) => request<Apparel>(`/v1/Apparels/${id}`),
+  createApparel: (d: { name: string; category: string; source_keys: string[] }) => post<Apparel>("/v1/Apparels", d),
+  confirmApparel: (
     id: string,
     d: { colour_names: string[]; material?: string; pattern?: string; must_keep: string[]; notes?: string },
-  ) => post<Garment>(`/v1/garments/${id}/confirm`, d),
-  reanalyse: (id: string) => post<Garment>(`/v1/garments/${id}/reanalyse`),
+  ) => post<Apparel>(`/v1/Apparels/${id}/confirm`, d),
+  reanalyse: (id: string) => post<Apparel>(`/v1/Apparels/${id}/reanalyse`),
 
   lookOptions: () => request<LookOptions>("/v1/look-options"),
   shoots: () => request<Shoot[]>("/v1/shoots"),
   shoot: (id: string) => request<Shoot>(`/v1/shoots/${id}`),
   createShoot: (
     d: {
-      garment_id: string;
+      Apparel_id: string;
       preset_id: string;
       brand_model_id?: string | null;
       num_images: number;
       prompt_mode: PromptMode;
       custom_prompt?: string | null;
       look?: Look;
-      references?: ReferenceIn[];
-      reference_note?: string | null;
-      model_ref_mode?: ModelRefMode;
-      consent_confirmed?: boolean;
+      style_id?: string;
+      camera?: string;
+      light?: string;
     },
     idempotencyKey: string,
   ) => post<Shoot>("/v1/shoots", d, { idempotencyKey }),
   keep: (shootId: string, outputId: string) => post<Output>(`/v1/shoots/${shootId}/outputs/${outputId}/keep`),
   redo: (shootId: string, outputId: string, reason: RedoReason) =>
-    post<Output>(`/v1/shoots/${shootId}/outputs/${outputId}/redo`, { reason }),
+    post<Output>(`/v1/shoots/${shootId}/outputs/${outputId}/redo`, { reason }, { idempotencyKey: newIdempotencyKey() }),
   finalize: (shootId: string) => post<Shoot>(`/v1/shoots/${shootId}/finalize`),
-  eventsUrl: (shootId: string) => `${API_URL}/v1/shoots/${shootId}/events?token=${encodeURIComponent(tokenStore.get() ?? "")}`,
+  /** Saves the metadata-free copy of one kept image (the server cleans it first if needed). */
+  downloadOutput: (o: Pick<Output, "download_url" | "position">) => {
+    if (!o.download_url) throw new ApiError(403, "not_kept", "Keep this image to download it");
+    return downloadFile(o.download_url, "GET", `image_${o.position + 1}.png`);
+  },
+  /** Saves a zip of the metadata-free copies of every kept image in the shoot. */
+  downloadKeptZip: (shootId: string) => downloadFile(`${API_URL}/v1/shoots/${shootId}/download-zip`, "POST", "shoot.zip"),
 };
+
+export type ShootEvent =
+  | { type: "snapshot"; shoot: Shoot }
+  | { type: "shoot"; shoot_id: string; status: Shoot["status"]; error?: string }
+  | { type: "output"; shoot_id: string; output_id: string; output: Partial<Output> };
+
+/** Fetch-based SSE keeps bearer credentials in a header instead of a URL and supports AbortController reconnects. */
+export async function streamShootEvents(
+  shootId: string,
+  signal: AbortSignal,
+  onEvent: (event: ShootEvent) => void,
+  onReady: () => void,
+): Promise<void> {
+  const headers = new Headers({ Accept: "text/event-stream" });
+  const response = await authFetch(session, `${API_URL}/v1/shoots/${shootId}/events`, { headers, signal, cache: "no-store" });
+  if (!response.ok || !response.body) throw new ApiError(response.status, "sse_failed", "Live updates unavailable");
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  while (!signal.aborted) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buffer += value;
+    let boundary = buffer.indexOf("\n\n");
+    while (boundary >= 0) {
+      const frame = buffer.slice(0, boundary);
+      buffer = buffer.slice(boundary + 2);
+      const eventName = frame.split("\n").find((line) => line.startsWith("event:"))?.slice(6).trim();
+      const data = frame
+        .split("\n")
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice(5).trimStart())
+        .join("\n");
+      if (data && (eventName === "ready" || eventName === "update")) {
+        onEvent(JSON.parse(data) as ShootEvent);
+        if (eventName === "ready") onReady();
+      }
+      boundary = buffer.indexOf("\n\n");
+    }
+  }
+}
+
+/** Authenticated download: fetches with the bearer token, then saves under the server's attachment filename. */
+async function downloadFile(url: string, method: "GET" | "POST", fallbackName: string): Promise<void> {
+  const res = await authFetch(session, url, { method });
+  if (!res.ok) {
+    const err = ((await res.json().catch(() => null)) as ApiErrorBody | null)?.error;
+    throw new ApiError(res.status, err?.code ?? "unknown", err?.message ?? `Download failed (${res.status})`, err?.details);
+  }
+  const name = /filename="?([^";]+)"?/i.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? fallbackName;
+  const href = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = href;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 10_000);
+}
 
 /** Pre-signed direct-to-storage upload. Returns the storage keys to register with the API. */
 export async function uploadFiles(files: File[], onProgress?: (done: number) => void): Promise<string[]> {

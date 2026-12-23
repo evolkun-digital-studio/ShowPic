@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="color-scheme" content="light dark">
+    <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+    <title>Metadata Cleaner – Images, Audio &amp; Video</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <!-- Sticky translucent top bar -->
+    <header class="topbar" id="topbar">
+        <div class="topbar-inner">
+            <span class="topbar-title">Metadata Cleaner</span>
+            <div class="topbar-actions">
+                <button type="button" id="clear-btn" class="btn-text" hidden>Clear list</button>
+                <button type="button" id="download-all-btn" class="btn-pill btn-pill-sm" hidden>
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
+                    <span class="btn-label">Download All</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <main class="container">
+        <section class="hero">
+            <h1>Metadata Cleaner</h1>
+            <p class="subtitle">Strip metadata from images, audio and video — with zero quality loss.</p>
+        </section>
+
+        <div class="banners" id="banners">
+            {% if not exiftool_installed %}
+            <div class="banner banner-error" role="alert">
+                <svg class="banner-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 2.5 20h19L12 3.5Z"/><path d="M12 10v4.5"/><circle cx="12" cy="17.25" r=".6" class="fill"/></svg>
+                <div class="banner-text">
+                    <strong>ExifTool not found.</strong>
+                    Image processing will fail until ExifTool is installed and available in PATH.
+                </div>
+            </div>
+            {% endif %}
+            {% if not ffmpeg_installed %}
+            <div class="banner banner-error" role="alert">
+                <svg class="banner-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 2.5 20h19L12 3.5Z"/><path d="M12 10v4.5"/><circle cx="12" cy="17.25" r=".6" class="fill"/></svg>
+                <div class="banner-text">
+                    <strong>FFmpeg not found.</strong>
+                    Audio and video files will fail until FFmpeg is installed and available in PATH.
+                </div>
+            </div>
+            {% endif %}
+        </div>
+
+        <section class="upload-section" aria-label="Upload files">
+            <div id="drop-zone" class="drop-zone" tabindex="0"
+                 aria-label="Drop zone. Press Enter or Space to choose files."
+                 aria-describedby="formats-note">
+                <input type="file" id="file-input" multiple accept="{{ accept }}" hidden>
+                <div class="drop-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><path d="M12 15.5V4m0 0L7.5 8.5M12 4l4.5 4.5"/><path d="M4.5 14v3.5a2.5 2.5 0 0 0 2.5 2.5h10a2.5 2.5 0 0 0 2.5-2.5V14"/></svg>
+                </div>
+                <h2 class="drop-title">Drop files here</h2>
+                <p class="drop-sub">or</p>
+                <button type="button" id="choose-btn" class="btn-pill">Choose Files</button>
+
+                <div class="formats" id="formats-note">
+                    <div class="format-group">
+                        <span class="format-label">Images</span>
+                        <span class="chip">JPG</span><span class="chip">PNG</span><span class="chip">WEBP</span>
+                    </div>
+                    <div class="format-group">
+                        <span class="format-label">Audio</span>
+                        <span class="chip">MP3</span><span class="chip">WAV</span><span class="chip">FLAC</span><span class="chip">M4A</span><span class="chip">AAC</span><span class="chip">OGG</span><span class="chip">OPUS</span><span class="chip">WMA</span><span class="chip">AIFF</span>
+                    </div>
+                    <div class="format-group">
+                        <span class="format-label">Video</span>
+                        <span class="chip">MP4</span><span class="chip">MOV</span><span class="chip">M4V</span><span class="chip">MKV</span><span class="chip">WEBM</span><span class="chip">AVI</span><span class="chip">WMV</span><span class="chip">FLV</span><span class="chip">3GP</span><span class="chip">MPG</span><span class="chip">TS</span>
+                    </div>
+                    <p class="naming-note">Cleaned files download as <code>name_edited.ext</code></p>
+                </div>
+            </div>
+        </section>
+
+        <section class="results-section" id="results-section" aria-labelledby="results-title" hidden>
+            <div class="results-header">
+                <h2 id="results-title">Files</h2>
+                <span class="results-count" id="results-count"></span>
+            </div>
+            <ul class="results-list" id="results-container"></ul>
+        </section>
+    </main>
+
+    <!-- Screen-reader announcements -->
+    <div id="live-region" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
+    <script>window.SUPPORTED_EXT = "{{ accept }}".split(",");</script>
+    <script src="/static/script.js"></script>
+</body>
+</html>

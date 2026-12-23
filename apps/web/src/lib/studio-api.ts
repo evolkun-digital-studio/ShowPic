@@ -1,0 +1,263 @@
+// Studio-screen client. Every action takes an explicit mode:
+//   "live" - the real FastAPI back end; requires an authenticated session (StudioAuthError otherwise)
+//   "demo" - an in-browser sample flow with canned images (MOCK_RESULTS); only via an explicit demo entry point
+// A missing or expired token NEVER falls back to demo (see studio-mode.ts).
+import { API_URL, api, newIdempotencyKey, uploadFiles, type Shoot } from "@/lib/api";
+import { session } from "@/lib/session";
+import { waitForGarment } from "@/lib/garment-wait";
+import { isDemoId, readPath, shootPath, uploadPath, type StudioMode } from "@/lib/studio-mode";
+import { ANGLES, BACKEND_CATEGORY, MOCK_MODELS, MOCK_RESULTS, POSES } from "@/config/studio";
+import type {
+  AiModel, ApparelCategory, ApparelCheck, LookEdit, Scene, ShootRequest, ShootResult, ShotImage, UploadedApparel,
+} from "@/lib/types";
+
+const isLive = () => session.getStatus() === "authenticated";
+const isMock = isDemoId;
+const MOCK_KEY = "showpic_mock_shoots";
+const MOCK_DELAY_MS = 2500;
+
+type MockShoot = ShootRequest & { id: string; createdAt: number; images: ShotImage[] };
+
+function readMocks(): Record<string, MockShoot> {
+  try {
+    return JSON.parse(window.sessionStorage.getItem(MOCK_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+function writeMock(s: MockShoot) {
+  window.sessionStorage.setItem(MOCK_KEY, JSON.stringify({ ...readMocks(), [s.id]: s }));
+}
+const rid = () => Math.random().toString(36).slice(2, 10);
+
+export async function getCredits(): Promise<number> {
+  if (!isLive()) return 0;
+  return (await api.credits()).balance;
+}
+
+export async function getModels(): Promise<AiModel[]> {
+  if (!isLive()) return MOCK_MODELS;
+  try {
+    const models = (await api.brandModels())
+      .filter((m) => m.reference_urls[0])
+      .map((m) => ({ id: m.id, name: m.name, thumbnailUrl: m.reference_urls[0] }));
+    // Fill the 8-slot grid with demo models when the workspace has fewer of its own.
+    return [...models, ...MOCK_MODELS].slice(0, Math.max(8, models.length));
+  } catch {
+    return MOCK_MODELS;
+  }
+}
+
+export async function uploadApparel(file: File, category: ApparelCategory, mode: StudioMode): Promise<UploadedApparel> {
+  const name = file.name.replace(/\.[^.]+$/, "") || "Apparel";
+  const path = uploadPath(mode, session.getStatus()); // throws StudioAuthError when live without a session
+  const localUrl = URL.createObjectURL(file);
+  if (path === "demo") return { id: `mock-apparel-${rid()}`, url: localUrl, category, name };
+  const [key] = await uploadFiles([file]);
+  const g = await api.createApparel({ name, category: BACKEND_CATEGORY[category], source_keys: [key] });
+  return { id: g.id, url: g.image_url ?? localUrl, category, name: g.name };
+}
+
+const DEFAULT_LOOK = {
+  style: "auto", region: "any", skin_tone: "any", gender: "any", age: "any", body_type: "any", hair: "any",
+  extras: [] as string[], vary_model: false,
+};
+
+/** Resolves once the server has analysed the upload (ready / rejected / analysis_failed), or "timed_out" after
+ * ANALYSIS_TIMEOUT_MS so the UI never waits forever. Demo uploads resolve at once. */
+export async function waitForApparel(id: string, signal?: AbortSignal): Promise<ApparelCheck> {
+  if (isMock(id)) {
+    await new Promise((r) => setTimeout(r, 1400));
+    return { status: "ready", issues: [], warnings: [] };
+  }
+  return waitForGarment(async () => {
+    const g = await api.Apparel(id);
+    return { status: g.status, issues: g.input_quality.issues ?? [], warnings: g.input_quality.warnings ?? [] };
+  }, { signal });
+}
+
+/** Runs the garment check again without re-uploading (POST /v1/Apparels/{id}/reanalyse): for a photo rejected by
+ *  the input checks, or an analysis that could not finish. Then waits for the new result. */
+export async function recheckApparel(id: string, signal?: AbortSignal): Promise<ApparelCheck> {
+  if (isMock(id)) return { status: "ready", issues: [], warnings: [] };
+  await api.reanalyse(id);
+  return waitForApparel(id, signal);
+}
+export const retryApparelAnalysis = recheckApparel;
+
+/** The brand's confirmed garment details: hard rules in every prompt and accuracy check. */
+export type ApparelDetails = { colour_names: string[]; material?: string; pattern?: string; must_keep: string[]; notes?: string };
+
+/** Saves the confirmed details (POST /v1/Apparels/{id}/confirm). Demo uploads have nothing to save. */
+export async function confirmApparelDetails(id: string, details: ApparelDetails): Promise<void> {
+  if (isMock(id)) return;
+  await api.confirmApparel(id, details);
+}
+
+export async function createShoot(req: ShootRequest, mode: StudioMode): Promise<{ shootId: string; status: string }> {
+  // throws StudioAuthError (live without a session) or StudioModeError (real garment in demo, demo garment live)
+  if (shootPath(mode, session.getStatus(), req.apparelId) === "live") {
+    const presets = await api.presets();
+    const want = req.scene.toLowerCase().replace("é", "e");
+    const preset =
+      presets.find((p) => p.slug === req.presetSlug) ??
+      presets.find((p) => `${p.slug} ${p.name}`.toLowerCase().includes(want)) ??
+      presets.find((p) => p.kind !== "flatlay") ??
+      presets[0];
+    if (!preset) throw new Error("No scene presets are set up on the server.");
+    const s = await api.createShoot(
+      {
+        Apparel_id: req.apparelId,
+        preset_id: preset.id,
+        brand_model_id: isMock(req.modelId) ? null : req.modelId,
+        num_images: req.shots,
+        prompt_mode: "realistic",
+        ...(req.gender || req.skinTone
+          ? { look: { ...DEFAULT_LOOK, gender: req.gender ?? "any", skin_tone: req.skinTone ?? "any" } }
+          : {}),
+        ...(req.styleId ? { style_id: req.styleId } : {}),
+        ...(req.camera ? { camera: req.camera } : {}),
+        ...(req.light ? { light: req.light } : {}),
+      },
+      newIdempotencyKey(),
+    );
+    return { shootId: s.id, status: s.status };
+  }
+  const id = `mock-${rid()}`;
+  const images = Array.from({ length: req.shots }, (_, i) => ({
+    id: `${id}-${i}`,
+    url: MOCK_RESULTS[i % MOCK_RESULTS.length],
+    pose: req.pose ?? POSES[i % POSES.length],
+    angle: ANGLES[i % ANGLES.length],
+    scene: req.scene,
+  }));
+  writeMock({ ...req, id, createdAt: Date.now(), images });
+  return { shootId: id, status: "processing" };
+}
+
+export type ApparelSummary = { name: string; url: string | null; category: string };
+
+/** A garment's display fields never change during a shoot: fetched once per garment per page session. */
+const apparelCache = new Map<string, Promise<ApparelSummary>>();
+export function getApparelSummary(id: string | null | undefined): Promise<ApparelSummary> {
+  const fallback = { name: "Your apparel", url: null, category: "" };
+  if (!id) return Promise.resolve(fallback);
+  let hit = apparelCache.get(id);
+  if (!hit) {
+    hit = api
+      .Apparel(id)
+      .then((g) => ({ name: g.name, url: g.clean_url ?? g.image_url ?? null, category: g.category ?? "" }))
+      .catch(() => {
+        apparelCache.delete(id); // retry on the next read instead of caching the failure
+        return fallback;
+      });
+    apparelCache.set(id, hit);
+  }
+  return hit;
+}
+
+export const isMockShoot = isMock;
+
+export function fromLive(s: Shoot, apparel: ApparelSummary): ShootResult {
+  const scene = (["Studio", "Street", "Beach", "Café", "Runway"] as Scene[]).find((sc) =>
+    (s.preset_name ?? "").toLowerCase().includes(sc.toLowerCase().replace("é", "e")),
+  ) ?? "Studio";
+  return {
+    id: s.id,
+    status: s.status,
+    shots: s.num_images,
+    images: s.outputs
+      .filter((o) => o.image_url && (o.status === "ready" || o.status === "needs_review"))
+      .map((o, i) => ({
+        id: o.id,
+        url: o.image_url!,
+        pose: POSES[i % 4],
+        angle: ANGLES[i % 4],
+        scene,
+        position: o.position,
+        downloadUrl: o.download_url, // null until kept: raw generated files are never downloadable
+        preview: o.preview,
+      })),
+    apparel: { ...apparel, sku: (s.Apparel_id ?? s.id).slice(0, 8).toUpperCase() },
+    modelName: "AI model",
+    scene,
+    error: s.error,
+  };
+}
+
+export async function getShoot(id: string): Promise<ShootResult> {
+  if (readPath(id) === "live") {
+    const s = await api.shoot(id);
+    return fromLive(s, await getApparelSummary(s.Apparel_id));
+  }
+  const m = readMocks()[id];
+  if (!m) throw new Error("This shoot was not found. Demo shoots only last for this browser tab.");
+  const done = Date.now() - m.createdAt > MOCK_DELAY_MS;
+  return {
+    id,
+    status: done ? "done" : "processing",
+    shots: m.shots,
+    images: done ? m.images : [],
+    apparel: { name: m.apparelName, url: m.apparelUrl, category: m.category, sku: id.slice(5).toUpperCase() },
+    modelName: m.modelName,
+    scene: m.scene,
+  };
+}
+
+/** Re-shoots one image with a new pose/angle/scene. Returns the new image. */
+export async function editLook(shootId: string, imageId: string, edit: LookEdit): Promise<ShotImage | null> {
+  if (!isMock(shootId)) {
+    // TODO(back end): no pose/angle/scene edit endpoint yet; a redo is the closest match.
+    await api.redo(shootId, imageId, "pose");
+    return null; // the regenerated output arrives through getShoot polling
+  }
+  const m = readMocks()[shootId];
+  if (!m) throw new Error("Shoot not found.");
+  const img: ShotImage = {
+    id: `${shootId}-${m.images.length}`,
+    url: MOCK_RESULTS[(m.images.length + 3) % MOCK_RESULTS.length],
+    ...edit,
+  };
+  await new Promise((r) => setTimeout(r, 900));
+  writeMock({ ...m, images: [...m.images, img] });
+  return img;
+}
+
+/** CMS images uploaded in /admin/homepage: {slot: version}. Empty when none or the API is unreachable. */
+export async function getSiteImages(): Promise<Record<string, number>> {
+  try {
+    const res = await fetch(`${API_URL}/v1/homepage/images`);
+    return res.ok ? await res.json() : {};
+  } catch {
+    return {};
+  }
+}
+
+export const siteImageUrl = (slot: string, version: number | string) =>
+  `${API_URL}/v1/homepage/images/${slot}?v=${version}`;
+
+// ---- Saved looks ----
+// TODO(back end): there is no saved-looks endpoint yet, so saves live in this browser (localStorage).
+export type SavedLook = { shootId: string; imageId: string; url: string; title: string; savedAt: number; preview?: boolean };
+const SAVED_KEY = "showpic_saved_looks";
+
+export function getSavedLooks(): SavedLook[] {
+  try {
+    return JSON.parse(window.localStorage.getItem(SAVED_KEY) || "[]");
+  } catch {
+    return [];
+  }
+}
+
+export function isLookSaved(imageId: string) {
+  return getSavedLooks().some((l) => l.imageId === imageId);
+}
+
+/** Adds the look, or removes it if already saved. Returns true when it is now saved. */
+export function toggleSavedLook(look: Omit<SavedLook, "savedAt">): boolean {
+  const all = getSavedLooks();
+  const saved = all.some((l) => l.imageId === look.imageId);
+  const next = saved ? all.filter((l) => l.imageId !== look.imageId) : [{ ...look, savedAt: Date.now() }, ...all];
+  window.localStorage.setItem(SAVED_KEY, JSON.stringify(next));
+  return !saved;
+}

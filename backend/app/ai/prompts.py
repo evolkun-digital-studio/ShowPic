@@ -1,24 +1,23 @@
 """Prompt building.
 
-Three modes per shoot:
-  realistic - our pre-written photographic prompt (preset scene + realism rules + look options)  [default]
+Two modes per shoot:
+  realistic - our pre-written photographic prompt (realism rules + look options)  [default]
   custom    - the brand's own scene/model description
-  reference - generated from the brand's reference images (model look / outfit / pose) + an optional note
-All always get the garment fidelity rules and the confirmed garment facts, so accuracy never depends on
-what the user typed.
+Every on-model shoot is also styled from one photo of the ShowPic style library (app.ai.style_library), sent as
+the STYLE REFERENCE image. All modes always get the Apparel fidelity rules and the confirmed Apparel facts, so
+accuracy never depends on what the user typed.
 """
 
 import random
 
-PROMPT_VERSION = "2026-12-08.5"
+PROMPT_VERSION = "2026-12-18.1"
 MAX_CUSTOM_PROMPT = 1000
-MAX_REFERENCE_NOTE = 300
 
 FIDELITY_RULES = (
-    "GARMENT (most important): the first input image is the exact product being sold. Reproduce it exactly - "
+    "Apparel (most important): the first input image is the exact product being sold. Reproduce it exactly - "
     "same colour and shade, fabric and sheen, quilting or knit pattern, print and pattern scale, logo size, "
     "position and lettering, zips, buttons, pockets, stitching, collar, cuffs, length and fit. Do not redesign, "
-    "recolour, simplify, add or remove any detail. The garment must fit the body naturally with real folds and "
+    "recolour, simplify, add or remove any detail. The Apparel must fit the body naturally with real folds and "
     "creases where it bends."
 )
 
@@ -29,7 +28,7 @@ REALISM_RULES = (
     "expression - not a perfect symmetrical stock-model face. Individual hair strands and a few flyaways. "
     "Anatomically correct hands with five fingers, relaxed and natural. Correct body proportions. Feet and "
     "shadows grounded on the floor with soft contact shadows. One consistent light direction on the model, "
-    "garment and background. True-to-life colours and white balance, moderate contrast, no HDR look, no "
+    "Apparel and background. True-to-life colours and white balance, moderate contrast, no HDR look, no "
     "oversaturation, no glow, no CGI, no 3D render, no illustration, no doll-like features. Subtle natural "
     "lens depth of field and very fine film grain."
 )
@@ -38,7 +37,7 @@ REALISM_RULES = (
 # Keys are the API values (ShootIn.look); texts go into the prompt. "any"/"auto" = not chosen.
 
 STYLES = {
-    "auto": "Style the rest of the outfit to suit the garment: current, wearable, not costume-like.",
+    "auto": "Style the rest of the outfit to suit the Apparel: current, wearable, not costume-like.",
     "korean_minimal": (
         "Korean street style: clean oversized silhouettes, neutral and muted tones, wide straight trousers or "
         "pleated trousers, minimal white or chunky sneakers, simple accessories, effortless and tidy."
@@ -86,7 +85,7 @@ STYLE_LABELS = {
     "indo_western": "Indo-western",
 }
 STYLE_RULE = (
-    "Styling must never cover, hide, recolour or change the product garment; other pieces only complement it, "
+    "Styling must never cover, hide, recolour or change the product Apparel; other pieces only complement it, "
     "and the product stays the hero of the image."
 )
 # Region and style are independent choices: a style never implies the model's ethnicity, and vice versa
@@ -225,28 +224,74 @@ CAMERA = {
     ),
     "flatlay": (
         "CAMERA: overhead product photo, 50mm lens at f/8, soft window light from one side. Real fabric "
-        "surface texture and natural shadows under the garment. No model, no hands, no mannequin."
+        "surface texture and natural shadows under the Apparel. No model, no hands, no mannequin."
     ),
 }
 
-POSE_VARIATIONS = [
-    "Pose: relaxed standing, weight on one leg, arms loose.",
-    "Pose: natural three-quarter turn, one hand lightly in a pocket.",
-    "Pose: candid mid-step, looking slightly off camera.",
-    "Pose: standing straight facing camera, soft natural smile.",
-    "Pose: adjusting the collar or sleeve, looking down slightly.",
-    "Pose: leaning slightly, shoulders relaxed, neutral expression.",
-    "Pose: walking toward camera, natural arm swing.",
-    "Pose: side three-quarter view showing the garment's side and back seams.",
+# Ordered catalogue shot list: each entry is one framing + camera angle + pose. The order is the catalogue
+# priority, so a shoot of N images takes the first N - a 4-image shoot becomes hero / three-quarter / back /
+# detail, a real product set rather than four random poses. build_prompt picks SHOTS[position].
+SHOTS = [
+    "SHOT: hero full-length catalogue frame. Camera straight-on at chest height, the whole body head to toe in "
+    "frame, model facing camera with weight on one leg and arms relaxed. The apparel sharp, centred and the "
+    "clear subject.",
+    "SHOT: three-quarter view. Camera slightly above eye level, model turned about 45 degrees with one hand "
+    "loosely in a pocket, showing the apparel's front and side together.",
+    "SHOT: full-length back view. Camera straight-on at chest height, model facing away, showing the back "
+    "seams, yoke and any back print or detail.",
+    "SHOT: waist-up detail crop. Camera at chest height, model adjusting a cuff or collar; fabric texture, "
+    "stitching, buttons and any logo clearly visible.",
+    "SHOT: candid walking frame. Camera slightly low, model mid-step toward camera with a natural arm swing, "
+    "the apparel caught in gentle motion.",
+    "SHOT: side profile. Camera at eye level, model standing straight, showing the apparel's silhouette, "
+    "length and fit from the side.",
+    "SHOT: relaxed three-quarter back. Camera at eye level, model glancing over one shoulder, showing the "
+    "side and back of the apparel together.",
+    "SHOT: clean straight-on full-length. Camera at eye level, model standing tall with a soft natural "
+    "expression, symmetrical framing, the apparel presented flat to camera.",
 ]
 
 
-def _garment_facts(garment: dict) -> list[str]:
-    confirmed = garment.get("confirmed") or {}
-    colours = confirmed.get("colour_names") or [c["hex"] for c in garment.get("colours", [])[:2]]
+# Customer direction from the guided shoot flow. "auto" adds nothing. These win over the style reference's angle
+# and light, but never over PRODUCT fidelity.
+CAMERA_ANGLES = {
+    "auto": None,
+    "front": "straight-on, eye level, model facing the camera, full garment front visible",
+    "three_quarter": "three-quarter view, body turned about 45 degrees, eye level",
+    "side": "side profile, body turned 90 degrees, eye level",
+    "back": "from behind, model facing away (over-the-shoulder glance allowed), full garment back visible",
+    "low_angle": "low angle, camera below waist height looking up at the model",
+    "high_angle": "high angle, camera above head height looking down at the model",
+    "wide_fisheye": "close, wide fisheye lens with strong edge curvature, garment centred and undistorted",
+    "close_up": "tight crop from chest to waist on the garment, fabric texture and print sharp",
+}
+LIGHTS = {
+    "auto": None,
+    "studio_soft": "soft, even studio light from large softboxes, gentle shadows, clean colour",
+    "daylight": "natural overcast daylight, soft shadows, true-to-life colour",
+    "golden_hour": "warm low golden-hour sun, long soft shadows, warm film tone",
+    "hard_sun": "bright midday sun, crisp hard shadows, saturated clean colour",
+    "flash": "direct on-camera flash, crisp subject, darker falloff behind, editorial snapshot look",
+    "night": "night, practical city lights and neon, model lit by a soft key, rich contrast",
+}
+
+
+def direction_lines(camera: str | None = None, light: str | None = None) -> list[str]:
+    """CAMERA ANGLE / LIGHT lines for what the customer picked; empty for auto or unknown values."""
+    out = []
+    if CAMERA_ANGLES.get(camera or "auto"):
+        out.append("CAMERA ANGLE (customer choice, overrides the style reference): " + CAMERA_ANGLES[camera] + ".")
+    if LIGHTS.get(light or "auto"):
+        out.append("LIGHT (customer choice, overrides the style reference): " + LIGHTS[light] + ".")
+    return out
+
+
+def _Apparel_facts(Apparel: dict) -> list[str]:
+    confirmed = Apparel.get("confirmed") or {}
+    colours = confirmed.get("colour_names") or [c["hex"] for c in Apparel.get("colours", [])[:2]]
     facts = []
-    if garment.get("category"):
-        facts.append("type: " + garment["category"])
+    if Apparel.get("category"):
+        facts.append("type: " + Apparel["category"])
     if colours:
         facts.append("colour: " + ", ".join(colours))
     if confirmed.get("material"):
@@ -255,7 +300,7 @@ def _garment_facts(garment: dict) -> list[str]:
         facts.append("pattern: " + confirmed["pattern"])
     parts = []
     if facts:
-        parts.append("Garment facts: " + "; ".join(facts) + ".")
+        parts.append("Apparel facts: " + "; ".join(facts) + ".")
     if confirmed.get("must_keep"):
         parts.append("Must keep exactly: " + "; ".join(confirmed["must_keep"]) + ".")
     if confirmed.get("notes"):
@@ -265,50 +310,48 @@ def _garment_facts(garment: dict) -> list[str]:
 
 def _brand_model_line(brand_model: dict) -> str:
     attrs = ", ".join(f"{k.replace('_', ' ')}: {v}" for k, v in (brand_model.get("attributes") or {}).items())
-    line = "MODEL: the same real adult person as in the reference photos - keep their face, skin tone and hair."
+    line = "MODEL: the same real adult person as in the BRAND MODEL photos - keep their face, skin tone and hair."
     return line + (f" ({attrs})" if attrs else "")
 
 
-# ---------------------------------------------------------------- per-shoot reference images
+# ---------------------------------------------------------------- provider input images
 # Labels for each provider input image, in the fixed order the worker sends them
-PRODUCT, BRAND_MODEL = "PRODUCT", "BRAND MODEL"
-REF_LABELS = {"model": "MODEL REFERENCE", "outfit": "OUTFIT REFERENCE", "pose": "POSE REFERENCE"}
+PRODUCT, BRAND_MODEL, STYLE_REFERENCE = "PRODUCT", "BRAND MODEL", "STYLE REFERENCE"
 _LABEL_TEXT = {  # (one image, several images)
-    PRODUCT: ("the PRODUCT garment", "the PRODUCT garment"),
+    PRODUCT: ("the PRODUCT Apparel", "the PRODUCT Apparel"),
     BRAND_MODEL: ("a BRAND MODEL photo", "BRAND MODEL photos"),
-    REF_LABELS["model"]: ("a MODEL REFERENCE", "MODEL REFERENCES"),
-    REF_LABELS["outfit"]: ("an OUTFIT REFERENCE", "OUTFIT REFERENCES"),
-    REF_LABELS["pose"]: ("a POSE REFERENCE", "POSE REFERENCES"),
+    STYLE_REFERENCE: ("the STYLE REFERENCE", "STYLE REFERENCES"),
 }
-MODEL_REF_INSPIRATION = (
-    "MODEL REFERENCE: Use the model reference images only for overall look: approximate age range, build, skin "
-    "tone, hairstyle, makeup and attitude. Generate a different, real-looking person - do NOT copy their face or "
-    "identity."
+STYLE_REFERENCE_RULE = (
+    "STYLE REFERENCE: Copy only the photography from the style reference: pose, framing, camera angle, lens, "
+    "location type, lighting, colour grade and film grain. Do NOT copy the person: generate a different adult "
+    "model with a different face. Do NOT copy any clothing, logo, text or print from the style reference: the "
+    "only garment graphics in the result come from the PRODUCT image. PRODUCT fidelity always wins over the "
+    "style reference."
 )
-MODEL_REF_SAME_PERSON = (
-    "MODEL REFERENCE: The person in the model reference images must appear as themselves: keep their face, facial "
-    "features, skin tone and hairstyle exactly. The person must be an adult."
+STYLE_REFERENCE_LIGHT_ONLY = (
+    "From the style reference take only the light, colour grade and film look; the brand's scene sets the "
+    "location, pose and framing."
 )
-OUTFIT_REF_RULE = (
-    "OUTFIT REFERENCE: Use the outfit reference only to style the OTHER clothing and accessories (bottoms, shoes, "
-    "layers, jewellery, bags, colour palette). Never copy any garment from it onto the product, and never let it "
-    "change the product's colour, shape, logo or details."
-)
-POSE_REF_RULE = (
-    "POSE REFERENCE: Use the pose reference only for body pose, framing, camera angle and scene mood. Do not copy "
-    "the clothes or the identity of anyone in it."
-)
-REF_PRECEDENCE = (
-    "PRIORITY when anything conflicts: PRODUCT fidelity first, then the reference images, then the brand note, "
-    "then the preset scene."
-)
-POSE_REF_SCENE = "SCENE: Recreate the scene, pose, framing and mood of the pose reference."
-REF_STYLING = "STYLING: Style the rest of the outfit to suit the garment and the references."
 ADULT_RULE = "Any person shown must be an adult."
 
 
+def style_reference_lines(style: dict | None, own_scene: bool = False) -> list[str]:
+    """style = {"guide": str, "entry": library entry}. own_scene: the customer set scene/pose themselves."""
+    if not style:
+        return []
+    e = style["entry"]
+    scene = (
+        f"SCENE (light and film look only): {e['light']}."
+        if own_scene
+        else f"SCENE: {e['framing']}; camera {e['angle']}; {e['setting']}; {e['light']}."
+    )
+    light_only = STYLE_REFERENCE_LIGHT_ONLY if own_scene else ""
+    return [STYLE_REFERENCE_RULE, "STYLE GUIDE: " + style["guide"], scene, light_only]
+
+
 def _input_images_line(labels: list[str]) -> str:
-    """'INPUT IMAGES: Image 1 is the PRODUCT garment. Images 2-3 are MODEL REFERENCES. ...'"""
+    """'INPUT IMAGES: Image 1 is the PRODUCT Apparel. Images 2-3 are MODEL REFERENCES. ...'"""
     groups: list[list] = []  # [label, first, last], consecutive runs of one label
     for i, label in enumerate(labels, start=1):
         if groups and groups[-1][0] == label:
@@ -341,6 +384,20 @@ def _resolve_look(look: dict | None, position: int) -> dict:
     return out
 
 
+APPEARANCE_FIELDS = ("region", "skin_tone", "gender", "age", "body_type", "hair")
+
+
+def resolve_look(look: dict | None, position: int, *, brand_model: bool = False, flat: bool = False) -> dict:
+    """The look actually used for the image at this position, as recorded in generation_meta.resolved_look:
+    _resolve_look (vary_model applied, unknown values -> 'any'). Appearance fields are 'brand_model' when a brand
+    model's photos set the person instead, and 'no_model' for flat lays. 'any' means the prompt left it open."""
+    out = _resolve_look(look, position)
+    if flat or brand_model:
+        for f in APPEARANCE_FIELDS:
+            out[f] = "no_model" if flat else "brand_model"
+    return out
+
+
 def _model_line(look: dict) -> str:
     subject = " ".join(p for p in (REGIONS[look["region"]], GENDERS[look["gender"]] or "person") if p)
     details = [
@@ -353,9 +410,6 @@ def _model_line(look: dict) -> str:
     return f"MODEL: a real {subject}, " + ", ".join(d for d in details if d) + ". " + FACE_RULES
 
 
-MODEL_DEFAULT = "MODEL: a real adult person aged 20-35 whose look suits the garment and the references. " + FACE_RULES
-
-
 def _styling_line(style: str) -> str:
     line = "STYLING: " + STYLES[style] + " " + STYLE_RULE
     return line if style == "auto" else line + " " + STYLE_INDEPENDENT
@@ -366,76 +420,28 @@ def _model_explicitly_set(look: dict) -> bool:
     return any(look[f] != "any" for f in fields) or bool(look["extras"]) or look["vary_model"]
 
 
-def _reference_prompt(
-    preset: dict,
-    garment: dict,
-    brand_model: dict | None,
-    labels: list[str],
-    model_ref_mode: str,
-    reference_note: str | None,
-    position: int,
-) -> list[str]:
-    """Reference mode: the reference images define the person, styling and (with a pose reference) the scene."""
-    kind = preset.get("kind", "studio")
-    flat = kind == "flatlay"
-    roles = {role for role, label in REF_LABELS.items() if label in labels}
-    if flat:
-        model = ""
-    elif "model" in roles:
-        model = MODEL_REF_SAME_PERSON if model_ref_mode == "same_person" else MODEL_REF_INSPIRATION + " " + FACE_RULES
-    elif brand_model:
-        model = _brand_model_line(brand_model)
-    else:
-        model = MODEL_DEFAULT
-    if "outfit" in roles:
-        styling = OUTFIT_REF_RULE + " " + STYLE_RULE
-    else:
-        styling = STYLE_RULE if flat else REF_STYLING + " " + STYLE_RULE
-    note = (reference_note or "").strip()
-    return [
-        _input_images_line(labels),
-        REF_PRECEDENCE,
-        POSE_REF_SCENE if "pose" in roles else "SCENE: " + preset.get("prompt_template", "").strip(),
-        CAMERA.get(kind, CAMERA["studio"]),
-        POSE_REF_RULE if "pose" in roles else "",
-        model,
-        styling,
-        # the note is a styling/scene tweak only; FIDELITY_RULES below still win
-        f"Brand note: {note} (this never changes the product)" if note else "",
-        "" if flat or "pose" in roles else POSE_VARIATIONS[position % len(POSE_VARIATIONS)],
-        FIDELITY_RULES,
-        *_garment_facts(garment),
-        "" if flat else REALISM_RULES,
-        "" if flat else ADULT_RULE,
-    ]
-
-
 def build_prompt(
     preset: dict,
-    garment: dict,
+    Apparel: dict,
     brand_model: dict | None,
     mode: str = "realistic",
     custom_prompt: str | None = None,
     position: int = 0,
     look: dict | None = None,
     image_labels: list[str] | None = None,
-    model_ref_mode: str = "inspiration",
-    reference_note: str | None = None,
+    style: dict | None = None,
 ) -> str:
     """position varies the pose (and, with look.vary_model, the person) between images of one shoot.
     A brand model overrides the look's appearance fields; the look's styling still applies.
-    image_labels names each provider input image in order (PRODUCT first). Reference images (model / outfit /
-    pose) only exist in mode="reference"; the other modes get at most the product and brand model photos."""
+    image_labels names each provider input image in order (PRODUCT first).
+    style = {"guide": library style guide, "entry": chosen library entry} when a STYLE REFERENCE image is sent:
+    in realistic mode it sets pose, framing, angle, setting and light; in custom mode only light and film look."""
     labels = image_labels or []
-    if mode == "reference":
-        parts = _reference_prompt(preset, garment, brand_model, labels, model_ref_mode, reference_note, position)
-        return "\n".join(p for p in parts if p)
-
     kind = preset.get("kind", "studio")
     flat = kind == "flatlay"
-    pose = POSE_VARIATIONS[position % len(POSE_VARIATIONS)] if not flat else ""
+    style = None if flat else style
     lk = _resolve_look(look, position)
-    head = [_input_images_line(labels)] if len(labels) > 1 else []  # only worth saying with brand model photos
+    head = [_input_images_line(labels)] if len(labels) > 1 else []  # only worth saying with extra images
 
     if mode == "custom" and custom_prompt:
         # Only what the user explicitly chose is added; their scene text wins on scene and mood
@@ -450,24 +456,30 @@ def build_prompt(
         parts = [
             *head,
             "SCENE (from the brand): " + custom_prompt.strip(),
+            *style_reference_lines(style, own_scene=True),
             *extra,
             FIDELITY_RULES,
-            *_garment_facts(garment),
+            *_Apparel_facts(Apparel),
             STYLE_RULE if flat else "",
-            # keep realism + adult model even for custom prompts; the user's scene wins on everything else
-            REALISM_RULES,
+            # keep realism + adult model for custom on-model prompts; the user's scene wins on everything else
+            "" if flat else REALISM_RULES,
             "" if flat else ADULT_RULE,
         ]
     else:
+        if style:  # the library photo sets the scene, camera and pose
+            scene, pose = style_reference_lines(style), ""
+        else:
+            scene = ["SCENE: " + preset.get("prompt_template", "").strip(), CAMERA.get(kind, CAMERA["studio"])]
+            pose = "" if flat else SHOTS[position % len(SHOTS)]
         parts = [
             *head,
-            "SCENE: " + preset.get("prompt_template", "").strip(),
-            CAMERA.get(kind, CAMERA["studio"]),
+            *scene,
             "" if flat else (_brand_model_line(brand_model) if brand_model else _model_line(lk)),
             STYLE_RULE if flat else _styling_line(lk["style"]),
             pose,
             FIDELITY_RULES,
-            *_garment_facts(garment),
+            *_Apparel_facts(Apparel),
             "" if flat else REALISM_RULES,
+            "" if flat or not style else ADULT_RULE,
         ]
     return "\n".join(p for p in parts if p)

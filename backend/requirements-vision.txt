@@ -1,0 +1,10 @@
+# Phase 2 vision experiments only (app/vision). NOT installed in the default image: generation, API and the
+# current QA never need torch. Install into a dedicated ML worker / benchmark environment:
+#   pip install -r requirements.txt -r requirements-vision.txt
+# CPU wheels: pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision  (then the rest)
+# Versions are a starting point for the 2B benchmark; record the installed versions in every MLflow run.
+torch>=2.5
+torchvision>=0.20
+open_clip_torch>=2.29
+transformers>=4.56  # SigLIP2 and DINOv2-with-registers
+huggingface_hub>=0.26

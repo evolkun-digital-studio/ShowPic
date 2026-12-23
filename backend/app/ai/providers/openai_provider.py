@@ -1,4 +1,4 @@
-"""OpenAI GPT Image provider (image edits with garment + brand-model references)."""
+"""OpenAI GPT Image provider (image edits with Apparel + brand-model references)."""
 
 import base64
 import io
@@ -46,7 +46,7 @@ class OpenAIImageProvider(ImageProvider):
         )  # Celery owns retries
 
     def generate(self, req: GenerationRequest) -> GenerationResult:
-        files = [("garment.png", req.garment_png, "image/png")]
+        files = [("Apparel.png", req.Apparel_png, "image/png")]
         files += [(f"reference-{i}.png", ref, "image/png") for i, ref in enumerate(req.reference_pngs)]
         start = time.perf_counter()
         try:
@@ -81,6 +81,7 @@ class OpenAIImageProvider(ImageProvider):
             tokens_out=tokens_out,
             cost_usd=cost,
             latency_ms=latency,
+            request_id=getattr(resp, "id", None),
             meta={"revised_prompt": getattr(data, "revised_prompt", None)},
         )
 
@@ -100,6 +101,8 @@ def moderate_image(png: bytes) -> dict:
         openai.InternalServerError,
     ) as exc:
         raise ProviderError(str(exc)) from exc
+    except openai.APIStatusError as exc:  # 400/401/403/404: retrying cannot help
+        raise PermanentProviderError(f"moderation {exc.status_code}") from exc
     r = res.results[0]
     cats = [k for k, v in r.categories.model_dump().items() if v]
     return {"flagged": bool(r.flagged), "categories": cats}
@@ -116,5 +119,7 @@ def moderate_text(text: str) -> dict:
         openai.InternalServerError,
     ) as exc:
         raise ProviderError(str(exc)) from exc
+    except openai.APIStatusError as exc:  # 401 expired/invalid key, 400...: retrying will not help
+        raise PermanentProviderError(f"{exc.status_code}: {exc.message}") from exc
     r = res.results[0]
     return {"flagged": bool(r.flagged), "categories": [k for k, v in r.categories.model_dump().items() if v]}

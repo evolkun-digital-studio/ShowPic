@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
@@ -9,13 +9,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import storage
 from app.core.config import settings
 from app.core.errors import AppError, not_found
+from app.core.redis import rate_limit
 from app.core.security import CurrentUser, current_user
-from app.db.models import Garment
+from app.core.uploads import verify_upload
+from app.db.models import Apparel, UploadIntent
 from app.db.session import get_db
 
-router = APIRouter(prefix="/v1", tags=["garments"])
+router = APIRouter(prefix="/v1", tags=["Apparels"])
 
-CATEGORIES = {"top", "shirt", "tshirt", "dress", "jacket", "coat", "trousers", "jeans", "skirt", "knitwear", "other"}
+CATEGORIES = {"top", "shirt", "tshirt", "dress", "jacket", "coat", "trousers", "jeans", "skirt", "gown", "lehenga", "saree", "knitwear", "other"}
 
 
 # ---------- uploads ----------
@@ -35,7 +37,10 @@ class SignedUpload(BaseModel):
 
 
 @router.post("/uploads/sign", response_model=list[SignedUpload])
-async def sign_uploads(body: SignIn, user: CurrentUser = Depends(current_user)):
+async def sign_uploads(
+    body: SignIn, user: CurrentUser = Depends(current_user), db: AsyncSession = Depends(get_db)
+):
+    await rate_limit(f"uploads_sign:{user.workspace_id}", settings.file_put_rate_limit_per_minute)
     out = []
     for f in body.files:
         if f.content_type not in storage.ALLOWED_TYPES:
@@ -43,18 +48,28 @@ async def sign_uploads(body: SignIn, user: CurrentUser = Depends(current_user)):
         if f.size > settings.max_upload_bytes:
             raise AppError("file_too_large", "File exceeds the upload limit", 413, {"max": settings.max_upload_bytes})
         key = storage.upload_key(user.workspace_id, f.content_type)
+        db.add(
+            UploadIntent(
+                object_key=key,
+                workspace_id=user.workspace_id,
+                content_type=f.content_type,
+                max_size=f.size,
+                expires_at=datetime.now(UTC) + timedelta(seconds=settings.presign_expiry_seconds),
+            )
+        )
         out.append(SignedUpload(key=key, url=storage.presign_put(key, f.content_type), content_type=f.content_type))
+    await db.commit()
     return out
 
 
-# ---------- garments ----------
-class GarmentIn(BaseModel):
+# ---------- Apparels ----------
+class ApparelIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     category: str = "top"
     source_keys: list[str] = Field(min_length=1, max_length=5, description="Front shot first, then back/detail shots")
 
 
-class GarmentConfirmIn(BaseModel):
+class ApparelConfirmIn(BaseModel):
     """The brand corrects and confirms what we read. Confirmed fields become must-keep constraints."""
 
     colour_names: list[str] = Field(default_factory=list, max_length=5)
@@ -64,27 +79,27 @@ class GarmentConfirmIn(BaseModel):
     notes: str | None = Field(default=None, max_length=500)
 
 
-class GarmentOut(BaseModel):
+class ApparelOut(BaseModel):
     id: uuid.UUID
     name: str
     category: str
     status: str
     confirmed: bool
-    garment_json: dict
+    Apparel_json: dict
     input_quality: dict
     image_url: str | None
     clean_url: str | None
     created_at: datetime
 
 
-def garment_out(g: Garment) -> GarmentOut:
-    return GarmentOut(
+def Apparel_out(g: Apparel) -> ApparelOut:
+    return ApparelOut(
         id=g.id,
         name=g.name,
         category=g.category,
         status=g.status,
         confirmed=g.confirmed,
-        garment_json=g.garment_json,
+        Apparel_json=g.Apparel_json,
         input_quality=g.input_quality,
         image_url=storage.presign_get(g.source_keys[0] if g.source_keys else None),
         clean_url=storage.presign_get(g.clean_key),
@@ -92,93 +107,112 @@ def garment_out(g: Garment) -> GarmentOut:
     )
 
 
-async def get_garment(db: AsyncSession, user: CurrentUser, garment_id: uuid.UUID) -> Garment:
-    g = await db.get(Garment, garment_id)
+async def get_Apparel(db: AsyncSession, user: CurrentUser, Apparel_id: uuid.UUID) -> Apparel:
+    g = await db.get(Apparel, Apparel_id)
     if not g or g.workspace_id != user.workspace_id:
-        raise not_found("Garment")
+        raise not_found("Apparel")
     return g
 
 
-@router.post("/garments", response_model=GarmentOut, status_code=201)
-async def create_garment(
-    body: GarmentIn, user: CurrentUser = Depends(current_user), db: AsyncSession = Depends(get_db)
+@router.post("/Apparels", response_model=ApparelOut, status_code=201)
+async def create_Apparel(
+    body: ApparelIn, user: CurrentUser = Depends(current_user), db: AsyncSession = Depends(get_db)
 ):
     if body.category not in CATEGORIES:
         raise AppError("invalid_category", f"Category must be one of {sorted(CATEGORIES)}")
-    prefix = f"ws/{user.workspace_id}/uploads/"
-    for key in body.source_keys:
-        if not key.startswith(prefix):
-            raise AppError("forbidden_key", "Upload key does not belong to this workspace", 403)
-        meta = storage.head(key)
-        if meta is None:
-            raise AppError("upload_missing", f"Upload {key} not found; upload the file first", 400)
-        if meta["ContentLength"] > settings.max_upload_bytes:  # presigned PUT cannot enforce size, so check here
-            raise AppError("file_too_large", "File exceeds the upload limit", 413)
-    g = Garment(
+    for key in body.source_keys:  # ownership, intent, type and size (presigned PUT cannot cap size)
+        await verify_upload(db, user.workspace_id, key)
+    g = Apparel(
         workspace_id=user.workspace_id,
         name=body.name,
         category=body.category,
         source_keys=body.source_keys,
         status="analysing",
+        analysis_attempts=1,
+        analysis_heartbeat_at=datetime.now(UTC),
     )
     db.add(g)
+    from app.workers import outbox
+
+    await db.flush()
+    logical_key = f"garments.analyse:{g.id}:1"
+    await db.run_sync(
+        lambda s: outbox.add(
+            s,
+            workspace_id=user.workspace_id,
+            job_type="garments.analyse",
+            payload={"garment_id": str(g.id)},
+            queue="analysis-vision-qa",
+            logical_key=logical_key,
+        )
+    )
     await db.commit()
-    from app.workers.tasks import analyse_garment
-
-    analyse_garment.delay(str(g.id))
-    return garment_out(g)
+    await outbox.nudge_async(logical_key)
+    return Apparel_out(g)
 
 
-@router.get("/garments", response_model=list[GarmentOut])
-async def list_garments(
+@router.get("/Apparels", response_model=list[ApparelOut])
+async def list_Apparels(
     user: CurrentUser = Depends(current_user),
     db: AsyncSession = Depends(get_db),
     before: datetime | None = Query(default=None, description="Cursor: created_at of the last item"),
     limit: int = Query(default=30, le=100),
 ):
-    q = select(Garment).where(Garment.workspace_id == user.workspace_id)
+    q = select(Apparel).where(Apparel.workspace_id == user.workspace_id)
     if before:
-        q = q.where(Garment.created_at < before)
-    rows = (await db.scalars(q.order_by(Garment.created_at.desc()).limit(limit))).all()
-    return [garment_out(g) for g in rows]
+        q = q.where(Apparel.created_at < before)
+    rows = (await db.scalars(q.order_by(Apparel.created_at.desc()).limit(limit))).all()
+    return [Apparel_out(g) for g in rows]
 
 
-@router.get("/garments/{garment_id}", response_model=GarmentOut)
-async def read_garment(
-    garment_id: uuid.UUID, user: CurrentUser = Depends(current_user), db: AsyncSession = Depends(get_db)
+@router.get("/Apparels/{Apparel_id}", response_model=ApparelOut)
+async def read_Apparel(
+    Apparel_id: uuid.UUID, user: CurrentUser = Depends(current_user), db: AsyncSession = Depends(get_db)
 ):
-    return garment_out(await get_garment(db, user, garment_id))
+    return Apparel_out(await get_Apparel(db, user, Apparel_id))
 
 
-@router.post("/garments/{garment_id}/reanalyse", response_model=GarmentOut)
-async def reanalyse_garment(
-    garment_id: uuid.UUID, user: CurrentUser = Depends(current_user), db: AsyncSession = Depends(get_db)
+@router.post("/Apparels/{Apparel_id}/reanalyse", response_model=ApparelOut)
+async def reanalyse_Apparel(
+    Apparel_id: uuid.UUID, user: CurrentUser = Depends(current_user), db: AsyncSession = Depends(get_db)
 ):
-    """Re-run the input checks on a rejected garment (e.g. after thresholds changed) without re-uploading."""
-    g = await get_garment(db, user, garment_id)
+    """Re-run the input checks on a rejected Apparel (e.g. after thresholds changed, or after analysis could not
+    finish: issues=["analysis_failed"]) without re-uploading."""
+    g = await get_Apparel(db, user, Apparel_id)
     if g.status != "rejected":
-        raise AppError("garment_not_rejected", "Only rejected garments can be checked again", 409)
-    g.status = "analysing"
+        raise AppError("Apparel_not_rejected", "Only rejected Apparels can be checked again", 409)
+    from app.workers import garment_analysis, outbox
+
+    await db.run_sync(lambda s: garment_analysis.reset_for_dispatch(s, g))
+    logical_key = outbox.recovery_key(f"garments.analyse:{g.id}")
+    await db.run_sync(
+        lambda s: outbox.add(
+            s,
+            workspace_id=user.workspace_id,
+            job_type="garments.analyse",
+            payload={"garment_id": str(g.id)},
+            queue="analysis-vision-qa",
+            logical_key=logical_key,
+        )
+    )
     await db.commit()
-    from app.workers.tasks import analyse_garment
-
-    analyse_garment.delay(str(g.id))
-    return garment_out(g)
+    await outbox.nudge_async(logical_key)
+    return Apparel_out(g)
 
 
-@router.post("/garments/{garment_id}/confirm", response_model=GarmentOut)
-async def confirm_garment(
-    garment_id: uuid.UUID,
-    body: GarmentConfirmIn,
+@router.post("/Apparels/{Apparel_id}/confirm", response_model=ApparelOut)
+async def confirm_Apparel(
+    Apparel_id: uuid.UUID,
+    body: ApparelConfirmIn,
     user: CurrentUser = Depends(current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    g = await get_garment(db, user, garment_id)
+    g = await get_Apparel(db, user, Apparel_id)
     if g.status != "ready":
-        raise AppError("garment_not_ready", "Wait for analysis to finish before confirming", 409)
-    data = dict(g.garment_json)
+        raise AppError("Apparel_not_ready", "Wait for analysis to finish before confirming", 409)
+    data = dict(g.Apparel_json)
     data["confirmed"] = body.model_dump(exclude_none=True)
-    g.garment_json = data
+    g.Apparel_json = data
     g.confirmed = True
     await db.commit()
-    return garment_out(g)
+    return Apparel_out(g)
