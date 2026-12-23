@@ -44,3 +44,21 @@ This writes `baseline.json` with per-pair predictions and `baseline.md` with a *
 **False accept** means current QA says PASS on an unacceptable garment. **Correct sent to review** means it says REVIEW on an acceptable garment; current QA has no garment-fidelity FAIL state, so this is a review burden rather than a hard rejection. A slice with no positive or negative denominator reports `N/A`. Latency covers `qa.score` after image loading and source feature preparation; it is not end-to-end shoot latency. The first inference may include model warmup, so record hardware and repeat with cold/warm runs when performance matters.
 
 Do not publish performance claims from synthetic tests. Once real labelled pairs are available, produce the current-QA baseline report and stop there before testing any new ML signal.
+
+## 4. Phase 2: rated pairs and new signals (`showpic-fidelity-benchmark-v1`)
+
+New-signal experiments use `"benchmark_version": "showpic-fidelity-benchmark-v1"`, which adds a required `ratings`
+list (one object per **blinded** rater: `rater_id`, `blinded: true`, 1–5 `overall_identity` and `realism`, optional
+1–5 `colour`/`logo`/`print`/`material`/`construction`/`silhouette` (null = not visible / not applicable), and
+`keep_intent` / `redo_intent`), plus optional `material` and `attributes` slice keys. Do not mix versions in one
+manifest. Then:
+
+```bash
+python scripts/evaluate_fidelity.py signals --manifest /private/dataset/pairs-split.jsonl \
+  --signals current_qa,texture --split validation --output-dir /private/reports/signals-baseline-v1 \
+  --mlflow-experiment fidelity/current-qa-v1
+```
+
+Thresholds and logistic combinations are fit on `development` and reported on the chosen split. Model signals
+(`openclip`, `siglip2`, `dinov2`, `dinov2reg`, `fashion`) need `requirements-vision.txt` and their
+`VISION_*_ENABLED` flag. See `docs/phase2-visual-intelligence.md`.

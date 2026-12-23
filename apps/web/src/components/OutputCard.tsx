@@ -1,8 +1,8 @@
 "use client";
 import Link from "next/link";
 import { TOOLS, toolPath } from "@/config/studio";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useMutation } from "@tanstack/react-query";
+import { useState } from "react";
 import { Badge, Button, ErrorNote, Spinner, statusTone } from "@/components/ui";
 import { ImageLightbox, PreviewCaption, ProtectedImage } from "@/components/ProtectedImage";
 import { api, type Output, type RedoReason, type Shoot } from "@/lib/api";

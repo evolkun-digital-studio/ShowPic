@@ -27,3 +27,6 @@ onnxruntime==1.32.0
 # these two (opencv-python-headless is also what rembg uses, so the same build is reused).
 opencv-python-headless==5.1.0.95
 PyWavelets==1.8.0
+# Dataset export (app.scripts.export_dataset --format parquet). The pHash in app.ai.fingerprint is numpy-only.
+pyarrow==18.1.0
+mlflow-skinny==3.19.0  # experiment tracking client (app.ml.tracking); server is services/mlflow

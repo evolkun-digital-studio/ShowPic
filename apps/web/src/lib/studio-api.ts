@@ -76,10 +76,22 @@ export async function waitForApparel(id: string, signal?: AbortSignal): Promise<
   }, { signal });
 }
 
-/** Retry a garment whose analysis could not finish (server re-queues it), then wait again. */
-export async function retryApparelAnalysis(id: string, signal?: AbortSignal): Promise<ApparelCheck> {
+/** Runs the garment check again without re-uploading (POST /v1/Apparels/{id}/reanalyse): for a photo rejected by
+ *  the input checks, or an analysis that could not finish. Then waits for the new result. */
+export async function recheckApparel(id: string, signal?: AbortSignal): Promise<ApparelCheck> {
+  if (isMock(id)) return { status: "ready", issues: [], warnings: [] };
   await api.reanalyse(id);
   return waitForApparel(id, signal);
+}
+export const retryApparelAnalysis = recheckApparel;
+
+/** The brand's confirmed garment details: hard rules in every prompt and accuracy check. */
+export type ApparelDetails = { colour_names: string[]; material?: string; pattern?: string; must_keep: string[]; notes?: string };
+
+/** Saves the confirmed details (POST /v1/Apparels/{id}/confirm). Demo uploads have nothing to save. */
+export async function confirmApparelDetails(id: string, details: ApparelDetails): Promise<void> {
+  if (isMock(id)) return;
+  await api.confirmApparel(id, details);
 }
 
 export async function createShoot(req: ShootRequest, mode: StudioMode): Promise<{ shootId: string; status: string }> {

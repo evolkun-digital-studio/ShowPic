@@ -5,15 +5,15 @@ import Image from "next/image";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, ImagePlus, Loader2, RotateCcw, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ImagePlus, Loader2, Plus, RotateCcw, X } from "lucide-react";
 import { ACCEPTED_TYPES, CATEGORIES, MAX_UPLOAD_MB } from "@/config/studio";
 import {
   CAMERA_ANGLES, GENDERS, LIGHTS, PHOTO_COUNTS, SCENE_GROUPS, SITUATIONS, TONE_IMAGES, TONES, UPLOAD_EXAMPLES,
   type CameraAngle, type Gender, type Light, type SceneGroup, type SkinTone,
 } from "@/config/shoot-flow";
 import {
-  createShoot, fromLive, getApparelSummary, getCredits, getShoot, isMockShoot, retryApparelAnalysis, uploadApparel,
-  waitForApparel,
+  confirmApparelDetails, createShoot, fromLive, getApparelSummary, getCredits, getShoot, isMockShoot, recheckApparel,
+  uploadApparel, waitForApparel,
 } from "@/lib/studio-api";
 import { api } from "@/lib/api";
 import { modeFromSearch, type StudioMode } from "@/lib/studio-mode";
@@ -22,8 +22,28 @@ import { FALLBACK_POLL_MS, useShootEvents } from "@/lib/shoot-events";
 import type { ApparelCategory, ApparelCheck, UploadedApparel } from "@/lib/types";
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
-const STEPS = ["Upload", "Model", "Scene", "Photos"] as const;
-type Step = 0 | 1 | 2 | 3;
+const STEPS = ["Upload", "Details", "Model", "Scene", "Photos"] as const;
+type Step = 0 | 1 | 2 | 3 | 4;
+
+/** Plain-language text for the garment input checks (issues reject the photo, warnings only lower accuracy). */
+const ISSUE_TEXT: Record<string, string> = {
+  too_small: "Image is too small (under 400 px). Upload a larger photo.",
+  very_blurry: "Image is too blurry to read details.",
+  low_resolution: "Image is smaller than 768 px; fine details like logos may be less accurate.",
+  blurry: "Image looks blurry. Retake with the Apparel in focus.",
+  too_dark: "Image is too dark.",
+  too_bright: "Image is overexposed.",
+  clipped_exposure: "Large areas are pure black or white; details may be lost.",
+  moderation: "This image was blocked by content moderation.",
+  unreadable_image: "This file could not be read as an image.",
+  analysis_failed: "Our garment check couldn't finish (not a problem with your photo). Try again, or upload another photo.",
+  analysis_unavailable: "The garment check is unavailable right now (not a problem with your photo). Try again in a few minutes.",
+};
+const issueText = (code: string) => ISSUE_TEXT[code] ?? code.replaceAll("_", " ");
+
+const PATTERNS = ["solid", "stripes", "check", "print", "logo", "other"] as const;
+type Details = { colours: string; material: string; pattern: string; mustKeep: string[]; notes: string };
+const EMPTY_DETAILS: Details = { colours: "", material: "", pattern: "", mustKeep: [], notes: "" };
 
 /* ------------------------------------------------------------------ building blocks */
 
@@ -157,7 +177,7 @@ export function ShootFlow() {
   const session = useSession(); // live: any 401 anywhere (e.g. the credits poll) flips this to "expired"
   const signedIn = session === "authenticated";
 
-  const [step, setStep] = useState<Step>(params.get("shoot") ? 3 : 0);
+  const [step, setStep] = useState<Step>(params.get("shoot") ? 4 : 0);
 
   // 1 · upload
   const [category, setCategory] = useState<ApparelCategory>("Top");
@@ -169,18 +189,24 @@ export function ShootFlow() {
   const fileRef = useRef<HTMLInputElement>(null);
   const uploadRun = useRef(0);
 
-  // 2 · model
+  // 2 · details (optional: confirmed colours, pattern, material, must-keep items and notes)
+  const [details, setDetails] = useState<Details>(EMPTY_DETAILS);
+  const [confirmed, setConfirmed] = useState(false);
+  const [savingDetails, setSavingDetails] = useState(false);
+  const [detailsError, setDetailsError] = useState<string | null>(null);
+
+  // 3 · model
   const [gender, setGender] = useState<Gender | null>(null);
   const [tone, setTone] = useState<SkinTone | null>(null);
 
-  // 3 · scene
+  // 4 · scene
   const [group, setGroup] = useState<SceneGroup | "all">("all");
   const [situationId, setSituationId] = useState<string | null>(null);
   const [light, setLight] = useState<Light>("auto");
   const [camera, setCamera] = useState<CameraAngle>("auto");
   const [count, setCount] = useState<number>(2);
 
-  // 4 · photos
+  // 5 · photos
   const [shootId, setShootId] = useState<string | null>(params.get("shoot"));
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
@@ -219,7 +245,7 @@ export function ShootFlow() {
   const demoShoot = useQuery({
     queryKey: ["studio-shoot", shootId],
     queryFn: () => getShoot(shootId!),
-    enabled: !!shootId && !liveShoot,
+    enabled: !!shootId && isMockShoot(shootId),
     refetchInterval: (q) => (q.state.data && ["done", "failed"].includes(q.state.data.status) ? false : 1500),
   });
   const liveResult = useMemo(
@@ -243,7 +269,10 @@ export function ShootFlow() {
     setPreview(URL.createObjectURL(file));
     setApparel(null);
     setCheck(null);
-    setStep(1); // the model screen shows as a skeleton while the garment uploads and is read
+    setDetails(EMPTY_DETAILS);
+    setConfirmed(false);
+    setDetailsError(null);
+    setStep(1); // the details screen shows as a skeleton while the garment uploads and is read
     try {
       const a = await uploadApparel(file, category, mode);
       if (run !== uploadRun.current) return;
@@ -257,12 +286,50 @@ export function ShootFlow() {
     }
   }
 
+  /** "Check again": re-run the checks on the same upload (e.g. the check service was down), no new upload.
+   *  After a client-side timeout it keeps waiting instead: the server is still analysing. */
+  async function recheck() {
+    if (!apparel) return;
+    const run = ++uploadRun.current;
+    const previous = check;
+    setCheck(null);
+    try {
+      const c = previous?.status === "timed_out" ? await waitForApparel(apparel.id) : await recheckApparel(apparel.id);
+      if (run === uploadRun.current) setCheck(c);
+    } catch (e) {
+      if (run !== uploadRun.current) return;
+      setUploadError(e instanceof Error ? e.message : "Could not check the photo again. Try again.");
+      setStep(0);
+    }
+  }
+
+  async function saveDetails() {
+    if (!apparel) return;
+    setDetailsError(null);
+    setSavingDetails(true);
+    try {
+      await confirmApparelDetails(apparel.id, {
+        colour_names: details.colours.split(",").map((c) => c.trim()).filter(Boolean),
+        material: details.material.trim() || undefined,
+        pattern: details.pattern || undefined,
+        must_keep: details.mustKeep,
+        notes: details.notes.trim() || undefined,
+      });
+      setConfirmed(true);
+      setStep(2);
+    } catch (e) {
+      setDetailsError(e instanceof Error ? e.message : "Could not save the details. Try again.");
+    } finally {
+      setSavingDetails(false);
+    }
+  }
+
   async function generate() {
     if (!apparel || !gender || !tone || !situation) return;
     setStartError(null);
     setStarting(true);
     setShootId(null);
-    setStep(3);
+    setStep(4);
     try {
       const { shootId: id } = await createShoot({
         apparelId: apparel.id, apparelUrl: apparel.url, apparelName: apparel.name, category,
@@ -282,26 +349,14 @@ export function ShootFlow() {
   function restart() {
     uploadRun.current++;
     setStep(0); setPreview(null); setApparel(null); setCheck(null); setShootId(null); setStartError(null);
+    setDetails(EMPTY_DETAILS); setConfirmed(false); setDetailsError(null);
     setGender(null); setTone(null); setSituationId(null); setLight("auto"); setCamera("auto");
     window.history.replaceState(null, "", demo ? "/shoot?demo=1" : "/shoot");
   }
 
-  async function retryAnalysis() {
-    if (!apparel) return;
-    const run = ++uploadRun.current;
-    setCheck(null);
-    try {
-      const c = check?.status === "timed_out" ? await waitForApparel(apparel.id) : await retryApparelAnalysis(apparel.id);
-      if (run === uploadRun.current) setCheck(c);
-    } catch (e) {
-      if (run !== uploadRun.current) return;
-      setCheck({ status: "analysis_failed", issues: ["analysis_failed"], warnings: [] });
-      setUploadError(e instanceof Error ? e.message : null);
-    }
-  }
-
   const ready = check?.status === "ready";
-  const canContinue = step === 0 ? false : step === 1 ? ready && !!gender && !!tone : step === 2 ? !!situation && !lowCredits : false;
+  const canContinue =
+    step === 1 ? ready : step === 2 ? ready && !!gender && !!tone : step === 3 ? !!situation && !lowCredits : false;
 
   const summary = useMemo(() => {
     const parts: string[] = [];
@@ -321,7 +376,7 @@ export function ShootFlow() {
     <div className="flex min-h-[100dvh] flex-col bg-white font-jakarta text-[#0A0A0A]">
       <TopBar
         step={step}
-        onBack={step > 0 && step < 3 ? () => setStep((step - 1) as Step) : undefined}
+        onBack={step > 0 && step < 4 ? () => setStep((step - 1) as Step) : undefined}
         credits={demo ? undefined : credits.data}
         demo={demo}
       />
@@ -347,7 +402,22 @@ export function ShootFlow() {
 
         {step === 1 && (
           !ready ? (
-            <ModelSkeleton preview={preview} check={check} onRetry={restart} onRetryAnalysis={retryAnalysis} />
+            <CheckSkeleton preview={preview} check={check} onUploadAnother={restart} onRecheck={recheck} />
+          ) : (
+            <DetailsStep
+              preview={preview}
+              warnings={check.warnings}
+              details={details}
+              setDetails={setDetails}
+              confirmed={confirmed}
+              error={detailsError}
+            />
+          )
+        )}
+
+        {step === 2 && (
+          !ready ? (
+            <CheckSkeleton preview={preview} check={check} onUploadAnother={restart} onRecheck={recheck} />
           ) : (
             <>
               <Heading title="Who should wear it?" text="Pick a model and skin tone. Every model is generated fresh, never a real person." />
@@ -383,7 +453,7 @@ export function ShootFlow() {
           )
         )}
 
-        {step === 2 && (
+        {step === 3 && (
           <>
             <Heading title="Set the scene" text="Choose where it's shot, the light and the camera angle. Every option comes from the ShowPic library." />
             <Section title="Situation" action={<Segmented label="Scene type" options={SCENE_GROUPS} value={group} onChange={setGroup} />}>
@@ -420,7 +490,7 @@ export function ShootFlow() {
           </>
         )}
 
-        {step === 3 && (
+        {step === 4 && (
           <ResultStep
             starting={starting}
             startError={startError}
@@ -440,29 +510,40 @@ export function ShootFlow() {
       {step > 0 && (
         <BottomBar>
           <div className="flex min-w-0 flex-1 items-center gap-3">
-            {preview && !(demo && step === 3) && (
+            {preview && !(demo && step === 4) && (
               <span className="relative hidden h-12 w-12 shrink-0 overflow-hidden rounded-xl bg-[#F3F3F1] sm:block">
                 <Image src={preview} alt="" fill sizes="48px" className="object-contain" />
               </span>
             )}
             <div className="min-w-0">
-              <p className="truncate text-[14px] font-semibold">{step === 3 ? (demo ? "Sample photoshoot" : "Your photoshoot") : apparel?.name ?? "Your garment"}</p>
+              <p className="truncate text-[14px] font-semibold">{step === 4 ? (demo ? "Sample photoshoot" : "Your photoshoot") : apparel?.name ?? "Your garment"}</p>
               <p className="truncate text-[12.5px] text-[#8A8A86]">
-                {lowCredits && step === 2 ? (
+                {step === 1 && !confirmed ? (
+                  "Confirming details gives more accurate results"
+                ) : lowCredits && step === 3 ? (
                   <>Needs {cost} credits, you have {credits.data}. <Link href="/credits" className="font-semibold text-[var(--accent)] underline-offset-2 hover:underline">Get credits</Link></>
                 ) : summary || "Make your choices to continue"}
               </p>
             </div>
           </div>
-          {step === 1 && <button type="button" disabled={!canContinue} onClick={() => setStep(2)} className={solidBtn}>Continue <ArrowRight size={16} aria-hidden /></button>}
-          {step === 2 && (
+          {step === 1 && (
+            <>
+              <button type="button" disabled={!canContinue || savingDetails} onClick={() => setStep(2)} className={ghostBtn}>Skip</button>
+              <button type="button" disabled={!canContinue || savingDetails} onClick={saveDetails} className={solidBtn}>
+                {savingDetails && <Loader2 size={16} className="animate-spin" aria-hidden />}
+                {confirmed ? "Update details" : "Confirm details"}
+              </button>
+            </>
+          )}
+          {step === 2 && <button type="button" disabled={!canContinue} onClick={() => setStep(3)} className={solidBtn}>Continue <ArrowRight size={16} aria-hidden /></button>}
+          {step === 3 && (
             <button type="button" disabled={!canContinue} onClick={generate} className={solidBtn}>
               {demo ? "Show samples" : <>Generate<span className="hidden sm:inline"> · {cost} credit{cost > 1 ? "s" : ""}</span></>}
             </button>
           )}
-          {step === 3 && (
+          {step === 4 && (
             <>
-              <button type="button" onClick={() => setStep(2)} disabled={starting} className={cx(ghostBtn, "hidden sm:inline-flex")}>Change scene</button>
+              <button type="button" onClick={() => setStep(3)} disabled={starting} className={cx(ghostBtn, "hidden sm:inline-flex")}>Change scene</button>
               <button type="button" onClick={restart} className={solidBtn}><RotateCcw size={16} aria-hidden /> New shoot</button>
             </>
           )}
@@ -624,7 +705,7 @@ function UploadStep({ category, setCategory, dragging, setDragging, onPick, onFi
   );
 }
 
-function GarmentCard({ preview, warnings }: { preview: string | null; warnings: string[] }) {
+function GarmentCard({ preview, warnings, showOk }: { preview: string | null; warnings: string[]; showOk?: boolean }) {
   return (
     <aside className="lg:sticky lg:top-28 lg:self-start">
       <div className="relative aspect-[4/5] w-full max-w-[260px] overflow-hidden rounded-[22px] bg-[#F3F3F1]">
@@ -633,32 +714,53 @@ function GarmentCard({ preview, warnings }: { preview: string | null; warnings: 
           <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" /> Garment ready
         </span>
       </div>
-      {warnings.length > 0 && (
-        <p className="mt-3 max-w-[260px] text-[12.5px] text-[#8A8A86]">Heads up: {warnings.join(", ").replaceAll("_", " ")}</p>
+      {warnings.length > 0 ? (
+        <div className="mt-3 max-w-[260px] rounded-2xl bg-amber-50 px-3.5 py-3 text-[12.5px] text-amber-800">
+          <p className="font-semibold">Accepted, but accuracy may be lower:</p>
+          <ul className="mt-1 space-y-1">
+            {warnings.map((w) => <li key={w}>• {issueText(w)}</li>)}
+          </ul>
+        </div>
+      ) : (
+        showOk && <p className="mt-3 max-w-[260px] text-[12.5px] text-emerald-800">Resolution, focus and exposure look good.</p>
       )}
     </aside>
   );
 }
 
-/** Shown in place of the model screen while the upload and garment check run. */
-function ModelSkeleton({ preview, check, onRetry, onRetryAnalysis }: {
-  preview: string | null; check: ApparelCheck | null; onRetry: () => void; onRetryAnalysis: () => void;
+/** Shown in place of the details screen while the upload and garment check run, or when the check rejected it. */
+function CheckSkeleton({ preview, check, onUploadAnother, onRecheck }: {
+  preview: string | null; check: ApparelCheck | null; onUploadAnother: () => void; onRecheck: () => void;
 }) {
-  if (check?.status === "analysis_failed" || check?.status === "timed_out") {
-    const timedOut = check.status === "timed_out";
+  if (check?.status === "timed_out") {
+    // still running on the server: keep waiting on the same upload
     return (
       <>
-        <Heading
-          title={timedOut ? "This is taking longer than usual" : "Garment analysis couldn't finish"}
-          text={timedOut ? "We're still reading your garment. You can keep waiting or try another photo." : "Something went wrong on our side while reading your garment. Nothing was charged."}
-        />
+        <Heading title="This is taking longer than usual" text="We're still reading your garment. You can keep waiting or try another photo." />
         <Problem
-          text={timedOut ? "Still working on it." : "Try again, or upload another photo."}
+          text="Still working on it."
           action={
-            <span className="flex flex-wrap gap-2">
-              <button type="button" onClick={onRetryAnalysis} className={solidBtn}>{timedOut ? "Keep waiting" : "Try again"}</button>
-              <button type="button" onClick={onRetry} className={ghostBtn}>Upload another photo</button>
-            </span>
+            <>
+              <button type="button" onClick={onUploadAnother} className={ghostBtn}>Upload another photo</button>
+              <button type="button" onClick={onRecheck} className={solidBtn}>Keep waiting</button>
+            </>
+          }
+        />
+      </>
+    );
+  }
+  if (check?.status === "analysis_failed") {
+    // the check itself failed (AI service down or misconfigured, worker lost), not the photo: check the same upload again
+    return (
+      <>
+        <Heading title="Garment analysis couldn't finish" text="Something went wrong on our side while reading your garment. Your photo is fine and nothing was charged." />
+        <Problem
+          text={issueText("analysis_failed")}
+          action={
+            <>
+              <button type="button" onClick={onUploadAnother} className={ghostBtn}>Upload another photo</button>
+              <button type="button" onClick={onRecheck} className={solidBtn}>Try again</button>
+            </>
           }
         />
       </>
@@ -669,8 +771,13 @@ function ModelSkeleton({ preview, check, onRetry, onRetryAnalysis }: {
       <>
         <Heading title="Let's try another photo" text="We couldn't read this garment clearly enough to put it on a model." />
         <Problem
-          text={check.issues.length ? check.issues.join(", ").replaceAll("_", " ") : "The photo didn't pass our checks."}
-          action={<button type="button" onClick={onRetry} className={solidBtn}>Upload another photo</button>}
+          text={check.issues.length ? check.issues.map(issueText).join(" ") : "The photo didn't pass our checks."}
+          action={
+            <>
+              <button type="button" onClick={onRecheck} className={ghostBtn}>Check again</button>
+              <button type="button" onClick={onUploadAnother} className={solidBtn}>Upload another photo</button>
+            </>
+          }
         />
       </>
     );
@@ -689,18 +796,112 @@ function ModelSkeleton({ preview, check, onRetry, onRetryAnalysis }: {
             <Loader2 size={13} className="animate-spin" aria-hidden /> Reading your garment…
           </span>
         </div>
-        <div>
-          <div className="sk mb-4 h-5 w-20 rounded-md" />
-          <div className="grid max-w-[520px] grid-cols-2 gap-3 md:gap-4">
-            {[0, 1].map((i) => <div key={i} className="sk aspect-[4/5] rounded-[18px]" />)}
-          </div>
-          <div className="sk mb-4 mt-10 h-5 w-24 rounded-md" />
-          <div className="grid grid-cols-3 gap-3 sm:grid-cols-6">
-            {Array.from({ length: 6 }, (_, i) => <div key={i} className="sk aspect-[3/4] rounded-[18px]" />)}
-          </div>
+        <div className="max-w-[560px]">
+          {Array.from({ length: 4 }, (_, i) => (
+            <div key={i} className="mb-6">
+              <div className="sk mb-2 h-4 w-28 rounded-md" />
+              <div className="sk h-12 w-full rounded-2xl" />
+            </div>
+          ))}
         </div>
       </div>
     </div>
+  );
+}
+
+const fieldCls =
+  "min-h-[48px] w-full rounded-2xl bg-[#F5F5F3] px-4 text-[15px] text-[#0A0A0A] outline-none placeholder:text-[#A8A8A3] focus:ring-2 focus:ring-[#0A0A0A]";
+const labelCls = "mb-1.5 block text-[13px] font-semibold text-[#3A3A3A]";
+
+/** Optional: the brand confirms what the photos must get right. Saved with "Confirm details" in the bottom bar. */
+function DetailsStep({ preview, warnings, details, setDetails, confirmed, error }: {
+  preview: string | null; warnings: string[]; details: Details; setDetails: (d: Details) => void;
+  confirmed: boolean; error: string | null;
+}) {
+  const [draft, setDraft] = useState("");
+  const set = <K extends keyof Details>(key: K, value: Details[K]) => setDetails({ ...details, [key]: value });
+  const addMustKeep = () => {
+    const item = draft.trim();
+    if (item && !details.mustKeep.includes(item)) set("mustKeep", [...details.mustKeep, item]);
+    setDraft("");
+  };
+
+  return (
+    <>
+      <Heading title="Confirm the details" text="These become hard rules in every prompt and accuracy check. Be specific." />
+      <div className="grid gap-10 lg:grid-cols-[260px_minmax(0,1fr)] lg:gap-14">
+        <GarmentCard preview={preview} warnings={warnings} showOk />
+        <div className="max-w-[560px]">
+          <p className="mb-6 flex items-center gap-2 rounded-2xl bg-[#F3F3F1] px-4 py-3 text-[13.5px] text-[#3A3A3A]">
+            {confirmed && <Check size={15} strokeWidth={3} className="shrink-0 text-[var(--accent)]" aria-hidden />}
+            {confirmed ? "Details confirmed. You can still change them." : "Confirming details gives more accurate results. You can skip this step."}
+          </p>
+
+          <label htmlFor="d-colours" className={labelCls}>Colour names</label>
+          <input id="d-colours" className={fieldCls} placeholder="navy, white" value={details.colours}
+            onChange={(e) => set("colours", e.target.value)} />
+
+          <div className="mt-5 grid grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="d-material" className={labelCls}>Material</label>
+              <input id="d-material" className={fieldCls} placeholder="linen" value={details.material}
+                onChange={(e) => set("material", e.target.value)} />
+            </div>
+            <div>
+              <label htmlFor="d-pattern" className={labelCls}>Pattern</label>
+              <select id="d-pattern" className={fieldCls} value={details.pattern} onChange={(e) => set("pattern", e.target.value)}>
+                <option value="">—</option>
+                {PATTERNS.map((p) => <option key={p} value={p}>{p}</option>)}
+              </select>
+            </div>
+          </div>
+
+          <div className="mt-5">
+            <label htmlFor="d-must-keep" className={labelCls}>Must keep exactly</label>
+            {details.mustKeep.length > 0 && (
+              <ul className="mb-2 flex flex-wrap gap-2" aria-label="Must keep exactly">
+                {details.mustKeep.map((m) => (
+                  <li key={m}>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${m}`}
+                      onClick={() => set("mustKeep", details.mustKeep.filter((x) => x !== m))}
+                      className="inline-flex min-h-[36px] max-w-full items-center gap-1.5 break-words rounded-full bg-[#0A0A0A] px-3.5 text-left text-[13px] font-medium text-white hover:bg-[#8A2A14]"
+                    >
+                      {m} <X size={13} aria-hidden />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="flex gap-2">
+              <input
+                id="d-must-keep"
+                className={fieldCls}
+                placeholder="3 gold buttons, left-chest logo…"
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    addMustKeep();
+                  }
+                }}
+              />
+              <button type="button" onClick={addMustKeep} disabled={!draft.trim()} className={cx(ghostBtn, "bg-[#F3F3F1]")}>
+                <Plus size={16} aria-hidden /> Add
+              </button>
+            </div>
+          </div>
+
+          <label htmlFor="d-notes" className={cx(labelCls, "mt-5")}>Notes for the photographer</label>
+          <input id="d-notes" className={fieldCls} placeholder="Worn untucked" value={details.notes}
+            onChange={(e) => set("notes", e.target.value)} />
+
+          {error && <div className="mt-5"><Problem text={error} /></div>}
+        </div>
+      </div>
+    </>
   );
 }
 

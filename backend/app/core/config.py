@@ -1,7 +1,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -106,6 +106,32 @@ class Settings(BaseSettings):
     forensic_watermark: bool = True  # invisible id (output + workspace owner) for leak tracing
     display_max_side: int = 1600  # clean on-screen copy of a kept image; full resolution only via download
 
+    # Version of the "use my generated images to improve ShowPic's models" text shown in Settings. Raise it when the
+    # wording changes; workspaces.consent_policy_version records which text an owner agreed to.
+    ml_consent_policy_version: str = "2026-12-22"
+    # Dataset exports (exports.build_dataset writes, GET /v1/admin/datasets lists); relative to the working dir (/app)
+    dataset_dir: str = "datasets"
+    # MLflow tracking server (app.ml.tracking); empty = MLflow's own default (MLFLOW_TRACKING_URI or ./mlruns)
+    mlflow_tracking_uri: str = ""
+
+    # Phase 2 visual intelligence (app.vision, docs/phase2-visual-intelligence.md). Every flag defaults to off and the
+    # production path (GPT generation -> colour/palette QA -> preview) runs unchanged with all of them off. Model
+    # flags only allow a registered model to load; nothing in the paid path gates on their scores.
+    vision_openclip_enabled: bool = False
+    vision_siglip_enabled: bool = False
+    vision_dinov2_enabled: bool = False
+    vision_fashion_enabled: bool = False
+    vision_sam_enabled: bool = False
+    vision_grounding_dino_enabled: bool = False
+    vision_device: str = "cpu"  # cpu | cuda | mps; the registry falls back to cpu when the device is missing
+    vision_model_dir: str = ""  # weights cache (HF_HOME-style); empty = library default. Never downloaded in tests.
+    # Shadow fidelity: computes and stores per-component scores for each selected candidate; never changes status.
+    fidelity_v2_enabled: bool = False
+    retrieval_experiment_enabled: bool = False  # offline only; may never influence paid generation in Phase 2
+    # EXCLUSIVE V1 finishing (app.ai.aesthetic): writes a derived artifact next to the untouched raw candidate.
+    aesthetic_finishing_enabled: bool = False
+    aesthetic_max_garment_delta_e: float = 3.0  # CIEDE-style Lab distance the grade may move the garment's mean colour
+
     @property
     def cors_origin_list(self) -> list[str]:
         # Never a wildcard: the API sends credentials, and the web app is same-origin through /api anyway
@@ -116,9 +142,33 @@ class Settings(BaseSettings):
         return not self.openai_api_key
 
 
+class DatasetSettings(BaseSettings):
+    """Settings only the dataset exporter needs (app.scripts.export_dataset). Kept out of Settings on purpose: a
+    required field there would stop the API and the workers from starting wherever the salt is not configured.
+    No default: building this without DATASET_EXPORT_SALT raises a ValidationError naming the variable."""
+
+    # hide_input_in_errors: a validation error must never echo the salt into a log or terminal
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
+
+    # Salts the workspace hash and the split bucket. Changing it re-shuffles every split: a major dataset version.
+    dataset_export_salt: str = Field(min_length=16)
+
+    @field_validator("dataset_export_salt")
+    @classmethod
+    def _not_the_placeholder(cls, v: str) -> str:
+        if v.startswith("change-me"):  # the .env.example value is public: it would salt nothing
+            raise ValueError("DATASET_EXPORT_SALT is still the .env.example placeholder; set a random value")
+        return v
+
+
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+@lru_cache
+def get_dataset_settings() -> DatasetSettings:
+    return DatasetSettings()
 
 
 settings = get_settings()

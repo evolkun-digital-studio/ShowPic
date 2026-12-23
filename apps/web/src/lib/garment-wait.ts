@@ -18,7 +18,9 @@ export function classifyGarment(g: GarmentSnapshot): GarmentWaitResult | null {
   const warnings = g.warnings ?? [];
   if (g.status === "ready") return { status: "ready", issues, warnings };
   if (g.status === "rejected") {
-    return { status: issues.includes("analysis_failed") ? "analysis_failed" : "rejected", issues, warnings };
+    // "analysis_unavailable": the same condition as stored by feat/ui builds before the lifecycle was unified
+    const couldNotFinish = issues.includes("analysis_failed") || issues.includes("analysis_unavailable");
+    return { status: couldNotFinish ? "analysis_failed" : "rejected", issues, warnings };
   }
   return null; // still uploaded/analysing
 }

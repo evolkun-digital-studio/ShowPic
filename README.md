@@ -163,6 +163,30 @@ S3_ENDPOINT_INTERNAL=http://localhost:9000 S3_ENDPOINT_PUBLIC=http://localhost:9
 S3_ACCESS_KEY=minioadmin S3_SECRET_KEY=minioadmin pytest
 ```
 
+### Running tests safely
+
+The test session **drops and recreates the `public` schema** of the database it runs against. `tests/conftest.py`
+refuses to start (exit code 2, "Refusing to run tests against a non-test database: ...") unless both `DATABASE_URL`
+and `SYNC_DATABASE_URL` name a database whose name ends in `_test`. Inside the Compose network the services' own
+environment points at the dev database `studio`, so never run plain `docker compose exec api pytest`. Override every
+connection instead (Redis databases 5/6 and the `studio-test` bucket keep test data away from the dev stack too):
+
+```bash
+docker compose up -d db redis minio
+docker compose exec db createdb -U studio studio_test      # once
+docker compose run --rm --no-deps --user root -v ./backend:/app \
+  -e DATABASE_URL=postgresql+asyncpg://studio:studio@db:5432/studio_test \
+  -e SYNC_DATABASE_URL=postgresql+psycopg://studio:studio@db:5432/studio_test \
+  -e REDIS_URL=redis://redis:6379/5 -e BROKER_URL=redis://redis:6379/6 \
+  -e S3_ENDPOINT_INTERNAL=http://minio:9000 -e S3_ENDPOINT_PUBLIC=http://minio:9000 \
+  -e S3_BUCKET=studio-test -e S3_ACCESS_KEY=minioadmin -e S3_SECRET_KEY=minioadmin \
+  -e OPENAI_API_KEY= -e ENVIRONMENT=test \
+  api sh -c "pip install -q -r requirements-dev.txt && pytest -p no:cacheprovider"
+```
+
+`--user root` is only so pip can add the dev requirements to the image's virtualenv inside this throwaway container;
+`-v ./backend:/app` runs the tests and migrations from your working copy.
+
 Covered: ledger maths, insufficient credits, concurrent holds, full shoot flow (upload → analyse → confirm → shoot →
 keep → redo → finish), idempotent replays, workspace isolation, rejected inputs, QA catching a colour error,
 and the sweeper refunding a crashed shoot.

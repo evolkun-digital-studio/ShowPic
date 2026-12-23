@@ -10,3 +10,12 @@ __pycache__/
 apps/web/tsconfig.tsbuildinfo
 apps/web/.next-dev/
 .env*.local
+
+# local database backups (pg_dump), never committed
+/backups/
+
+# macOS Finder metadata
+.DS_Store
+
+# dataset exports (SHOWPIC_DATASET_V1.md), never committed
+/datasets/

@@ -131,7 +131,7 @@ def evaluate(manifest: Path, split: str, *, verify_images: bool = True) -> dict:
         for failure in record["failure_types"]:
             slices[f"failure:{failure}"].append(record)
     return {
-        "benchmark_version": "garment-fidelity-benchmark-v1", "qa_version": "colour-palette-v1",
+        "benchmark_version": selected[0].benchmark_version, "qa_version": "colour-palette-v1",
         "split": split, "manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest(),
         "versions": version_info(),
         "settings": {"pass_threshold": settings.qa_pass_threshold,
@@ -142,6 +142,187 @@ def evaluate(manifest: Path, split: str, *, verify_images: bool = True) -> dict:
         "slices": {k: metrics(v) for k, v in sorted(slices.items())},
         "predictions": records,
     }
+
+
+def _peak_rss_mb() -> float:
+    import resource
+
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return round(peak / (1024 * 1024) if sys.platform == "darwin" else peak / 1024, 1)
+
+
+def signal_rows(manifest: Path, splits: tuple[str, ...], names: list[str], *, registry=None) -> list[dict]:
+    """Component scores for every pair in `splits`. Sources are prepared once per image hash (cached features)."""
+    from app.ai import imaging
+    from app.ai.fidelity import signals
+    from app.ai.fidelity.benchmark import intent_rate, mean_rating
+
+    if registry is None:
+        from app.vision import registry
+    pairs = [p for p in load_pairs(manifest, require_splits=True) if p.split in splits]
+    if not pairs:
+        raise ValueError(f"No pairs in splits {splits}")
+    sources, rows = {}, []
+    for pair in pairs:
+        if pair.source.sha256 not in sources:
+            _, src_img = imaging.reencode((manifest.parent / pair.source.path).read_bytes())
+            sources[pair.source.sha256] = (
+                signals.prepare_source(src_img),
+                ({"colours": imaging.dominant_colours(src_img, k=3)}, imaging.ab_signature(src_img)),
+            )
+        src_view, source_qa = sources[pair.source.sha256]
+        gen_img = imaging.load((manifest.parent / pair.generated.path).read_bytes())
+        prep_started = time.perf_counter()
+        gen_view = signals.prepare_generated(gen_img, pair.category)
+        prep_ms = round((time.perf_counter() - prep_started) * 1000, 1)
+        ctx = {"registry": registry, "source_qa": source_qa, "preset_kind": pair.preset_kind,
+               "category": pair.category}
+        components, latency, errors = signals.run_signals(names, src_view, gen_view, ctx)
+        rows.append({
+            "pair_id": pair.pair_id, "garment_id": pair.garment_id, "split": pair.split,
+            "acceptable": pair.acceptable, "severity": pair.severity, "category": pair.category,
+            "material": pair.material, "attributes": pair.attributes, "failure_types": pair.failure_types,
+            "sampling_group": pair.sampling_group,
+            "overall_identity": mean_rating(pair, "overall_identity") if pair.ratings else None,
+            "keep_rate": intent_rate(pair, "keep_intent"),
+            "ratings": [(r.rater_id, r.overall_identity) for r in pair.ratings or []],
+            "components": components, "latency_ms": {"segmentation_prep": prep_ms, **latency}, "errors": errors,
+            "mask_source": gen_view.mask_source,
+        })
+    return rows
+
+
+def component_metrics(rows: list[dict], fit_rows: list[dict], name: str, baseline: str | None) -> dict:
+    import numpy as np
+
+    from app.ai.fidelity import metrics as fm
+
+    usable = [r for r in rows if r["components"].get(name) is not None]
+    if len(usable) < 2:
+        return {"pairs": len(usable), "error": "not enough scored pairs"}
+    scores = [r["components"][name] for r in usable]
+    good = [r["acceptable"] for r in usable]
+    clusters = [r["garment_id"] for r in usable]
+    rated = [r for r in usable if r["overall_identity"] is not None]
+    bad_arr = ~np.asarray(good)
+    neg = -np.asarray(scores)
+    out = {
+        "pairs": len(usable), "missing": len(rows) - len(usable),
+        **fm.detection(scores, good),
+        "auroc_unacceptable_ci95": fm.cluster_bootstrap(lambda idx: fm.auroc(neg[idx], bad_arr[idx]), clusters),
+        "spearman_identity": fm.spearman([r["components"][name] for r in rated],
+                                         [r["overall_identity"] for r in rated]),
+        "kendall_identity": fm.kendall_tau_b([r["components"][name] for r in rated],
+                                             [r["overall_identity"] for r in rated]),
+    }
+    fit_usable = [r for r in fit_rows if r["components"].get(name) is not None]
+    threshold = fm.threshold_for_max_severe_fa([r["components"][name] for r in fit_usable],
+                                               [r["severity"] for r in fit_usable]) if fit_usable else None
+    if threshold is not None:  # chosen on the fit split, reported on the evaluation split
+        out["operating_point"] = fm.operating_point(scores, good, [r["severity"] for r in usable], threshold)
+    if baseline and name != baseline:
+        both = [r for r in usable if r["components"].get(baseline) is not None]
+        if both:
+            out["vs_baseline"] = fm.paired_auroc_delta(
+                [r["components"][baseline] for r in both], [r["components"][name] for r in both],
+                [r["acceptable"] for r in both], [r["garment_id"] for r in both])
+    return out
+
+
+def combination_metrics(rows: list[dict], fit_rows: list[dict], features: tuple[str, ...]) -> dict:
+    import numpy as np
+
+    from app.ai.fidelity import metrics as fm
+
+    def complete(rs):
+        return [r for r in rs if all(r["components"].get(f) is not None for f in features)]
+
+    train, test = complete(fit_rows), complete(rows)
+    if len(train) < 20 or len({r["acceptable"] for r in train}) < 2 or len(test) < 2:
+        return {"error": "not enough complete pairs to fit", "train": len(train), "test": len(test)}
+    X = np.array([[r["components"][f] for f in features] for r in train])
+    model = fm.fit_logistic(X, np.array([r["acceptable"] for r in train], float))
+    prob = fm.predict_logistic(model, np.array([[r["components"][f] for f in features] for r in test]))
+    for r, p in zip(test, prob, strict=True):
+        r["components"]["_combined"] = float(p)
+    out = component_metrics(test, [], "_combined", "qa_score")
+    for r in test:
+        r["components"].pop("_combined")
+    out.update({"features": list(features), "model": model, "train_pairs": len(train),
+                "ece": fm.expected_calibration_error(prob, [r["acceptable"] for r in test])})
+    return out
+
+
+def evaluate_signals(manifest: Path, names: list[str], split: str, fit_split: str = "development") -> dict:
+    import statistics as st
+
+    from app.ai.fidelity import metrics as fm
+    from app.ai.fidelity import signals
+    from app.vision import registry
+
+    unknown = set(names) - set(signals.SIGNALS)
+    if unknown:
+        raise ValueError(f"Unknown signals {sorted(unknown)}; known: {sorted(signals.SIGNALS)}")
+    if split == fit_split:
+        raise ValueError("Evaluation split must differ from the split used to fit thresholds/combinations")
+    rows = signal_rows(manifest, (fit_split, split), names)
+    fit_rows = [r for r in rows if r["split"] == fit_split]
+    eval_rows = [r for r in rows if r["split"] == split]
+    component_names = sorted({k for r in eval_rows for k in r["components"]})
+    baseline = "qa_score" if "current_qa" in names else None
+    latency = {}
+    for name in ["segmentation_prep", *names]:
+        values = [r["latency_ms"][name] for r in eval_rows if name in r["latency_ms"]]
+        if values:
+            latency[name] = {"p50_ms": st.median(values), "p95_ms": percentile(values, 0.95)}
+    available = set(next(iter(eval_rows))["components"]) if eval_rows else set()
+    return {
+        "benchmark_version": load_pairs(manifest, require_splits=True, verify_images=False)[0].benchmark_version,
+        "manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest(),
+        "split": split, "fit_split": fit_split, "signals": names,
+        "crop_version": signals.CROP_VERSION, "texture_version": signals.TEXTURE_VERSION,
+        "local_version": signals.LOCAL_VERSION,
+        "pairs": len(eval_rows), "fit_pairs": len(fit_rows),
+        "rater_agreement_spearman": fm.rater_agreement([r["ratings"] for r in eval_rows]),
+        "components": {c: component_metrics(eval_rows, fit_rows, c, baseline) for c in component_names
+                       if c != "mask_coverage"},
+        "combinations": {k: combination_metrics(eval_rows, fit_rows, v)
+                         for k, v in signals.COMBINATIONS.items() if set(v) <= available},
+        "latency": latency, "peak_rss_mb": _peak_rss_mb(), "models": registry.status(),
+        "errors": {n: sum(n in r["errors"] for r in eval_rows) for n in names},
+        "versions": version_info(),
+        "predictions": [{k: v for k, v in r.items() if k != "ratings"} for r in eval_rows],
+    }
+
+
+def log_signals_to_mlflow(report: dict, experiment: str) -> str:
+    import mlflow
+
+    from app.ml.tracking import start_benchmark_run
+
+    params = {"signals": ",".join(report["signals"]), "fit_split": report["fit_split"],
+              "crop_version": report["crop_version"], "pairs": report["pairs"]}
+    for model in report["models"]:
+        if model.get("metadata"):
+            params[f"model.{model['key']}"] = f"{model['metadata']['model_id']}@{model['metadata']['revision']}"
+            params[f"prep.{model['key']}"] = model["metadata"]["preprocessing_version"]
+    with start_benchmark_run(experiment, "+".join(report["signals"]), benchmark_version=report["benchmark_version"],
+                             manifest_sha256=report["manifest_sha256"], split=report["split"],
+                             params=params) as run:
+        flat = {"peak_rss_mb": report["peak_rss_mb"]}
+        for name, m in {**report["components"], **{f"combo.{k}": v for k, v in report["combinations"].items()}}.items():
+            for key in ("auroc_unacceptable", "auprc_unacceptable", "spearman_identity", "kendall_identity", "ece"):
+                if m.get(key) is not None:
+                    flat[f"{name}.{key}"] = m[key]
+            if m.get("operating_point"):
+                flat[f"{name}.severe_false_accepts"] = m["operating_point"]["severe_false_accepts"]
+                flat[f"{name}.false_rejects"] = m["operating_point"]["false_rejects"]
+        for name, lat in report["latency"].items():
+            flat[f"latency.{name}.p50_ms"] = lat["p50_ms"]
+            flat[f"latency.{name}.p95_ms"] = lat["p95_ms"]
+        mlflow.log_metrics({k.replace("+", "_"): float(v) for k, v in flat.items()})
+        mlflow.log_dict({k: v for k, v in report.items() if k != "predictions"}, "signals_report.json")
+        return run.info.run_id
 
 
 def report_markdown(report: dict) -> str:
@@ -178,6 +359,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("schema", help="Print the benchmark's JSON Schema")
+    sig = commands.add_parser("signals", help="Score Phase 2 signals on a split (fit thresholds on development)")
+    sig.add_argument("--manifest", required=True, type=Path)
+    sig.add_argument("--signals", required=True,
+                     help="comma list, e.g. current_qa,texture,openclip,siglip2,dinov2,dinov2reg,fashion")
+    sig.add_argument("--split", choices=SPLITS, default="validation")
+    sig.add_argument("--output-dir", required=True, type=Path)
+    sig.add_argument("--mlflow-experiment", help="log to MLflow, e.g. fidelity/dinov2-v1")
     for command in ("validate", "split", "evaluate"):
         sub = commands.add_parser(command)
         sub.add_argument("--manifest", required=True, type=Path)
@@ -190,6 +378,18 @@ def main() -> None:
     args = parser.parse_args()
     if args.command == "schema":
         print(json.dumps(Pair.model_json_schema(), indent=2))
+        return
+    if args.command == "signals":
+        if args.output_dir.exists():
+            raise FileExistsError(f"Refusing to overwrite {args.output_dir}")
+        report = evaluate_signals(args.manifest, [n.strip() for n in args.signals.split(",") if n.strip()],
+                                  args.split)
+        args.output_dir.mkdir(parents=True)
+        if args.mlflow_experiment:
+            report["mlflow_run_id"] = log_signals_to_mlflow(report, args.mlflow_experiment)
+        (args.output_dir / "signals.json").write_text(json.dumps(report, indent=2, default=str) + "\n",
+                                                      encoding="utf-8")
+        print(f"Wrote {args.output_dir / 'signals.json'}")
         return
     pairs = load_pairs(args.manifest, require_splits=args.command != "split")
     if args.command == "validate":
