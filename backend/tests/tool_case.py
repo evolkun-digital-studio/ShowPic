@@ -46,7 +46,7 @@ async def check_tool(client, name, params):
     with sync_session() as db:
         row = db.get(Output, uuid.UUID(out["id"]))
         if not tool.local:
-            for rule in [prompts.FIDELITY_RULES, prompts.REALISM_RULES, "PRESERVE: " + tool.preserve]:
+            for rule in [prompts.FIDELITY_RULES, prompts.ANATOMY_RULES, "PRESERVE: " + tool.preserve]:
                 assert rule in row.prompt
         else:
             assert row.provider == "local" and not row.cost_usd

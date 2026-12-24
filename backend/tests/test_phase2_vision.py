@@ -345,6 +345,10 @@ def _rated_pair(tmp_path, pair_id, garment_id, split, acceptable=True, colour=(4
                                        "silhouette")},
         "failure_types": [] if acceptable else ["COLOUR_CHANGED"], "ratings": [rating], "material": "denim",
     }
+    row["lineage"] = {"workspace_ref": "ws000000", "garment_ref": f"{garment_id:0>8}", "shoot_ref": "shoot000",
+                      "output_ref": f"out-{pair_id:0>8}", "attempt_ref": f"att-{pair_id:0>8}", "attempt_number": 1,
+                      "source_sha256": row["source"]["sha256"], "provider": "mock", "provider_model": "mock-1",
+                      "selected": True, "outcome": "kept"}
     row.update(kw)
     return row
 
@@ -418,7 +422,7 @@ def test_signal_evaluation_end_to_end_with_fake_models(tmp_path, monkeypatch):
     assert "vs_baseline" in report["components"]["openclip"] and "operating_point" in report["components"]["qa_score"]
     assert set(report["latency"]) >= {"segmentation_prep", "current_qa", "openclip", "dinov2", "siglip2"}
     assert set(report["memory_mb"]) == {"current_qa", "openclip", "dinov2", "siglip2"}
-    assert "colour+dinov2+openclip" in report["combinations"]
+    assert "qa+dinov2+openclip" in report["combinations"]
     assert all(set(row["decisions"]) >= {"qa_score", "openclip", "siglip2", "dinov2_global"}
                for row in report["predictions"])
     assert report["decisions"]["qa_score"]["scored_pairs"] == 12

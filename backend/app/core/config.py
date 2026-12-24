@@ -43,11 +43,24 @@ class Settings(BaseSettings):
     image_model_final: str = "gpt-image-2.6-sunburst"
     image_model_preview: str = "gpt-image-2.6-flare"
     image_size: str = "1024x1536"
-    image_quality: str = "high"
+    image_quality: str = "high"  # the "final" route (every preset today)
+    image_quality_preview: str = "medium"  # the "preview" route (no preset routes there yet: image_model_preview)
+    image_quality_batch: str = "high"  # final route, shoots with priority batch / exports
     provider_timeout_seconds: int = 300
     # Scenario shoot: folder of model reference photos (relative to backend/) and the model that tags them
     model_library_dir: str = "assets/models"
     vision_model: str = "gpt-4.1-mini"
+    # What is sent to the provider (images.edit). The defaults are exactly what was sent before 2026-12-23: PNG at up
+    # to 2048 px and up to 3 brand-model photos. Smaller / JPEG references are a candidate, not a default: change them
+    # only with measured latency and QA-score numbers side by side (output_attempts.timings records input_bytes).
+    # PNG at or below the cap is sent byte-for-byte as before.
+    provider_product_max_side: int = Field(2048, ge=512, le=2048)
+    provider_input_max_side: int = Field(2048, ge=512, le=2048)  # brand-model photos and the style reference
+    provider_reference_format: Literal["png", "jpeg", "webp"] = "png"  # the product photo is always PNG
+    max_brand_model_refs: int = Field(3, ge=1, le=3)
+    # Partial images streamed while the provider renders (images.edit stream=True, 0-3; 0 = no streaming). Each
+    # costs ~100 extra output tokens; the final image is unchanged. Off until one real call has been verified.
+    provider_partial_images: int = Field(0, ge=0, le=3)
 
     # Fixed workspace that owns the curated house models (created by migration 0005). Its uploads live under
     # ws/<this id>/... like any workspace, so storage keys and the brand_models FK stay valid.
@@ -58,6 +71,9 @@ class Settings(BaseSettings):
     enhancer: Literal["local", "ai"] = "local"
     remove_bg_credits: int = Field(1, ge=0, le=1)
     max_images_per_shoot: int = 8
+    # Concurrency is the generation worker pool + max_*_inflight_generations (Phase 1), not an in-task pool.
+    # reference-match measured 2026-12-23: one cloth segmentation peaks at ~1.2 GB extra RAM and 4 at once were
+    # OOM-killed on a 5.7 GB Docker VM, hence qa_segmentation_concurrency (per worker process) below.
     shoot_parallel_images: int = 1  # deprecated compatibility knob; queue worker concurrency is the only outer bound
     # Hard guards. Production should set generation worker concurrency and this rate to provider quota headroom.
     provider_task_rate_limit: str = "30/m"
@@ -91,6 +107,14 @@ class Settings(BaseSettings):
 
     qa_pass_threshold: float = 0.80
     qa_review_threshold: float = 0.65
+    # A second provider call is made only when the first image scores below this (it still needs review below
+    # qa_pass_threshold). Equal to the review threshold: a 0.78 against a 0.80 bar is not worth a second call.
+    qa_retry_threshold: float = 0.65
+    # Cloth segmentations (imaging.output_Apparel_mask) run at the same time per process. Each peaks at ~1.2 GB.
+    qa_segmentation_concurrency: int = Field(1, ge=1)
+    # Weight of qa.style_match (photography vs the style reference) in the QA score. 0 = only reported in qa_details
+    # (style_match) and per attempt (tries); raise it once real values have been reviewed.
+    qa_style_weight: float = Field(0.0, ge=0.0, le=1.0)
 
     heartbeat_timeout_minutes: int = 10
 

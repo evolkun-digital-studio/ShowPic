@@ -10,11 +10,12 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from functools import lru_cache
 
 from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 
-from app.ai import fingerprint, imaging, prompts, qa, style_library
+from app.ai import fingerprint, imaging, prompts, protection, qa, style_library
 from app.ai.providers.base import GenerationRequest, PermanentProviderError, ProviderError
 from app.ai.router import route
 from app.core import storage
@@ -200,7 +201,8 @@ def emit_output(output_id: uuid.UUID, **extra) -> None:
             },
             **extra,
         }
-    publish_shoot_event(event["shoot_id"], event)
+    shoot_id = event.pop("shoot_id")
+    emit(shoot_id, **event)  # one choke point for every shoot event (SSE + tests watch emit)
 
 
 # ---------------------------------------------------------------- Apparel analysis
@@ -369,17 +371,22 @@ def _finish_attempt(attempt_id: uuid.UUID, *, result=None, error=None, report=No
         attempt.timings = timings or attempt.timings
 
 
-def _generate_with_fallback(shoot: Shoot, req: GenerationRequest, context: dict | None = None):
-    """Try each configured provider. Each real call gets a durable lineage row before network I/O."""
+def _generate_with_fallback(shoot: Shoot, req: GenerationRequest, context: dict | None = None, on_partial=None):
+    """Try each (provider, model) on the route; temporary errors move to the next, the last one is raised. Each real
+    call gets a durable lineage row before network I/O. The preview route uses settings.image_quality_preview.
+    With on_partial and req.partial_images > 0 the provider streams partial frames to it."""
     last_exc: Exception | None = None
-    for provider, model in route(shoot.preset_snapshot.get("model_route", "final")):
+    route_name = shoot.preset_snapshot.get("model_route") or "final"
+    if route_name == "preview":
+        req.quality = settings.image_quality_preview
+    for provider, model in route(route_name):
         req.model = model
         attempt_id = None
         timings = dict((context or {}).get("timings") or {})
         if context:
             provider_settings = {"size": req.size, "quality": req.quality, "n": 1}
-            if getattr(provider, "supports_seed", False):
-                provider_settings["seed"] = req.seed
+            if getattr(provider, "supports_seed", False):  # only a provider that really takes a seed gets one
+                provider_settings["seed"] = req.nonce
             attempt_id = _start_attempt(
                 shoot,
                 context["output"],
@@ -395,8 +402,10 @@ def _generate_with_fallback(shoot: Shoot, req: GenerationRequest, context: dict 
             )
         started = time.perf_counter()
         try:
-            result = provider.generate(req)
+            result = provider.generate_stream(req, on_partial) if on_partial else provider.generate(req)
             timings["provider_generation_ms"] = int((time.perf_counter() - started) * 1000)
+            if getattr(result, "first_partial_ms", None) is not None:
+                timings["provider_first_partial_ms"] = result.first_partial_ms
             with sync_session() as db:
                 _record_call(db, shoot, "generate", provider.name, model, result)
             if attempt_id:
@@ -468,7 +477,20 @@ def _reencoded(data: bytes) -> bytes:
 
 
 MAX_INPUT_IMAGES = 8  # product + brand model photos + style reference sent to the provider
-MAX_BRAND_MODEL_REFS = 3
+MAX_BRAND_MODEL_REFS = 3  # upper bound; settings.max_brand_model_refs picks how many are sent
+
+
+@lru_cache(maxsize=16)
+def sent_image(data: bytes, max_side: int, fmt: str) -> tuple[bytes, str]:
+    """imaging.provider_image, cached per process so one shoot converts each input once. Bounded small: with the
+    default settings (PNG, 2048) the bytes pass through unchanged. Garment/brand-model bytes themselves come from
+    the ETag-validated artifacts.object_bytes cache (Phase 1), not from here."""
+    return imaging.provider_image(data, max_side, fmt)
+
+
+def quality_for(shoot: Shoot) -> str:
+    """Final-route quality per priority (realtime: IMAGE_QUALITY, batch / exports: IMAGE_QUALITY_BATCH)."""
+    return settings.image_quality if shoot.priority == "realtime" else settings.image_quality_batch
 
 
 def style_seed(shoot_id: uuid.UUID, position: int) -> int:
@@ -476,8 +498,12 @@ def style_seed(shoot_id: uuid.UUID, position: int) -> int:
     return shoot_id.int % 2**31 + position
 
 
-def choose_style(shoot: Shoot, output: Output, preset: dict, garment_meta: dict | None) -> dict | None:
-    """The library entry for this image. A redo reuses the entry stored in the output's generation_meta."""
+def choose_style(
+    shoot: Shoot, output: Output, preset: dict, garment_meta: dict | None, gender: str | None = None
+) -> dict | None:
+    """The library entry for this image. A redo reuses the entry stored in the output's generation_meta.
+    gender (the resolved look's) only biases a free pick: a reference whose subject already matches needs no
+    pose adaptation. An entry the customer chose, or one a redo inherits, is used whatever its subject."""
     entry = style_library.get_entry((output.generation_meta or {}).get("style_reference"))
     if entry:
         return entry
@@ -485,8 +511,35 @@ def choose_style(shoot: Shoot, output: Output, preset: dict, garment_meta: dict 
     if chosen == "none":  # the customer picked a plain preset scene (e.g. white studio): no library photo
         return None
     return style_library.get_entry(chosen) or style_library.pick_reference(
-        preset, garment_meta, style_seed(shoot.id, output.position)
+        preset, garment_meta, style_seed(shoot.id, output.position), gender=gender
     )
+
+
+def provider_inputs(brand_model_pngs: list[bytes], style_entry: dict | None):
+    """Fixed order after the product: brand model photos, then the style library photo, capped so the product
+    plus these is at most MAX_INPUT_IMAGES. Returns (pngs, labels incl. PRODUCT)."""
+    labels = [prompts.PRODUCT]
+    pngs: list[bytes] = []
+    for png in brand_model_pngs[: min(settings.max_brand_model_refs, MAX_BRAND_MODEL_REFS, MAX_INPUT_IMAGES - 2)]:
+        pngs.append(png)
+        labels.append(prompts.BRAND_MODEL)
+    if style_entry and len(labels) < MAX_INPUT_IMAGES:
+        pngs.append(style_library.library_png(style_entry))
+        labels.append(prompts.STYLE_REFERENCE)
+    return pngs, labels
+
+
+def image_size(png: bytes) -> list[int] | None:
+    """[width, height] from the image header (no full decode); None if unreadable."""
+    import io
+
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(png)) as im:
+            return list(im.size)
+    except Exception:
+        return None
 
 
 def record_attempt(db: Session, output_id: uuid.UUID, *, redo_count: int, redo_reasons: list, **fields) -> None:
@@ -507,6 +560,12 @@ def record_attempt(db: Session, output_id: uuid.UUID, *, redo_count: int, redo_r
     db.add(OutputAttempt(output_id=output_id, attempt_no=last_no + 1, outcome="current", **fields))
 
 
+def _timed_fingerprint(data: bytes) -> tuple[str | None, int | None, int]:
+    started = time.perf_counter()
+    sha, phash = _fingerprint(data)
+    return sha, phash, int((time.perf_counter() - started) * 1000)
+
+
 def _fingerprint(data: bytes) -> tuple[str | None, int | None]:
     """Dataset dedup hashes. A failure never fails the image (scripts/backfill_image_hashes fills NULLs later)."""
     try:
@@ -516,24 +575,14 @@ def _fingerprint(data: bytes) -> tuple[str | None, int | None]:
         return None, None
 
 
-def provider_inputs(brand_model_pngs: list[bytes], style_entry: dict | None):
-    """Fixed order after the product: brand model photos, then the style library photo, capped so the product
-    plus these is at most MAX_INPUT_IMAGES. Returns (pngs, labels incl. PRODUCT)."""
-    labels = [prompts.PRODUCT]
-    pngs: list[bytes] = []
-    for png in brand_model_pngs[: min(MAX_BRAND_MODEL_REFS, MAX_INPUT_IMAGES - 2)]:
-        pngs.append(png)
-        labels.append(prompts.BRAND_MODEL)
-    if style_entry and len(labels) < MAX_INPUT_IMAGES:
-        pngs.append(style_library.library_png(style_entry))
-        labels.append(prompts.STYLE_REFERENCE)
-    return pngs, labels
-
-
 def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=None, request=None) -> str:
-    """Generate and QA one leased output. Final state is committed only by the current lease owner."""
+    """Generate and QA one leased output; retry once (new nonce) only if it scores below QA_RETRY_THRESHOLD.
+    Final state is committed only by the current lease owner. Redo goes through here too, so it reuses the shoot's
+    mode and the same style library entry."""
     task_started = datetime.now(UTC)
     style_entry = None
+    style_png = None  # the STYLE REFERENCE bytes sent, for qa.style_match
+    style_pose_mode = None  # "exact" / "adapted" once a library photo is used (prompts.pose_mode)
     resolved_look = None  # photoshoots: the look used for this image (dataset bias report)
     telemetry = Timings(shoot_id=shoot_id, output_id=output_id, attempt_id=None, garment_id=None)
     telemetry.set("garment_analysis_ms", 0)  # reusable artifact work is outside the per-output critical path
@@ -585,7 +634,8 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=No
             engine.style = None
             if not engine.local and engine.wants_style(params):
                 style_entry = choose_style(shoot, output, {}, None)
-                engine.refs.append(style_library.library_png(style_entry))
+                style_png = style_library.library_png(style_entry)
+                engine.refs.append(style_png)
                 engine.style = {
                     "guide": style_library.style_guide(),
                     "entry": style_entry,
@@ -593,19 +643,47 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=No
                 }
             image_labels, refs_used = ["source"], shoot.source_keys[1:]
             prompt = engine.prompt(shoot, params) if not engine.local else engine.name
+            input_sizes = [image_size(engine.png), *(image_size(r) for r in engine.refs)]
+            input_bytes = len(engine.png) + sum(len(r) for r in engine.refs)
+            input_prep_ms = None  # tools fetch their inputs in the block above, mixed with other work
+            previous_preview = output.preview_key
+            style_strength = None
         else:
             apparel = db.get(Apparel, shoot.Apparel_id)
             bm = db.get(BrandModel, shoot.brand_model_id) if shoot.brand_model_id else None
+            prep_started = time.perf_counter()
             with telemetry.stage("storage_read_ms"):
                 Apparel_png = artifacts.object_bytes(apparel.clean_key)
                 bm_pngs = [
                     artifacts.object_bytes(k, transform_version=artifacts.BRAND_REF_VERSION, transform=_normalised_png)
-                    for k in (bm.reference_keys if bm else [])[:MAX_BRAND_MODEL_REFS]
+                    for k in (bm.reference_keys if bm else [])[
+                        : min(settings.max_brand_model_refs, MAX_BRAND_MODEL_REFS)
+                    ]
                 ]
+            previous_preview = output.preview_key  # restored if a streamed partial replaced it and the try fails
+            # Every on-model shoot is styled from one library photo; flat lays have no model, so none
             if shoot.preset_snapshot.get("kind") != "flatlay":
-                style_entry = choose_style(shoot, output, shoot.preset_snapshot, apparel.Apparel_json)
+                # a brand model's own photos set the person, so their gender never steers the pick
+                look_gender = None if bm else prompts.resolve_look(shoot.look, output.position)["gender"]
+                style_entry = choose_style(
+                    shoot, output, shoot.preset_snapshot, apparel.Apparel_json, gender=look_gender
+                )
+                if style_entry:
+                    style_pose_mode = prompts.pose_mode(style_entry, look_gender)
             refs, image_labels = provider_inputs(bm_pngs, style_entry)
+            style_png = refs[image_labels.index(prompts.STYLE_REFERENCE) - 1] if style_entry else None  # for QA
+            # What is actually sent: product PNG and references at the configured sizes / format
+            sent_product, _ = sent_image(Apparel_png, settings.provider_product_max_side, "png")
+            sent_refs = [
+                sent_image(r, settings.provider_input_max_side, settings.provider_reference_format) for r in refs
+            ]
+            input_sizes = [image_size(sent_product), *(image_size(b) for b, _ in sent_refs)]
+            input_bytes = len(sent_product) + sum(len(b) for b, _ in sent_refs)
+            input_prep_ms = int((time.perf_counter() - prep_started) * 1000)
+            # Shoots made in the removed reference mode regenerate as realistic (their photos are no longer sent)
             mode = "custom" if shoot.prompt_mode == "custom" else "realistic"
+            # missing (shoots made before style_strength) = loose: exactly the prompt those shoots had
+            style_strength = prompts.style_strength_of(shoot.params)
             with telemetry.stage("prompt_build_ms"):
                 prompt = prompts.build_prompt(
                     shoot.preset_snapshot,
@@ -617,10 +695,24 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=No
                     look=shoot.look,
                     image_labels=image_labels,
                     style={"guide": style_library.style_guide(), "entry": style_entry} if style_entry else None,
+                    style_strength=style_strength,
                 )
-                direction = prompts.direction_lines(shoot.params.get("camera"), shoot.params.get("light"))
+                direction = prompts.direction_lines_for(
+                    prompts.effective_style_strength(style_strength, mode),
+                    shoot.params.get("camera"),
+                    shoot.params.get("light"),
+                    styled=style_entry is not None,
+                )
                 if direction:
                     prompt += "\n" + "\n".join(direction)
+                # Realism rules describe a person (skin, face, hands): never for flat lays, which have no model and
+                # could grow one from them ("Keep realism rules out of flat lays"). On-model prompts get them.
+                if shoot.preset_snapshot.get("kind") != "flatlay":
+                    if style_strength == "loose":
+                        if prompts.LEGACY_REALISM_RULES not in prompt:
+                            prompt += "\n" + prompts.LEGACY_REALISM_RULES
+                    elif prompts.ANATOMY_RULES not in prompt:
+                        prompt += "\n" + "\n".join(prompts.realism_rules(styled=style_entry is not None))
                 prompt += "\nPRESERVE: " + registry["ai_model_tryon"].preserve
             resolved_look = prompts.resolve_look(
                 shoot.look,
@@ -633,6 +725,47 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=No
             g_sig, artifact_versions = Apparel_reference_signature(apparel, Apparel_png)
             preset_kind = shoot.preset_snapshot.get("kind", "studio")
 
+    partial_keys: list[str] = []  # watermarked previews of streamed partial frames, deleted once the image lands
+    first_visible_ms: int | None = None  # ms from loop start to the first partial frame the browser can show
+    loop_started = time.perf_counter()
+
+    def on_partial(index: int, png: bytes) -> None:
+        """Store one streamed frame as the output's watermarked preview, so the browser watches the image resolve.
+        Only while this worker still owns the lease: a reclaimed output never shows another worker's frame."""
+        nonlocal first_visible_ms
+        key = storage.preview_key(shoot.workspace_id, shoot.id, position)
+        storage.put_bytes(
+            key, protection.render_preview(png, mark=protection.payload(output_id, ws_owner)), "image/jpeg"
+        )
+        predicate = [Output.id == output_id, Output.status == "generating"]
+        if lease_owner:
+            predicate.append(Output.claim_owner == lease_owner)
+        with sync_session() as db:
+            res = db.execute(update(Output).where(*predicate).values(preview_key=key, updated_at=func.now()))
+        if res.rowcount != 1:  # swept, reclaimed or finished meanwhile: never point the row at a stale frame
+            storage.delete_key(key)
+            return
+        partial_keys.append(key)
+        if first_visible_ms is None:
+            first_visible_ms = int((time.perf_counter() - loop_started) * 1000)
+        emit_output(output_id, partial=index)
+
+    def drop_partials(restore: bool) -> None:
+        if restore and partial_keys:
+            with sync_session() as db:
+                db.execute(
+                    update(Output)
+                    .where(Output.id == output_id, Output.preview_key.in_(partial_keys))
+                    .values(preview_key=previous_preview)
+                )
+        for key in partial_keys:
+            try:
+                storage.delete_key(key)
+            except Exception:
+                log.warning("could not delete partial preview %s", key)
+        partial_keys.clear()
+
+    tries: list[dict] = []  # every try's garment / style scores (qa_details.tries, rescore keeps it)
     candidates = []
     total_cost = Decimal("0")
     # Candidate uploads run in the background so the protected preview can be rendered while the full-resolution
@@ -642,7 +775,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=No
         for qa_retry in range(1 if engine and engine.local else 2):
             if lease_owner and not heartbeat_output(output_id, lease_owner, shoot_id):
                 return "discarded"
-            seed = random.randint(1, 2**31 - 1)
+            nonce = random.randint(1, 2**31 - 1)  # not a seed: never sent to OpenAI (see Output.attempt_nonce)
             attempt_timings = dict(telemetry.values)
             context = {
                 "output": output,
@@ -653,7 +786,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=No
                 "timings": attempt_timings,
             }
             if engine:
-                output.seed = seed
+                output.attempt_nonce = nonce
                 if engine.local:
                     attempt_id = _start_attempt(
                         shoot,
@@ -687,14 +820,18 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=No
             else:
                 req = GenerationRequest(
                     prompt=prompt,
-                    Apparel_png=Apparel_png,
-                    reference_pngs=refs,
+                    Apparel_png=sent_product,
+                    reference_pngs=[b for b, _ in sent_refs],
+                    reference_mimes=[m for _, m in sent_refs],
                     size=settings.image_size,
-                    quality=settings.image_quality,
-                    seed=seed,
+                    quality=quality_for(shoot),
+                    nonce=nonce,
                     preset_kind=shoot.preset_snapshot.get("kind", "studio"),
+                    partial_images=settings.provider_partial_images,
                 )
-                result = _generate_with_fallback(shoot, req, context)
+                result = _generate_with_fallback(
+                    shoot, req, context, on_partial if settings.provider_partial_images > 0 else None
+                )
                 result_at = time.perf_counter()
                 attempt_id = uuid.UUID(result.meta["generation_attempt_id"])
                 attempt_timings = result.meta["attempt_timings"]
@@ -708,6 +845,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=No
                     preset_kind=preset_kind,
                     category=g_category,
                     timings=attempt_timings,
+                    style_reference_png=style_png,
                 )
             from app.ai.fidelity.reasons import failure_reasons
 
@@ -718,15 +856,29 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=No
                 attempt_id, result=result, report=report, candidate_key=candidate_key, timings=attempt_timings
             )
             total_cost += Decimal(str(result.cost_usd))
+            # With QA_STYLE_WEIGHT > 0, report["score"] already blends garment and style, so the best try weighs both.
+            sm = report.get("style_match") or {}
+            tries.append(
+                {
+                    "try": qa_retry + 1,
+                    "score": report["score"],
+                    "garment_score": report.get("garment_score", report["score"]),
+                    "style_score": sm.get("style_score"),
+                    "provider_ms": getattr(result, "latency_ms", None),
+                    "qa_ms": attempt_timings.get("qa_ms"),
+                }
+            )
             candidates.append(
-                (report["score"], result, report, seed, qa_retry, attempt_id, attempt_timings, candidate_key, upload,
+                (report["score"], result, report, nonce, qa_retry, attempt_id, attempt_timings, candidate_key, upload,
                  result_at)
             )
-            if report["score"] >= settings.qa_pass_threshold:
+            # A second provider call only below QA_RETRY_THRESHOLD (it still needs review below the pass bar).
+            if report["score"] >= settings.qa_retry_threshold:
                 break
 
-        (score, result, report, seed, qa_retry, selected_attempt_id, attempt_timings, key, selected_upload,
+        (score, result, report, nonce, qa_retry, selected_attempt_id, attempt_timings, key, selected_upload,
          result_at) = max(candidates, key=lambda x: x[0])  # fmt: skip
+        generate_ms = int((time.perf_counter() - loop_started) * 1000)  # every try incl. its QA (dataset meaning)
         status = qa_status(score)
         candidate_summaries = [  # every QA try, for the dataset (qa_details.candidate_attempts)
             {
@@ -740,10 +892,12 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=No
                 "mask_source": c[2].get("mask_source"),
                 "mask_coverage": c[2].get("mask_coverage"),
                 "failure_reasons": c[2].get("failure_reasons", []),
+                "garment_score": c[2].get("garment_score", c[0]),
+                "style_score": (c[2].get("style_match") or {}).get("style_score"),
             }
             for c in candidates
         ]
-        hashes = uploads.submit(_fingerprint, result.image_png)  # off the preview path, like the upload
+        hashes = uploads.submit(_timed_fingerprint, result.image_png)  # off the preview path, like the upload
 
         post_started = time.perf_counter()
         shown = previews.build_preview(
@@ -759,9 +913,13 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=No
         attempt_timings["postprocess_ms"] = int((time.perf_counter() - post_started) * 1000)
         # image_key must exist before it is committed; this normally finished while the preview was rendering.
         wait_started = time.perf_counter()
-        attempt_timings["storage_write_ms"] = attempt_timings.get("storage_write_ms", 0) + selected_upload.result()
+        upload_ms = selected_upload.result()  # the full-resolution candidate (it becomes image_key)
+        attempt_timings["storage_write_ms"] = attempt_timings.get("storage_write_ms", 0) + upload_ms
         attempt_timings["candidate_upload_wait_ms"] = int((time.perf_counter() - wait_started) * 1000)
-        image_sha256, image_phash = hashes.result()
+        image_sha256, image_phash, fingerprint_ms = hashes.result()
+    except BaseException:
+        drop_partials(restore=True)  # a failed try never leaves a half-rendered frame as the image
+        raise
     finally:
         uploads.shutdown(wait=True)
 
@@ -769,7 +927,6 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=No
         predicate = [Output.id == output_id, Output.status == "generating"]
         if lease_owner:
             predicate.append(Output.claim_owner == lease_owner)
-        provider_seed = seed if result.meta.get("provider_supports_seed") else None
         clean_meta = {k: v for k, v in result.meta.items() if k not in {"attempt_timings", "seed"}}
         res = db.execute(
             update(Output)
@@ -788,12 +945,13 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=No
                     attempts=len(candidates),
                     selected_attempt=qa_retry + 1,
                     candidate_attempts=candidate_summaries,
+                    tries=tries,
                 ),
                 signature=report.get("signature"),
                 model=result.model,
                 provider=result.provider,
                 prompt=prompt,
-                seed=provider_seed,
+                attempt_nonce=nonce,
                 generation_meta={
                     "prompt_version": prompts.PROMPT_VERSION,
                     "preset": shoot.preset_snapshot.get("slug"),
@@ -803,9 +961,15 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=No
                     **({"resolved_look": resolved_look} if resolved_look is not None else {}),
                     "references": refs_used,
                     "style_reference": style_entry["id"] if style_entry else None,
+                    # who the reference shows, and whether its pose was copied or restaged for the chosen gender,
+                    # so the dataset can measure whether adapted poses score worse than exact ones
+                    "style_subject_gender": style_entry["subject_gender"] if style_entry else None,
+                    "style_pose_mode": style_pose_mode,
                     "input_images": image_labels,
                     "input_artifact_versions": artifact_versions,
                     "generation_attempt_id": str(selected_attempt_id),
+                    "input_image_sizes": input_sizes,  # [w, h] per input image, same order as input_images
+                    **({"style_strength": style_strength} if style_strength else {}),
                     "preview": shown["meta"],
                     **clean_meta,
                     **(getattr(engine, "extra_meta", None) or {}),
@@ -823,7 +987,9 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=No
         row = res.first()
         if row is None:
             # Another owner finished (or the lease was reclaimed). Our preview is unreachable; candidates stay as
-            # discarded lineage and are removed by the candidate retention sweep.
+            # discarded lineage and are removed by the candidate retention sweep. Streamed frames go too, and the
+            # row keeps whatever preview it has (restore only touches rows still pointing at one of our frames).
+            drop_partials(restore=True)
             try:
                 storage.delete_key(shown["preview_key"])
             except Exception:
@@ -840,6 +1006,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=No
         attempt_timings["first_preview_ms"] = int((datetime.now(UTC) - task_started).total_seconds() * 1000) + int(
             attempt_timings.get("queue_wait_ms", 0)
         )
+        total_ms = int((time.perf_counter() - loop_started) * 1000)
         # Same transaction as image_key: the dataset attempt history can never disagree with the output
         record_attempt(
             db,
@@ -850,18 +1017,31 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=No
             image_sha256=image_sha256,
             image_phash=image_phash,
             qa_score=score,
-            qa_details=qa_details(report, attempts=qa_retry + 1),
+            qa_details=qa_details(report, attempts=qa_retry + 1, tries=tries),
             prompt=prompt,
             prompt_version=prompts.PROMPT_VERSION,
-            seed=provider_seed,
+            attempt_nonce=nonce,
             model=result.model,
             provider=result.provider,
             cost_usd=Decimal(str(result.cost_usd)),
             timings={
-                "generate_ms": sum(int(c[6].get("provider_generation_ms") or 0) for c in candidates),
-                "provider_latency_ms": getattr(result, "latency_ms", None),
-                "qa_tries": qa_retry + 1,
-                "total_ms": int((datetime.now(UTC) - task_started).total_seconds() * 1000),
+                "generate_ms": generate_ms,  # all tries incl. QA and the retry (provider_ms: provider only)
+                "provider_latency_ms": getattr(result, "latency_ms", None),  # the kept try only
+                "provider_ms": sum(int(getattr(c[1], "latency_ms", 0) or 0) for c in candidates),  # every try
+                "qa_ms": sum(int(c[6].get("qa_ms") or 0) for c in candidates),  # every try
+                "qa_tries": len(candidates),
+                "total_ms": total_ms,  # from the first provider call
+                "preview_ms": attempt_timings.get("postprocess_ms"),  # render + upload of the protected preview
+                "fingerprint_ms": fingerprint_ms,  # runs beside the preview, off the critical path
+                "upload_ms": upload_ms,  # the full-resolution image
+                "input_prep_ms": input_prep_ms,  # fetch + encode the inputs (before total_ms starts)
+                "input_bytes": input_bytes,  # bytes sent to the provider per call
+                "input_image_count": len(input_sizes),
+                "input_image_sizes": input_sizes,
+                "partials": len(partial_keys),
+                # time to first visible pixel: the first streamed partial, else the finished image
+                "first_visible_ms": first_visible_ms if first_visible_ms is not None else total_ms,
+                "task_ms": int((datetime.now(UTC) - task_started).total_seconds() * 1000),  # incl. input prep
                 "generation_attempt_id": str(selected_attempt_id),
             },
         )
@@ -884,6 +1064,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, *, lease_owner=No
             first = int((datetime.now(UTC) - shoot_row.created_at).total_seconds() * 1000)
             shoot_row.performance = {**(shoot_row.performance or {}), "first_preview_ms": first}
 
+    drop_partials(restore=False)  # the final preview replaced them
     telemetry.values = attempt_timings
     telemetry.dimensions["attempt_id"] = str(selected_attempt_id)
     telemetry.emit(
@@ -931,15 +1112,21 @@ def rescore_output(output_id: uuid.UUID) -> str | None:
         g_json, g_category, clean_key = apparel.Apparel_json, apparel.category, apparel.clean_key
         preset_kind = shoot.preset_snapshot.get("kind", "studio")
         shoot_id = shoot.id
+        style_entry = style_library.get_entry((out.generation_meta or {}).get("style_reference"))
 
     g_sig, _ = Apparel_reference_signature(apparel, storage.get_bytes(clean_key))
     report = qa.score(
-        g_json, g_sig, imaging.load(storage.get_bytes(image_key)), preset_kind=preset_kind, category=g_category
+        g_json,
+        g_sig,
+        imaging.load(storage.get_bytes(image_key)),
+        preset_kind=preset_kind,
+        category=g_category,
+        style_reference_png=style_library.library_png(style_entry) if style_entry else None,
     )
     status = qa_status(report["score"])
     keep = {
         k: old_details[k]
-        for k in ("attempts", "selected_attempt", "candidate_attempts")
+        for k in ("attempts", "selected_attempt", "candidate_attempts", "tries")
         if k in old_details
     }
 

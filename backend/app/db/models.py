@@ -242,11 +242,13 @@ class Output(Base):
     qa_score: Mapped[float | None] = mapped_column(Numeric(5, 4))
     qa_details: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
     signature: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIM))
-    # Lineage snapshot. seed is populated only when the selected provider actually accepts a seed.
+    # Lineage snapshot. attempt_nonce (column "seed") is a per-try random number, not a provider seed.
     model: Mapped[str | None] = mapped_column(String(100))
     provider: Mapped[str | None] = mapped_column(String(50))
     prompt: Mapped[str | None] = mapped_column(Text)
-    seed: Mapped[int | None] = mapped_column(BigInteger)
+    # Not a seed: a random number drawn per try, never sent to the image provider (OpenAI's images.edit has no seed),
+    # so an image can NOT be reproduced from it. Column still named "seed" (dataset v1 views and exports read it).
+    attempt_nonce: Mapped[int | None] = mapped_column("seed", BigInteger)
     generation_meta: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
     cost_usd: Mapped[Decimal] = mapped_column(Numeric(10, 5), default=0, nullable=False)
     redo_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
@@ -258,7 +260,8 @@ class Output(Base):
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     kept_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # Metadata-free copy made by the metadata cleaner once the image is kept; downloads serve only this file
+    # Copy made by the metadata cleaner once the image is kept; downloads serve only this file. All identifying
+    # metadata removed; carries only the IPTC DigitalSourceType AI label, orientation and colour profile.
     clean_key: Mapped[str | None] = mapped_column(String(500))
     cleaned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # none | cleaning | clean | failed
@@ -375,7 +378,9 @@ class OutputAttempt(Base):
     qa_details: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}", nullable=False)
     prompt: Mapped[str | None] = mapped_column(Text)
     prompt_version: Mapped[str | None] = mapped_column(String(50))
-    seed: Mapped[int | None] = mapped_column(BigInteger)
+    # Not a seed: a random number drawn per try, never sent to the image provider (OpenAI's images.edit has no seed),
+    # so an image can NOT be reproduced from it. Column still named "seed" (dataset v1 views and exports read it).
+    attempt_nonce: Mapped[int | None] = mapped_column("seed", BigInteger)
     model: Mapped[str | None] = mapped_column(String(100))
     provider: Mapped[str | None] = mapped_column(String(50))
     cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(10, 5))  # this attempt alone; NULL when unknown

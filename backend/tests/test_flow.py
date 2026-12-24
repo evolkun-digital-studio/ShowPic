@@ -142,8 +142,8 @@ async def test_qa_catches_colour_error():
     img = imaging.load(photo)
     gjson = {"colours": imaging.dominant_colours(img)}
     sig = imaging.ab_signature(img)
-    good = MockProvider().generate(GenerationRequest(prompt="", Apparel_png=photo, seed=7))
-    bad = MockProvider().generate(GenerationRequest(prompt="", Apparel_png=photo, seed=10))
+    good = MockProvider().generate(GenerationRequest(prompt="", Apparel_png=photo, nonce=7))
+    bad = MockProvider().generate(GenerationRequest(prompt="", Apparel_png=photo, nonce=10))
     good_s = qa.score(gjson, sig, imaging.load(good.image_png))["score"]
     bad_s = qa.score(gjson, sig, imaging.load(bad.image_png))["score"]
     assert good_s > 0.8 and bad_s < good_s - 0.2, (good_s, bad_s)
@@ -538,7 +538,7 @@ def test_look_custom_mode_only_adds_explicit_choices_and_flatlay_skips_model():
         mode="custom",
         custom_prompt="A folded jacket on a linen surface",
     )
-    assert prompts.REALISM_RULES not in custom_flat
+    assert prompts.ANATOMY_RULES not in custom_flat and prompts.LEGACY_REALISM_RULES not in custom_flat
 
 
 async def test_look_api_validation_storage_and_options(client):

@@ -63,13 +63,13 @@ text in parquet). "Null" says whether the column can be NULL; numeric columns ar
 | `prompt_mode` | string | `shoots.prompt_mode` | no | `realistic` (our prompt) or `custom` (brand's scene text). |
 | `prompt_text` | string | `outputs.prompt` | yes | The full prompt sent to the provider (contains the custom scene text when `custom`). |
 | `has_custom_prompt` | bool | `shoots.custom_prompt IS NOT NULL` | no | Whether the brand wrote its own scene. |
-| `seed` | int64 | `outputs.seed` | yes | Generation seed. |
+| `seed` | int64 | `outputs.seed` | yes | **Not a seed, despite the name**: a random number drawn per try (`attempt_nonce` in code). It is never sent to the image provider (OpenAI's image edit API takes no seed), so an output can **not** be reproduced from it. Use it only to tell tries apart. |
 | `provider` | string | `outputs.provider` | yes | Image provider. |
 | `model_name` | string | `outputs.model` | yes | Image model. |
-| `generation_meta` | JSON | `outputs.generation_meta`, scrubbed | no | Prompt version, preset, look, style reference, provider meta. `references` (storage keys) and `preview.owner` (a user id) are removed. |
+| `generation_meta` | JSON | `outputs.generation_meta`, scrubbed | no | Prompt version, preset, look, style reference, provider meta. `references` (storage keys) and `preview.owner` (a user id) are removed. Since prompt version `2026-12-23.1` also `style_strength` (`match` / `light_only` / `loose`) and `input_image_sizes` (`[w, h]` per input image, same order as `input_images`). |
 | `output_status` | string | `outputs.status` | no | `ready`, `needs_review` or `failed`. |
 | `qa_score` | float64 | `outputs.qa_score` | yes | Automatic QA score in [0, 1]. |
-| `qa_details` | JSON | `outputs.qa_details` | no | QA breakdown (colour, print, attempts, low_confidence). |
+| `qa_details` | JSON | `outputs.qa_details` | no | QA breakdown (colour, print, attempts, low_confidence). Since prompt version `2026-12-23.1` also `garment_score` (garment-only score), `style_match` (photography vs the style reference, measured on the background; not in `score` while `QA_STYLE_WEIGHT` is 0) and `tries` (score, garment and style score, provider and QA time of every try, including the one not kept). `attempts` is the number of the kept try, not the number of tries. |
 | `redo_count` | int32 | `outputs.redo_count` | no | Redos requested on this output slot. |
 | `redo_reasons` | JSON | `outputs.redo_reasons`, scrubbed | no | List of `{reason, at}`; the previous image's key and the free-text note are removed. |
 | `kept_at` | timestamp (UTC) | `outputs.kept_at` | yes | When the brand kept the image. |
@@ -103,14 +103,14 @@ Attempt records have the output record's columns from `output_id` to `prompt_tex
 | `attempt_no` | int32 | `output_attempts.attempt_no` | no | 1, 2, ... within the slot (second column). |
 | `outcome` | string | `output_attempts.outcome` | no | `current` or `replaced_by_redo` (third column). |
 | `created_at` | timestamp (UTC) | `output_attempts.created_at` | no | When this attempt was generated; the export window filters on it. |
-| `prompt_text`, `prompt_version`, `seed`, `provider`, `model_name` | | `output_attempts` | yes | As generated for this attempt. |
+| `prompt_text`, `prompt_version`, `seed`, `provider`, `model_name` | | `output_attempts` | yes | As generated for this attempt (`seed` is the per-try nonce, not reproducibility data: see above). |
 | `has_custom_prompt` | bool | `shoots.custom_prompt IS NOT NULL` | no | As in the output record. |
 | `output_status`, `kept_at` | | `outputs` | yes | The slot's status and keep time; NULL for replaced attempts. |
 | `qa_score`, `qa_details` | | `output_attempts` | yes / no | QA **at generation time** (rescoring updates only `outputs`). |
 | `redo_reason` | string | `output_attempts.redo_reason` | yes | The `RedoReason` code (`colour`, `logo`, `print`, `fit`, `face`, `pose`, `background`, `other`) that replaced it. |
 | `label` | string | derived | no | `rejected_by_redo:<reason>` for replaced attempts, else the output label (section 3). |
 | `cost_usd` | float64 | `output_attempts.cost_usd` | yes | This attempt alone (not cumulative); NULL when unknown (backfilled after redos). |
-| `timings` | JSON | `output_attempts.timings` | no | `generate_ms`, `provider_latency_ms`, `qa_tries`, `total_ms`; `{"backfilled": true}` for old rows. |
+| `timings` | JSON | `output_attempts.timings` | no | `generate_ms`, `provider_latency_ms` (the kept try only), `qa_tries`, `total_ms`; since 2026-12-23 also `provider_ms` and `qa_ms` (every try), `preview_ms`, `fingerprint_ms`, `upload_ms`. Before 2026-12-23 `qa_tries` was the number of the kept try, so it undercounts runs where the first try was kept after a retry. `{"backfilled": true}` for old rows. |
 | `shoot_cost_usd` … `shoot_attempts` | | as in the output record | | |
 | `image_sha256`, `image_phash` | | `output_attempts` | yes | Hashes of this attempt's image. |
 | `split` | string | exporter | no | As in the output record. |

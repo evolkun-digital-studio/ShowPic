@@ -1,10 +1,17 @@
 """ShowPic's built-in style library: editorial streetwear photos used as style references.
 
 Nothing is trained. On every on-model generation the worker sends one library photo as an extra input image
-(labelled STYLE REFERENCE) and adds the written style guide plus that photo's scene to the prompt.
+(labelled STYLE REFERENCE) and adds the written style guide plus that photo's scene and photography to the prompt.
+
+Every entry carries a `photography` block (lens, distance, grade, pose, crop) that prompts.photography_lines turns
+into CAMERA / COLOUR GRADE / POSE directives, and `match_strict` (false = the look is extreme enough that copying it
+exactly would hurt product readability: the prompt then asks for the look, not an exact match). The values were
+read by eye from each photo, helped by imaging.grade_stats for the grade; none come from EXIF (the files have none).
+The library is validated at import: a bad entry stops the API and the worker from starting, not one image.
 """
 
 import json
+import re
 from functools import cache
 from pathlib import Path
 
@@ -15,10 +22,82 @@ IMAGES_DIR = LIBRARY_DIR / "images"
 SETTINGS = ("studio", "outdoor", "indoor", "night")
 BACK_POSES = {"back", "back_view", "looking_over_shoulder"}
 
+ENTRY_KEYS = {"id", "file", "framing", "angle", "setting", "light", "tags", "photography", "match_strict",
+              "subject_gender"}  # fmt: skip
+# Who the reference photo shows. "none" = no person in frame. prompts.pose_lines compares this with the shoot's
+# chosen gender: same (or androgynous/none, or the customer left gender open) copies the pose, different adapts it.
+SUBJECT_GENDERS = {"woman", "man", "androgynous", "none"}
+# Closed vocabularies: prompts.photography_lines phrases these, so a new value needs a prompt change too
+PHOTOGRAPHY_CHOICES = {
+    "shutter_feel": {"static", "slight motion blur", "frozen flash"},
+    "grain": {"none", "fine", "visible", "heavy"},
+    "tint": {"green", "neutral", "magenta"},
+    "contrast": {"low, flat", "medium", "high, punchy"},
+    "fade": {"none", "slight lifted blacks", "strong matte fade"},
+    "saturation": {"muted", "natural", "saturated"},
+    "vignette": {"none", "soft", "deep"},
+}
+PHOTOGRAPHY_TEXT = ("subject_distance", "film_stock", "white_balance", "pose", "crop")  # free text
+# true = the pose reads as strongly feminine or masculine (hands in the hair, lying propped on one elbow) and has to
+# be adapted when the chosen model is another gender; false = it transfers as it is (standing, walking, hands in
+# pockets). Only consulted when the genders differ at all.
+PHOTOGRAPHY_BOOL = ("pose_gendered",)
+PHOTOGRAPHY_KEYS = {"lens_mm", "aperture", *PHOTOGRAPHY_CHOICES, *PHOTOGRAPHY_TEXT, *PHOTOGRAPHY_BOOL}
+
+
+class LibraryError(ValueError):
+    pass
+
+
+def validate_entry(e: dict) -> None:
+    """Raise LibraryError naming the entry and the problem."""
+    name = e.get("id", "?")
+
+    def fail(msg: str):
+        raise LibraryError(f"style library entry {name!r}: {msg}")
+
+    if unknown := set(e) - ENTRY_KEYS:
+        fail(f"unknown keys {sorted(unknown)}")
+    if missing := ENTRY_KEYS - set(e):
+        fail(f"missing keys {sorted(missing)}")
+    if not isinstance(e["match_strict"], bool):
+        fail("match_strict must be true or false")
+    if e["subject_gender"] not in SUBJECT_GENDERS:
+        fail(f"subject_gender {e['subject_gender']!r} is not one of {sorted(SUBJECT_GENDERS)}")
+    ph = e["photography"]
+    if not isinstance(ph, dict):
+        fail("photography must be an object")
+    if unknown := set(ph) - PHOTOGRAPHY_KEYS:
+        fail(f"unknown photography keys {sorted(unknown)}")
+    if missing := PHOTOGRAPHY_KEYS - set(ph):
+        fail(f"missing photography keys {sorted(missing)}")
+    if not (isinstance(ph["lens_mm"], int) and not isinstance(ph["lens_mm"], bool) and 6 <= ph["lens_mm"] <= 300):
+        fail("photography.lens_mm must be a whole number of millimetres (6-300)")
+    if not re.fullmatch(r"f/\d+(\.\d)?", str(ph["aperture"])):
+        fail("photography.aperture must look like f/2.8")
+    for key, allowed in PHOTOGRAPHY_CHOICES.items():
+        if ph[key] not in allowed:
+            fail(f"photography.{key} {ph[key]!r} is not one of {sorted(allowed)}")
+    for key in PHOTOGRAPHY_TEXT:
+        if not (isinstance(ph[key], str) and ph[key].strip()):
+            fail(f"photography.{key} must be non-empty text")
+    for key in PHOTOGRAPHY_BOOL:
+        if not isinstance(ph[key], bool):
+            fail(f"photography.{key} must be true or false")
+
+
+def validate(data: dict) -> dict:
+    ids = [e.get("id") for e in data["entries"]]
+    if len(set(ids)) != len(ids):
+        raise LibraryError("style library entry ids must be unique")
+    for e in data["entries"]:
+        validate_entry(e)
+    return data
+
 
 @cache
 def _data() -> dict:
-    return json.loads((LIBRARY_DIR / "library.json").read_text(encoding="utf-8"))
+    return validate(json.loads((LIBRARY_DIR / "library.json").read_text(encoding="utf-8")))
 
 
 def load_library() -> list[dict]:
@@ -50,15 +129,23 @@ def _setting(preset: dict, garment_meta: dict | None) -> str | None:
     return {"studio": "studio", "lifestyle": "outdoor"}.get(preset.get("kind"))
 
 
-def pick_reference(preset: dict, garment_meta: dict | None, seed: int) -> dict:
+def pick_reference(preset: dict, garment_meta: dict | None, seed: int, gender: str | None = None) -> dict:
     """Back-print garments (or a back-view pose) get a `back` entry, everything else a `front` one. Entries that
-    also match the preset's setting are preferred. Ties are broken by seed, so the same seed always returns the
-    same entry and consecutive seeds walk through the matching entries."""
+    also match the preset's setting are preferred, then entries that show the chosen gender - a reference whose
+    subject already matches is better than one whose pose has to be adapted. Ties are broken by seed, so the same
+    seed always returns the same entry and consecutive seeds walk through the matching entries.
+
+    gender is the resolved look's gender ("woman" / "man" / ...); None or "any" means the customer left it open,
+    so every entry stays in the pool."""
     side = "back" if _is_back(preset, garment_meta) else "front"
     pool = [e for e in load_library() if side in e["tags"]] or load_library()
     setting = _setting(preset, garment_meta)
     preferred = [e for e in pool if setting in e["tags"]] if setting else []
     pool = preferred or pool
+    if gender and gender != "any":
+        # an entry with no person, or an androgynous one, suits any chosen gender
+        matching = [e for e in pool if e["subject_gender"] in (gender, "androgynous", "none")]
+        pool = matching or pool
     return pool[seed % len(pool)]
 
 
@@ -78,3 +165,6 @@ def _png(entry_id: str) -> bytes:
         raise KeyError(entry_id)
     png, _ = imaging.reencode((IMAGES_DIR / entry["file"]).read_bytes())
     return png
+
+
+_data()  # validate at import: a broken library.json fails startup, not one image later

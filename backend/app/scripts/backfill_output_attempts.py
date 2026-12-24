@@ -95,7 +95,7 @@ def attempts_for(out: Output, summary: dict) -> list[OutputAttempt]:
             qa_details=out.qa_details or {},
             prompt=out.prompt,
             prompt_version=(out.generation_meta or {}).get("prompt_version"),
-            seed=out.seed,
+            attempt_nonce=out.attempt_nonce,
             model=out.model,
             provider=out.provider,
             cost_usd=out.cost_usd if not history else None,

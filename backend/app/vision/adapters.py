@@ -51,10 +51,16 @@ def load_openclip(spec: ModelSpec, device: str) -> OpenClipModel:
     if spec.model_id.startswith("hf-hub:"):
         from huggingface_hub import snapshot_download
 
-        # Resolve the exact snapshot so the artifact identity names a commit, not "main".
-        resolved = Path(snapshot_download(spec.model_id[7:], revision=spec.revision, cache_dir=_cache_dir())).name
-        model, _, preprocess = open_clip.create_model_and_transforms(spec.model_id, cache_dir=_cache_dir())
-        tokenizer = open_clip.get_tokenizer(spec.model_id)
+        # Load the pinned snapshot itself: "hf-hub:<repo>" would silently load whatever main is today.
+        local = Path(snapshot_download(spec.model_id[7:], revision=spec.revision, cache_dir=_cache_dir()))
+        try:
+            model, _, preprocess = open_clip.create_model_and_transforms(f"local-dir:{local}")
+            tokenizer = open_clip.get_tokenizer(f"local-dir:{local}")
+            resolved = local.name  # snapshot directory name = commit sha
+        except Exception:  # open_clip without local-dir support: usable for exploration, never cached
+            model, _, preprocess = open_clip.create_model_and_transforms(spec.model_id, cache_dir=_cache_dir())
+            tokenizer = open_clip.get_tokenizer(spec.model_id)
+            resolved = "unknown"
     else:
         arch, pretrained = spec.model_id.split("/", 1)
         model, _, preprocess = open_clip.create_model_and_transforms(arch, pretrained=pretrained,

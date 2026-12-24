@@ -22,6 +22,8 @@ from app.modules.garments.router import router as Apparels_router
 from app.modules.presets.router import router as presets_router
 from app.modules.scenarios.router import router as scenarios_router
 from app.modules.shoots.router import router as shoots_router
+from app.modules.style_library.router import admin_router as style_library_admin_router
+from app.modules.style_library.router import router as style_library_router
 
 logging.basicConfig(level=logging.INFO, format='{"ts":"%(asctime)s","level":"%(levelname)s","msg":"%(message)s"}')
 log = logging.getLogger("api")
@@ -70,6 +72,8 @@ for r in (
     datasets_router,
     homepage_router,
     scenarios_router,
+    style_library_router,
+    style_library_admin_router,
 ):
     app.include_router(r)
 
