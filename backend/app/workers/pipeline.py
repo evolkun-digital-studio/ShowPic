@@ -608,7 +608,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
                     "references": refs_used,
                     "style_reference": style_entry["id"] if style_entry else None,
                     # who the reference shows, and whether its pose was copied or restaged for the chosen gender,
-                    # so the dataset can measure whether adapted poses score worse than exact ones
+                    # so the dataset measure whether adapted poses score worse than exact ones
                     "style_subject_gender": style_entry["subject_gender"] if style_entry else None,
                     "style_pose_mode": style_pose_mode,
                     "copy_look": copy_look,
