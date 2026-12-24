@@ -149,44 +149,66 @@ async def test_qa_catches_colour_error():
     assert good_s > 0.8 and bad_s < good_s - 0.2, (good_s, bad_s)
 
 
-async def test_sweeper_fails_stuck_shoot_and_refunds(client):
-    """A worker died mid-shoot: after the heartbeat timeout the sweeper fails it and returns every held credit."""
+async def _crashed_shoot(client, prefix: str, attempts: int | None = None):
+    """A shoot whose worker claimed it and died: processing with a stale heartbeat, every image 'generating' under
+    a lease that expired (its keeper stopped renewing)."""
+    from unittest import mock
+
     from sqlalchemy import text
 
     from app.db.session import sync_session
-    from app.workers.tasks import sweep
 
-    h = await signup(client, f"stuck-{uuid.uuid4().hex[:6]}@example.com")
+    h = await signup(client, f"{prefix}-{uuid.uuid4().hex[:6]}@example.com")
     g = await ready_Apparel(client, h)
     studio = next(p for p in (await client.get("/v1/presets", headers=h)).json() if p["slug"] == "studio-white")
-    from app.workers.celery_app import app as celery_app
-
-    celery_app.conf.task_always_eager = False  # enqueue only; simulate a worker that claimed it and crashed
-    try:
-        from unittest import mock
-
-        with mock.patch("app.modules.shoots.router._enqueue_shoot"):
-            r = await client.post(
-                "/v1/shoots",
-                headers={**h, "Idempotency-Key": "stuck-shoot-01"},
-                json={"Apparel_id": g["id"], "preset_id": studio["id"], "num_images": 3},
-            )
-    finally:
-        celery_app.conf.task_always_eager = True
+    with mock.patch("app.modules.shoots.router._enqueue_shoot"):  # committed, never published
+        r = await client.post(
+            "/v1/shoots",
+            headers={**h, "Idempotency-Key": f"{prefix}-{uuid.uuid4().hex}"},
+            json={"Apparel_id": g["id"], "preset_id": studio["id"], "num_images": 3},
+        )
     sid = r.json()["id"]
     assert (await client.get("/v1/credits", headers=h)).json()["balance"] == 17
     with sync_session() as db:
         db.execute(
-            text("UPDATE shoots SET status='processing', heartbeat_at = now() - interval '1 hour' WHERE id=:id"),
-            {"id": sid},
+            text(
+                "UPDATE shoots SET status='processing', heartbeat_at = now() - interval '1 hour', "
+                "attempts = COALESCE(:attempts, attempts + 1) WHERE id=:id"
+            ),
+            {"id": sid, "attempts": attempts},
         )
         db.execute(
             text(
-                "UPDATE outputs SET status='generating', updated_at = now() - interval '1 hour' " "WHERE shoot_id=:id"
+                "UPDATE outputs SET status='generating', claim_owner = gen_random_uuid(), "
+                "lease_expires_at = now() - interval '5 minutes', updated_at = now() - interval '1 hour' "
+                "WHERE shoot_id=:id"
             ),
             {"id": sid},
         )
-    assert sweep() >= 1
+    return h, sid
+
+
+async def test_sweeper_recovers_crashed_shoot_instead_of_failing_it(client):
+    """R2: a dead worker no longer loses the shoot. The sweeper hands its images back and publishes the run again;
+    the images are generated and nothing is refunded or charged twice (still 3 held)."""
+    from app.workers.tasks import sweep
+
+    h, sid = await _crashed_shoot(client, "recover")
+    result = sweep()
+    assert result["reclaimed_outputs"] >= 3 and result["recovered_shoots"] >= 1
+    s = (await client.get(f"/v1/shoots/{sid}", headers=h)).json()
+    assert s["status"] == "done" and not s["finalized"]
+    assert all(o["status"] in ("ready", "needs_review") for o in s["outputs"])
+    assert (await client.get("/v1/credits", headers=h)).json()["balance"] == 17
+
+
+async def test_sweeper_fails_and_refunds_shoot_that_keeps_crashing(client):
+    """After MAX_SHOOT_ATTEMPTS recoveries the shoot is failed and every held credit returned (previous behaviour,
+    now only once recovery has been tried)."""
+    from app.workers.tasks import MAX_SHOOT_ATTEMPTS, sweep
+
+    h, sid = await _crashed_shoot(client, "stuck", attempts=MAX_SHOOT_ATTEMPTS)
+    sweep()
     s = (await client.get(f"/v1/shoots/{sid}", headers=h)).json()
     assert s["status"] == "failed" and s["finalized"]
     assert all(o["status"] == "failed" for o in s["outputs"])

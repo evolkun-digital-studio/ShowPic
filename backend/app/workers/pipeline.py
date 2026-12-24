@@ -3,13 +3,16 @@ task can never overwrite each other's work or charge twice."""
 
 import logging
 import random
+import threading
 import time
 import uuid
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from functools import lru_cache
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import column, func, select, text, update
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Session
 
 from app.ai import fingerprint, imaging, prompts, protection, qa, style_library
@@ -24,6 +27,16 @@ from app.modules.credits import output_credits
 from app.workers import previews
 
 log = logging.getLogger("pipeline")
+
+# Output leases (R2, columns from migration 0014, not mapped in app.db.models yet: raw SQL / column()).
+# A worker owns an output while its lease is fresh; a keeper thread renews it every OUTPUT_LEASE_SECONDS / 3 for as
+# long as the process lives (including a long provider call). If the process dies the renewals stop, the lease
+# expires and maintenance.sweep hands the output back (pending) to be generated again, at most MAX_LEASE_RECLAIMS
+# times; then it fails and its credit is returned.
+OUTPUT_LEASE_SECONDS = 120
+MAX_LEASE_RECLAIMS = 2
+_claim_owner = column("claim_owner", PG_UUID(as_uuid=True))
+_CLEAR_LEASE = "claim_owner = NULL, claimed_at = NULL, heartbeat_at = NULL, lease_expires_at = NULL"
 
 
 # ---------------------------------------------------------------- claims and heartbeats
@@ -51,13 +64,62 @@ def heartbeat(shoot_id: uuid.UUID) -> None:
         )
 
 
-def claim_output(db: Session, output_id: uuid.UUID) -> bool:
-    res = db.execute(
-        update(Output)
-        .where(Output.id == output_id, Output.status == "pending")
-        .values(status="generating", updated_at=func.now())
-    )
-    return res.rowcount == 1
+def claim_output(db: Session, output_id: uuid.UUID, owner: uuid.UUID | None = None) -> uuid.UUID | None:
+    """pending -> generating under a fresh lease. Returns the lease owner (truthy), or None if not claimable."""
+    owner = owner or uuid.uuid4()
+    row = db.execute(
+        text(
+            "UPDATE outputs SET status = 'generating', updated_at = now(), claim_owner = :owner, claimed_at = now(), "
+            "heartbeat_at = now(), lease_expires_at = now() + make_interval(secs => :lease) "
+            "WHERE id = :id AND status = 'pending' RETURNING id"
+        ),
+        {"id": output_id, "owner": owner, "lease": OUTPUT_LEASE_SECONDS},
+    ).first()
+    return owner if row else None
+
+
+def renew_lease(output_id: uuid.UUID, owner: uuid.UUID, shoot_id: uuid.UUID | None = None) -> bool:
+    """Extend the lease while this owner still holds it; also keeps the shoot's heartbeat fresh."""
+    with sync_session() as db:
+        row = db.execute(
+            text(
+                "UPDATE outputs SET heartbeat_at = now(), lease_expires_at = now() + make_interval(secs => :lease) "
+                "WHERE id = :id AND claim_owner = :owner AND status = 'generating' RETURNING id"
+            ),
+            {"id": output_id, "owner": owner, "lease": OUTPUT_LEASE_SECONDS},
+        ).first()
+        if row and shoot_id:
+            db.execute(
+                text("UPDATE shoots SET heartbeat_at = now() WHERE id = :id AND status = 'processing'"),
+                {"id": shoot_id},
+            )
+    return row is not None
+
+
+@contextmanager
+def lease_keeper(
+    output_id: uuid.UUID, owner: uuid.UUID, shoot_id: uuid.UUID | None = None, interval: float | None = None
+):
+    """Renew the lease in a background thread for the duration of the block. Renewal stops when the lease is lost
+    (reclaimed by the sweeper): the owner's final write is then fenced out (see generate_output)."""
+    stop = threading.Event()
+    every = interval if interval is not None else OUTPUT_LEASE_SECONDS / 3
+
+    def run():
+        while not stop.wait(every):
+            try:
+                if not renew_lease(output_id, owner, shoot_id):
+                    return
+            except Exception:  # a DB blip: try again next tick; the lease has 3 ticks of slack
+                log.warning("lease renewal failed for %s", output_id, exc_info=True)
+
+    t = threading.Thread(target=run, name=f"lease-{str(output_id)[:8]}", daemon=True)
+    t.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        t.join(timeout=5)
 
 
 def requeue_shoot(shoot_id: uuid.UUID) -> None:
@@ -67,7 +129,9 @@ def requeue_shoot(shoot_id: uuid.UUID) -> None:
             text("UPDATE shoots SET status = 'queued' WHERE id = :id AND status = 'processing'"), {"id": shoot_id}
         )
         db.execute(
-            text("UPDATE outputs SET status = 'pending' WHERE shoot_id = :id AND status = 'generating'"),
+            text(
+                f"UPDATE outputs SET status = 'pending', {_CLEAR_LEASE} WHERE shoot_id = :id AND status = 'generating'"
+            ),
             {"id": shoot_id},
         )
 
@@ -311,10 +375,11 @@ def record_attempt(db: Session, output_id: uuid.UUID, *, redo_count: int, redo_r
     db.add(OutputAttempt(output_id=output_id, attempt_no=last_no + 1, outcome="current", **fields))
 
 
-def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
+def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid.UUID | None = None) -> str:
     """Generate one image, QA it, retry once (new nonce) if it scores below QA_RETRY_THRESHOLD. Returns the final
     output status.
-    Caller must already have claimed the output (status 'generating').
+    Caller must already have claimed the output (status 'generating'). With lease_owner, every write is fenced on
+    it: a worker whose lease was reclaimed (it looked dead) cannot overwrite the new owner's result.
     Redo goes through here too, so it reuses the shoot's mode and the same style library entry."""
     task_started = time.perf_counter()
     style_entry = None
@@ -458,7 +523,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
         with sync_session() as db:
             res = db.execute(
                 update(Output)
-                .where(Output.id == output_id, Output.status == "generating")
+                .where(Output.id == output_id, Output.status == "generating", *_fence(lease_owner))
                 .values(preview_key=key, updated_at=func.now())
             )
         if res.rowcount != 1:  # swept or finished meanwhile: never point the row at a stale frame
@@ -583,7 +648,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
         # compare-and-set: if the sweeper already failed this output, discard our result
         res = db.execute(
             update(Output)
-            .where(Output.id == output_id, Output.status == "generating")
+            .where(Output.id == output_id, Output.status == "generating", *_fence(lease_owner))
             .values(
                 status=status,
                 image_key=key,
@@ -627,8 +692,9 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
         )
         row = res.first()
         if row is None:
-            drop_partials(restore=True)  # the sweeper failed this output: it keeps its previous preview
+            drop_partials(restore=True)  # swept or reclaimed meanwhile: it keeps its previous preview
             return "discarded"
+        db.execute(text(f"UPDATE outputs SET {_CLEAR_LEASE} WHERE id = :id"), {"id": output_id})
         total_ms = int((time.perf_counter() - started) * 1000)
         # Same transaction as image_key: the attempt history can never disagree with the output
         record_attempt(
@@ -733,15 +799,20 @@ def rescore_output(output_id: uuid.UUID) -> str | None:
     return status
 
 
-def fail_output(output_id: uuid.UUID, reason: str) -> None:
+def _fence(lease_owner: uuid.UUID | None) -> list:
+    return [_claim_owner == lease_owner] if lease_owner else []
+
+
+def fail_output(output_id: uuid.UUID, reason: str, lease_owner: uuid.UUID | None = None) -> None:
     """generating -> failed, and its reservation goes back in the same transaction (exactly once)."""
     with sync_session() as db:
         res = db.execute(
             update(Output)
-            .where(Output.id == output_id, Output.status == "generating")
+            .where(Output.id == output_id, Output.status == "generating", *_fence(lease_owner))
             .values(status="failed", qa_details={"error": reason[:500]}, updated_at=func.now())
         )
         if res.rowcount:
+            db.execute(text(f"UPDATE outputs SET {_CLEAR_LEASE} WHERE id = :id"), {"id": output_id})
             output_credits.release_failed(db, output_id)
 
 
@@ -769,7 +840,10 @@ def finish_shoot(shoot_id: uuid.UUID) -> str:
 def fail_shoot(shoot_id: uuid.UUID, reason: str) -> None:
     with sync_session() as db:
         db.execute(
-            text("UPDATE outputs SET status='failed' WHERE shoot_id=:id AND status IN ('pending','generating')"),
+            text(
+                f"UPDATE outputs SET status='failed', {_CLEAR_LEASE} "
+                "WHERE shoot_id=:id AND status IN ('pending','generating')"
+            ),
             {"id": shoot_id},
         )
         output_credits.release_failed_in_shoot(db, shoot_id)

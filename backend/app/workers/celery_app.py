@@ -19,7 +19,9 @@ app.conf.update(
         "maintenance.*": {"queue": "maintenance"},
     },
     beat_schedule={
-        "sweep-stuck-shoots": {"task": "maintenance.sweep", "schedule": 300.0},
+        "sweep-stuck-shoots": {"task": "maintenance.sweep", "schedule": 60.0},  # leases are 120 s
+        # backstop for jobs whose post-commit nudge failed (broker down, process died after the commit)
+        "dispatch-outbox": {"task": "maintenance.dispatch_outbox", "schedule": 5.0},
         "auto-finalize-shoots": {"task": "maintenance.auto_finalize", "schedule": crontab(minute=15)},
         "cleanup-raw-uploads": {"task": "maintenance.cleanup_uploads", "schedule": crontab(hour=3, minute=7)},
     },

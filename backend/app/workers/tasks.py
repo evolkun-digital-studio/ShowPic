@@ -57,18 +57,24 @@ def run_shoot(self, shoot_id: str):
     # a shoot takes about as long as its slowest image instead of the sum of all of them.
     def run_one(output_id):
         with sync_session() as db:
-            if not pipeline.claim_output(db, output_id):
-                return None
+            owner = pipeline.claim_output(db, output_id)
+        if not owner:
+            return None
         try:
-            pipeline.generate_output(sid, output_id)
+            # The keeper renews the lease (and the shoot heartbeat) while this process lives, even during a long
+            # provider call. If the process dies, the lease expires and maintenance.sweep recovers the image.
+            with pipeline.lease_keeper(output_id, owner, sid):
+                pipeline.generate_output(sid, output_id, lease_owner=owner)
         except ProviderError as exc:  # temporary: the output stays 'generating' until requeue or fail below
             return ("retry", output_id, exc)
         except PermanentProviderError as exc:
-            pipeline.fail_output(output_id, str(exc))
+            pipeline.fail_output(output_id, str(exc), lease_owner=owner)
             return ("spend_cap", output_id, exc) if "spend cap" in str(exc) else None
         except Exception as exc:  # unexpected bug: fail this image, keep going, surface in logs/Sentry
             log.exception("output %s crashed", output_id)
-            pipeline.fail_output(output_id, f"internal error: {type(exc).__name__}: {str(exc)[:200]}")
+            pipeline.fail_output(
+                output_id, f"internal error: {type(exc).__name__}: {str(exc)[:200]}", lease_owner=owner
+            )
         return None
 
     # realtime: SHOOT_PARALLEL_IMAGES; batch / exports: SHOOT_PARALLEL_IMAGES_BATCH
@@ -97,22 +103,31 @@ def regenerate_output(self, output_id: str):
     oid = uuid.UUID(output_id)
     with sync_session() as db:
         out = db.get(Output, oid)
-        if not out or not pipeline.claim_output(db, oid):
+        owner = pipeline.claim_output(db, oid) if out else None
+        if not owner:
             return
         shoot_id = out.shoot_id
     try:
-        pipeline.generate_output(shoot_id, oid)
+        with pipeline.lease_keeper(oid, owner):
+            pipeline.generate_output(shoot_id, oid, lease_owner=owner)
     except ProviderError as exc:
         with sync_session() as db:
-            db.execute(text("UPDATE outputs SET status='pending' WHERE id=:id AND status='generating'"), {"id": oid})
+            db.execute(
+                text(
+                    "UPDATE outputs SET status='pending', claim_owner=NULL, claimed_at=NULL, heartbeat_at=NULL, "
+                    "lease_expires_at=NULL WHERE id=:id AND status='generating' AND claim_owner=:owner"
+                ),
+                {"id": oid, "owner": owner},
+            )
         if self.request.retries < MAX_RETRIES:
             raise self.retry(exc=exc, countdown=2**self.request.retries * 10) from exc
         with sync_session() as db:
-            pipeline.claim_output(db, oid)
-        pipeline.fail_output(oid, f"provider error: {exc}")
+            owner = pipeline.claim_output(db, oid)
+        if owner:
+            pipeline.fail_output(oid, f"provider error: {exc}", lease_owner=owner)
     except Exception as exc:
         log.exception("regenerate %s failed", oid)
-        pipeline.fail_output(oid, str(exc))
+        pipeline.fail_output(oid, str(exc), lease_owner=owner)
     pipeline.emit(shoot_id, type="output", output_id=output_id)
 
 
@@ -144,31 +159,128 @@ def enqueue_clean(output_id) -> None:
 
 
 # ---------------------------------------------------------------- maintenance (Celery beat)
+@app.task(name="maintenance.dispatch_outbox")
+def dispatch_outbox():
+    """Backstop for the post-commit nudge: publishes every committed job the request could not publish."""
+    from app.workers.outbox import dispatch_ready
+
+    return dispatch_ready(limit=200)
+
+
+# A shoot whose run was recovered this many times (shoots.attempts counts every claim) is failed and refunded.
+MAX_SHOOT_ATTEMPTS = MAX_RETRIES + 1 + pipeline.MAX_LEASE_RECLAIMS
+
+
 @app.task(name="maintenance.sweep")
 def sweep():
-    """Any shoot with no heartbeat for HEARTBEAT_TIMEOUT_MINUTES is failed (keeping finished images) and refunded.
-    Also re-enqueues kept images whose metadata-free copy was never made or whose cleaning worker died."""
-    cutoff = datetime.now(UTC) - timedelta(minutes=settings.heartbeat_timeout_minutes)
+    """Crash recovery (R2). Work whose worker died is handed back, not failed:
+    1. generating outputs whose lease expired -> pending again (generation_meta.lease_reclaims + 1); after
+       MAX_LEASE_RECLAIMS, or on a finalised shoot, -> failed and its credit returned.
+       Rows from before leases (lease_expires_at NULL) fall back to updated_at + HEARTBEAT_TIMEOUT_MINUTES.
+    2. processing shoots with a stale heartbeat, and queued shoots whose job never started -> shoots.run published
+       again (claim_shoot takes the stale shoot over); after MAX_SHOOT_ATTEMPTS the shoot is failed and refunded.
+    3. pending outputs of a finished shoot (a redo whose job or worker was lost) -> shoots.regenerate_output again.
+    Every re-dispatch goes through the outbox with a fresh key; duplicates are harmless (compare-and-set claims).
+    Also fails garment analyses that never finished and re-enqueues lost metadata-cleaning jobs."""
+    from app.workers import outbox
+
+    cutoff_min = settings.heartbeat_timeout_minutes
+    keys, to_fail_shoots = [], []
     with sync_session() as db:
-        stuck = db.scalars(select(Shoot.id).where(Shoot.status == "processing", Shoot.heartbeat_at < cutoff)).all()
-        timed_out = (
-            db.execute(
-                text("""UPDATE outputs SET status='failed', qa_details = qa_details || '{"error":"timed out"}'
-                           WHERE status='generating' AND updated_at < :cutoff RETURNING id"""),
-                {"cutoff": cutoff},
+        expired = db.execute(
+            text(
+                "SELECT o.id, o.shoot_id, COALESCE((o.generation_meta->>'lease_reclaims')::int, 0) AS reclaims, "
+                "s.finalized_at IS NOT NULL AS finalised FROM outputs o JOIN shoots s ON s.id = o.shoot_id "
+                "WHERE o.status = 'generating' AND (o.lease_expires_at < now() OR (o.lease_expires_at IS NULL "
+                "AND o.updated_at < now() - make_interval(mins => :mins))) FOR UPDATE OF o SKIP LOCKED"
+            ),
+            {"mins": cutoff_min},
+        ).all()
+        reclaimed = failed = 0
+        for row in expired:
+            if row.reclaims >= pipeline.MAX_LEASE_RECLAIMS or row.finalised:
+                db.execute(
+                    text(
+                        "UPDATE outputs SET status = 'failed', updated_at = now(), "
+                        'qa_details = qa_details || \'{"error": "worker lost (lease expired)"}\', '
+                        "claim_owner = NULL, claimed_at = NULL, heartbeat_at = NULL, lease_expires_at = NULL "
+                        "WHERE id = :id"
+                    ),
+                    {"id": row.id},
+                )
+                output_credits.release_failed(db, row.id, note="worker lost")
+                failed += 1
+            else:
+                db.execute(
+                    text(
+                        "UPDATE outputs SET status = 'pending', updated_at = now(), "
+                        "generation_meta = generation_meta || jsonb_build_object('lease_reclaims', CAST(:n AS int)), "
+                        "claim_owner = NULL, claimed_at = NULL, heartbeat_at = NULL, lease_expires_at = NULL "
+                        "WHERE id = :id"
+                    ),
+                    {"id": row.id, "n": row.reclaims + 1},
+                )
+                reclaimed += 1
+
+        stale = db.execute(
+            text(
+                "SELECT id, workspace_id, attempts, priority FROM shoots WHERE "
+                "(status = 'processing' AND heartbeat_at < now() - make_interval(mins => :mins)) OR "
+                "(status = 'queued' AND created_at < now() - make_interval(mins => :mins) AND NOT EXISTS ("
+                "  SELECT 1 FROM job_outbox j WHERE j.published_at IS NULL AND j.job_type = 'shoots.run' "
+                "  AND j.payload->>'shoot_id' = CAST(shoots.id AS text)))"
+            ),
+            {"mins": cutoff_min},
+        ).all()
+        for shoot in stale:
+            if shoot.attempts >= MAX_SHOOT_ATTEMPTS:
+                to_fail_shoots.append(shoot.id)
+                continue
+            key = outbox.recovery_key(f"shoots.run:{shoot.id}")
+            outbox.add(
+                db,
+                job_type="shoots.run",
+                kwargs={"shoot_id": str(shoot.id)},
+                queue=shoot.priority or "realtime",
+                logical_key=key,
+                workspace_id=shoot.workspace_id,
             )
-            .scalars()
-            .all()
-        )
-        for oid in timed_out:  # same transaction: each timed-out image returns its credit exactly once
-            output_credits.release_failed(db, oid, note="timed out")
-    for sid in stuck:
-        pipeline.fail_shoot(sid, "timed out (no worker heartbeat)")
+            keys.append(key)
+
+        lost_redos = db.execute(
+            text(
+                "SELECT o.id, o.workspace_id, s.priority FROM outputs o JOIN shoots s ON s.id = o.shoot_id "
+                "WHERE o.status = 'pending' AND s.status IN ('done', 'failed') AND s.finalized_at IS NULL "
+                "AND o.updated_at < now() - make_interval(mins => :mins)"
+            ),
+            {"mins": cutoff_min},
+        ).all()
+        for out in lost_redos:
+            key = outbox.recovery_key(f"shoots.regenerate_output:{out.id}")
+            outbox.add(
+                db,
+                job_type="shoots.regenerate_output",
+                kwargs={"output_id": str(out.id)},
+                queue="exports" if out.priority == "exports" else "realtime",
+                logical_key=key,
+                workspace_id=out.workspace_id,
+            )
+            keys.append(key)
+
+    for sid in to_fail_shoots:
+        pipeline.fail_shoot(sid, "worker lost repeatedly (no heartbeat)")
+    outbox.nudge(*keys)
     for gid in pipeline.stuck_Apparels():
         pipeline.fail_Apparel_analysis(gid, "timed out (analysis task lost)")
     for oid in cleaning.stuck_outputs():
         enqueue_clean(oid)
-    return len(stuck)
+    return {
+        "reclaimed_outputs": reclaimed,
+        "failed_outputs": failed,
+        "recovered_shoots": len(stale) - len(to_fail_shoots),
+        "failed_shoots": len(to_fail_shoots),
+        "recovered_redos": len(lost_redos),
+    }
 
 
 @app.task(name="maintenance.auto_finalize")

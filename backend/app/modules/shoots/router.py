@@ -253,10 +253,30 @@ async def _moderate_text(text_: str) -> None:
         )
 
 
-def _enqueue_shoot(shoot: Shoot) -> None:
-    from app.workers.tasks import run_shoot
+def _run_key(shoot_id) -> str:
+    return f"shoots.run:{shoot_id}"
 
-    run_shoot.apply_async(args=[str(shoot.id)], queue=shoot.priority)
+
+def _add_run_job(s, shoot: Shoot) -> None:
+    """Inside the creating transaction (R2 outbox): the shoot, its credit hold and its job commit together."""
+    from app.workers import outbox
+
+    outbox.add(
+        s,
+        job_type="shoots.run",
+        kwargs={"shoot_id": str(shoot.id)},
+        queue=shoot.priority,
+        logical_key=_run_key(shoot.id),
+        workspace_id=shoot.workspace_id,
+    )
+
+
+def _enqueue_shoot(shoot: Shoot) -> None:
+    """After the commit: publish now for low latency. If this fails (or never runs) the committed outbox row is
+    published by maintenance.dispatch_outbox, so the shoot is never lost."""
+    from app.workers import outbox
+
+    outbox.nudge(_run_key(shoot.id))
 
 
 @router.get("/look-options")
@@ -342,6 +362,7 @@ async def save_job(db, user, shoot):
         db.add_all(
             [Output(workspace_id=user.workspace_id, shoot_id=shoot.id, position=i) for i in range(shoot.num_images)]
         )
+        await db.run_sync(lambda s: _add_run_job(s, shoot))
         await db.commit()
     except IntegrityError:
         # Same Idempotency-Key raced in from a parallel request: return the winner
@@ -354,7 +375,7 @@ async def save_job(db, user, shoot):
         await db.rollback()
         raise
 
-    _enqueue_shoot(shoot)
+    await run_in_threadpool(_enqueue_shoot, shoot)
     return await shoot_out(db, shoot)
 
 
@@ -585,10 +606,22 @@ async def redo_output(
         {"reason": body.reason, "note": body.note, "previous_key": out.image_key, "at": datetime.now(UTC).isoformat()},
     ]
     out.status = "pending"
-    await db.commit()
-    from app.workers.tasks import regenerate_output
+    from app.workers import outbox
 
-    regenerate_output.apply_async(args=[str(out.id)], queue="exports" if shoot.priority == "exports" else "realtime")
+    # One job per redo, committed with it (R2 outbox): a lost publish is retried by maintenance.dispatch_outbox
+    redo_key = f"shoots.regenerate_output:{out.id}:{out.redo_count}"
+    await db.run_sync(
+        lambda s: outbox.add(
+            s,
+            job_type="shoots.regenerate_output",
+            kwargs={"output_id": str(out.id)},
+            queue="exports" if shoot.priority == "exports" else "realtime",
+            logical_key=redo_key,
+            workspace_id=user.workspace_id,
+        )
+    )
+    await db.commit()
+    await run_in_threadpool(outbox.nudge, redo_key)
     return output_out(out)
 
 

@@ -204,18 +204,23 @@ async def test_keep_after_refund_reserves_again_or_refuses(client):
     _consistent(s["id"])
 
 
-async def test_sweeper_timeout_refunds_each_timed_out_image_once(client):
+async def test_sweeper_refunds_each_lost_image_once_after_max_reclaims(client):
+    """An image whose worker died more than MAX_LEASE_RECLAIMS times is failed by the sweeper; its credit comes back
+    once, however often the sweeper runs. (Before that it is handed back, see test_outbox_leases.)"""
     from app.workers.tasks import sweep
 
     h = await signup(client, f"cs-sweep-{uuid.uuid4().hex[:6]}@example.com")
     sid = await _queued_shoot(client, h, n=2)
     with sync_session() as db:
         db.execute(
-            text("UPDATE outputs SET status='generating', updated_at = now() - interval '2 hours' WHERE shoot_id=:id"),
-            {"id": sid},
+            text(
+                "UPDATE outputs SET status='generating', lease_expires_at = now() - interval '1 minute', "
+                "generation_meta = jsonb_build_object('lease_reclaims', CAST(:n AS int)) WHERE shoot_id=:id"
+            ),
+            {"id": sid, "n": pipeline.MAX_LEASE_RECLAIMS},
         )
     sweep()
     sweep()
     assert await _balance(client, h) == 20
-    assert all(st == "released" for _, st in _states(sid))
+    assert _states(sid) == [("failed", "released"), ("failed", "released")]
     _consistent(sid)
