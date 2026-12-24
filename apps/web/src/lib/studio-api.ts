@@ -1,13 +1,17 @@
-// Studio-screen client. Signed in → the real FastAPI back end (via the shared `api` client);
-// signed out or using demo data → an in-browser mock, so the whole flow works without a back end.
-import { API_URL, api, newIdempotencyKey, tokenStore, uploadFiles, type RedoReason, type Shoot } from "@/lib/api";
+// Studio-screen client. Every action takes an explicit mode:
+//   "live" - the real FastAPI back end; requires an authenticated session (StudioAuthError otherwise)
+//   "demo" - an in-browser sample flow with canned images (MOCK_RESULTS); only via an explicit demo entry point
+// A missing or expired token NEVER falls back to demo (see studio-mode.ts).
+import { API_URL, api, newIdempotencyKey, uploadFiles, type RedoReason, type Shoot } from "@/lib/api";
+import { session } from "@/lib/session";
+import { isDemoId, readPath, shootPath, uploadPath, type StudioMode } from "@/lib/studio-mode";
 import { ANGLES, BACKEND_CATEGORY, MOCK_MODELS, MOCK_RESULTS, POSES } from "@/config/studio";
 import type {
   AiModel, ApparelCategory, ApparelCheck, Scene, ShootRequest, ShootResult, ShotImage, UploadedApparel,
 } from "@/lib/types";
 
-const isLive = () => !!tokenStore.get();
-const isMock = (id: string) => id.startsWith("mock-");
+const isLive = () => session.getStatus() === "authenticated";
+const isMock = isDemoId;
 const MOCK_KEY = "showpic_mock_shoots";
 const MOCK_DELAY_MS = 2500;
 
@@ -43,10 +47,11 @@ export async function getModels(): Promise<AiModel[]> {
   }
 }
 
-export async function uploadApparel(file: File, category: ApparelCategory): Promise<UploadedApparel> {
+export async function uploadApparel(file: File, category: ApparelCategory, mode: StudioMode): Promise<UploadedApparel> {
   const name = file.name.replace(/\.[^.]+$/, "") || "Apparel";
+  const path = uploadPath(mode, session.getStatus()); // throws StudioAuthError when live without a session
   const localUrl = URL.createObjectURL(file);
-  if (!isLive()) return { id: `mock-apparel-${rid()}`, url: localUrl, category, name };
+  if (path === "demo") return { id: `mock-apparel-${rid()}`, url: localUrl, category, name };
   const [key] = await uploadFiles([file]);
   const g = await api.createApparel({ name, category: BACKEND_CATEGORY[category], source_keys: [key] });
   return { id: g.id, url: g.image_url ?? localUrl, category, name: g.name };
@@ -101,8 +106,9 @@ export async function recheckApparel(id: string): Promise<ApparelCheck> {
   return waitForApparel(id);
 }
 
-export async function createShoot(req: ShootRequest): Promise<{ shootId: string; status: string }> {
-  if (isLive() && !isMock(req.apparelId)) {
+export async function createShoot(req: ShootRequest, mode: StudioMode): Promise<{ shootId: string; status: string }> {
+  // throws StudioAuthError (live without a session) or StudioModeError (real garment in demo, demo garment live)
+  if (shootPath(mode, session.getStatus(), req.apparelId) === "live") {
     const presets = await api.presets();
     const want = req.scene.toLowerCase().replace("é", "e");
     const preset =
@@ -189,7 +195,7 @@ function fromLive(s: Shoot, apparel: { name: string; url: string | null; categor
 }
 
 export async function getShoot(id: string): Promise<ShootResult> {
-  if (!isMock(id)) {
+  if (readPath(id) === "live") {
     const s = await api.shoot(id);
     const g = s.Apparel_id ? await api.Apparel(s.Apparel_id).catch(() => null) : null;
     return fromLive(s, { name: g?.name ?? "Your apparel", url: g?.clean_url ?? g?.image_url ?? null, category: g?.category ?? "" });
