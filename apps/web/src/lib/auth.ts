@@ -2,22 +2,22 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
-import { api, tokenStore } from "./api";
+import { useEffect } from "react";
+import { api } from "./api";
+import { session } from "./session";
+import { loginHref, useSession } from "./use-session";
 
-/** Client-side guard. In production, move to Supabase Auth with httpOnly cookies + middleware. */
+/** Client-side guard. Follows the shared session store, so a 401 anywhere (even a background poll) sends the user to
+ * sign in, with the "session expired" notice when the server rejected the token. */
 export function useRequireAuth() {
   const router = useRouter();
-  const [hasToken, setHasToken] = useState<boolean | null>(null);
+  const status = useSession();
   useEffect(() => {
-    const t = !!tokenStore.get();
-    setHasToken(t);
-    if (!t) router.replace("/login");
-  }, [router]);
-  const me = useQuery({ queryKey: ["me"], queryFn: api.me, enabled: hasToken === true });
-  useEffect(() => {
-    if (me.isError) router.replace("/login");
-  }, [me.isError, router]);
+    if (status === "unauthenticated" || status === "expired") {
+      router.replace(loginHref(window.location.pathname + window.location.search, status === "expired"));
+    }
+  }, [status, router]);
+  const me = useQuery({ queryKey: ["me"], queryFn: api.me, enabled: status === "authenticated" });
   return me;
 }
 
@@ -25,7 +25,7 @@ export function useLogout() {
   const router = useRouter();
   const qc = useQueryClient();
   return () => {
-    tokenStore.clear();
+    session.signOut();
     qc.clear();
     router.replace("/login");
   };

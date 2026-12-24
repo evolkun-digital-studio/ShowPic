@@ -3,8 +3,10 @@
 
 // Relative by default: the Next.js server proxies /api/* to the API container (see next.config.mjs), so the
 // browser only ever talks to the origin it loaded the page from. Set NEXT_PUBLIC_API_URL only to bypass the proxy.
+import { authFetch } from "./http";
+import { session } from "./session";
+
 export const API_URL = process.env.NEXT_PUBLIC_API_URL || "/api";
-const TOKEN_KEY = "studio_token";
 
 export type ApiErrorBody = { error: { code: string; message: string; details?: Record<string, unknown> } };
 
@@ -166,24 +168,23 @@ export type ModelRefMode = "inspiration" | "same_person";
 
 export type RedoReason = "colour" | "logo" | "print" | "fit" | "face" | "pose" | "background" | "other";
 
+/** Compatibility view of the session store. Use `session` (and useSession) for state; never clear the token here on
+ * your own: a 401 expires the session inside authFetch, sign-out goes through session.signOut(). */
 export const tokenStore = {
-  get: () => (typeof window === "undefined" ? null : window.localStorage.getItem(TOKEN_KEY)),
-  set: (t: string) => window.localStorage.setItem(TOKEN_KEY, t),
-  clear: () => window.localStorage.removeItem(TOKEN_KEY),
+  get: () => session.getToken(),
+  set: (t: string) => session.signIn(t),
+  clear: () => session.signOut(),
 };
 
 async function request<T>(path: string, init: RequestInit & { idempotencyKey?: string } = {}): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set("Content-Type", "application/json");
-  const token = tokenStore.get();
-  if (token) headers.set("Authorization", `Bearer ${token}`);
   if (init.idempotencyKey) headers.set("Idempotency-Key", init.idempotencyKey);
-  const res = await fetch(`${API_URL}${path}`, { ...init, headers });
+  const res = await authFetch(session, `${API_URL}${path}`, { ...init, headers });
   if (res.status === 204) return undefined as T;
   const body = await res.json().catch(() => null);
   if (!res.ok) {
     const err = (body as ApiErrorBody | null)?.error;
-    if (res.status === 401) tokenStore.clear();
     throw new ApiError(res.status, err?.code ?? "unknown", err?.message ?? `Request failed (${res.status})`, err?.details);
   }
   return body as T;
@@ -276,18 +277,14 @@ export const api = {
   },
   /** Saves a zip of the metadata-free copies of every kept image in the shoot. */
   downloadKeptZip: (shootId: string) => downloadFile(`${API_URL}/v1/shoots/${shootId}/download-zip`, "POST", "shoot.zip"),
-  eventsUrl: (shootId: string) => `${API_URL}/v1/shoots/${shootId}/events?token=${encodeURIComponent(tokenStore.get() ?? "")}`,
+  eventsUrl: (shootId: string) => `${API_URL}/v1/shoots/${shootId}/events?token=${encodeURIComponent(session.getToken() ?? "")}`,
 };
 
 /** Authenticated download: fetches with the bearer token, then saves under the server's attachment filename. */
 async function downloadFile(url: string, method: "GET" | "POST", fallbackName: string): Promise<void> {
-  const headers = new Headers();
-  const token = tokenStore.get();
-  if (token) headers.set("Authorization", `Bearer ${token}`);
-  const res = await fetch(url, { method, headers });
+  const res = await authFetch(session, url, { method });
   if (!res.ok) {
     const err = ((await res.json().catch(() => null)) as ApiErrorBody | null)?.error;
-    if (res.status === 401) tokenStore.clear();
     throw new ApiError(res.status, err?.code ?? "unknown", err?.message ?? `Download failed (${res.status})`, err?.details);
   }
   const name = /filename="?([^";]+)"?/i.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? fallbackName;

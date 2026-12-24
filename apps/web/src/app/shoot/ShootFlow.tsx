@@ -14,7 +14,9 @@ import {
 import {
   confirmApparelDetails, createShoot, getCredits, getShoot, recheckApparel, uploadApparel, waitForApparel,
 } from "@/lib/studio-api";
-import { api, tokenStore, type LookOption } from "@/lib/api";
+import { api, type LookOption } from "@/lib/api";
+import { modeFromSearch, type StudioMode } from "@/lib/studio-mode";
+import { loginHref, useSession } from "@/lib/use-session";
 import type { ApparelCategory, ApparelCheck, UploadedApparel } from "@/lib/types";
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
@@ -178,10 +180,12 @@ const solidBtn =
 
 export function ShootFlow() {
   const params = useSearchParams();
-  const [signedIn, setSignedIn] = useState(false);
-  useEffect(() => {
-    setSignedIn(!!tokenStore.get());
-  }, []);
+  // Demo is an explicit choice (?demo=1). Otherwise this is the real flow and needs a valid session: a missing or
+  // expired token shows the sign-in / session-expired screen below, never sample results.
+  const mode: StudioMode = modeFromSearch(params);
+  const demo = mode === "demo";
+  const sessionStatus = useSession(); // any 401 anywhere (e.g. the credits poll) flips this to "expired"
+  const signedIn = sessionStatus === "authenticated";
 
   const [step, setStep] = useState<Step>(params.get("shoot") ? 4 : 0);
 
@@ -210,7 +214,7 @@ export function ShootFlow() {
   const [varyModel, setVaryModel] = useState(false);
   // Age, body type and hair come from the server, the single source of truth for look options (signed in only;
   // demo shoots are not generated, so the demo shows just model and skin tone)
-  const lookOptions = useQuery({ queryKey: ["look-options"], queryFn: api.lookOptions, enabled: signedIn, staleTime: Infinity });
+  const lookOptions = useQuery({ queryKey: ["look-options"], queryFn: api.lookOptions, enabled: signedIn && !demo, staleTime: Infinity });
 
   // 4 · scene
   const [group, setGroup] = useState<SceneGroup | "all">("all");
@@ -234,8 +238,8 @@ export function ShootFlow() {
   // camera / light reach the prompt only when they can: no reference photo, or the reference is overridden
   const directionUsed = !hasReference || ownDirection;
   const cost = (situation?.credits ?? 1) * count;
-  const credits = useQuery({ queryKey: ["studio-credits"], queryFn: getCredits, enabled: signedIn, refetchInterval: 20_000 });
-  const lowCredits = signedIn && credits.data !== undefined && credits.data < cost;
+  const credits = useQuery({ queryKey: ["studio-credits"], queryFn: getCredits, enabled: signedIn && !demo, refetchInterval: 20_000 });
+  const lowCredits = signedIn && !demo && credits.data !== undefined && credits.data < cost;
 
   const shoot = useQuery({
     queryKey: ["studio-shoot", shootId],
@@ -262,7 +266,7 @@ export function ShootFlow() {
     setDetailsError(null);
     setStep(1); // the details screen shows as a skeleton while the garment uploads and is read
     try {
-      const a = await uploadApparel(file, category);
+      const a = await uploadApparel(file, category, mode); // live without a session: StudioAuthError
       if (run !== uploadRun.current) return;
       setApparel(a);
       const c = await waitForApparel(a.id);
@@ -326,7 +330,7 @@ export function ShootFlow() {
         camera: directionUsed ? camera : "auto", light: directionUsed ? light : "auto",
         ...(hasReference ? { styleStrength: ownDirection ? ("loose" as const) : ("match" as const) } : {}),
         ...(hasReference && !ownDirection && copyLook ? { copyLook: true } : {}),
-      });
+      }, mode);
       setShootId(id);
     } catch (e) {
       setStartError(e instanceof Error ? e.message : "Could not start the shoot.");
@@ -341,7 +345,7 @@ export function ShootFlow() {
     setDetails(EMPTY_DETAILS); setConfirmed(false); setDetailsError(null);
     setGender(null); setTone(null); setAge("any"); setBodyType("any"); setHair("any"); setVaryModel(false);
     setSituationId(null); setLight("auto"); setCamera("auto"); setOwnDirection(false);
-    window.history.replaceState(null, "", "/shoot");
+    window.history.replaceState(null, "", demo ? "/shoot?demo=1" : "/shoot");
   }
 
   const ready = check?.status === "ready";
@@ -364,14 +368,22 @@ export function ShootFlow() {
     return parts.join(" · ");
   }, [gender, tone, age, bodyType, hair, varyModel, lookOptions.data, situation, light, camera, hasReference, ownDirection, copyLook, directionUsed]);
 
+  if (!demo && !signedIn) return <SessionGate status={sessionStatus} />;
+
   return (
     <div className="flex min-h-[100dvh] flex-col bg-white font-jakarta text-[#0A0A0A]">
       <TopBar
         step={step}
         onBack={step > 0 && step < 4 ? () => setStep((step - 1) as Step) : undefined}
-        credits={signedIn ? credits.data : undefined}
-        demo={!signedIn}
+        credits={demo ? undefined : credits.data}
+        demo={demo}
       />
+      {demo && (
+        <p role="status" className="bg-[#FFF4E5] px-5 py-2.5 text-center text-[13px] font-semibold text-[#7A4B00]">
+          Demo mode: every result is a sample image. Nothing is generated from your photo.{" "}
+          <Link href={loginHref("/shoot")} className="underline underline-offset-4">Sign in for real photos</Link>
+        </p>
+      )}
 
       <main className="mx-auto w-full max-w-[1120px] flex-1 px-5 pb-40 pt-8 md:px-8 md:pt-12">
         {step === 0 && (
@@ -616,6 +628,38 @@ export function ShootFlow() {
   );
 }
 
+/* ------------------------------------------------------------------ session gate */
+
+/** Shown instead of the studio when there is no valid session. Never falls back to sample results: the demo is a
+ * separate, labelled entry point (?demo=1). */
+function SessionGate({ status }: { status: "loading" | "unauthenticated" | "expired" }) {
+  if (status === "loading") {
+    return (
+      <div className="flex min-h-[100dvh] items-center justify-center bg-white" aria-busy="true">
+        <Loader2 size={24} className="animate-spin text-[#5C5C58]" aria-label="Loading" />
+      </div>
+    );
+  }
+  const expired = status === "expired";
+  const next = window.location.pathname + window.location.search;
+  return (
+    <div className="flex min-h-[100dvh] items-center justify-center bg-white px-5 font-jakarta text-[#0A0A0A]">
+      <div className="w-full max-w-[420px] text-center">
+        <h1 className="text-[28px] font-bold tracking-tight">{expired ? "Your session expired" : "Sign in to start a shoot"}</h1>
+        <p className="mt-3 text-[15px] text-[#5C5C58]">
+          {expired ? "Sign in again to continue. Nothing you started was lost." : "Your photos are generated from your own garment, so you need an account."}
+        </p>
+        <div className="mt-8 flex flex-col items-center gap-3">
+          <Link href={loginHref(next, expired)} className={solidBtn}>Sign in{expired ? " again" : ""}</Link>
+          <Link href="/shoot?demo=1" className="mt-2 text-[13.5px] font-semibold text-[#5C5C58] underline underline-offset-4">
+            Or try the demo with sample images
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /* ------------------------------------------------------------------ chrome */
 
 function TopBar({ step, onBack, credits, demo }: { step: Step; onBack?: () => void; credits?: number; demo: boolean }) {
@@ -654,7 +698,10 @@ function TopBar({ step, onBack, credits, demo }: { step: Step; onBack?: () => vo
 
         <div className="flex justify-end">
           {demo ? (
-            <Link href="/login" className="rounded-full bg-[#F3F3F1] px-4 py-2 text-[13px] font-semibold hover:bg-[#EAEAE6]">Sign in</Link>
+            <span className="flex items-center gap-2">
+              <span className="rounded-full bg-[#FFF4E5] px-3 py-1.5 text-[12px] font-bold uppercase tracking-wide text-[#7A4B00]">Demo</span>
+              <Link href={loginHref("/shoot")} className="rounded-full bg-[#F3F3F1] px-4 py-2 text-[13px] font-semibold hover:bg-[#EAEAE6]">Sign in</Link>
+            </span>
           ) : (
             <Link href="/credits" className="flex items-center gap-2 rounded-full bg-[#F3F3F1] px-4 py-2 text-[13px] font-semibold hover:bg-[#EAEAE6]">
               <span aria-hidden className="h-2 w-2 rounded-full bg-[var(--accent)]" />
