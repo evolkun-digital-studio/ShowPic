@@ -20,7 +20,7 @@ from app.core.config import settings
 from app.core.redis import publish_shoot_event
 from app.db.models import Apparel, BrandModel, Output, OutputAttempt, ProviderCall, Shoot
 from app.db.session import sync_session
-from app.modules.credits import ledger
+from app.modules.credits import output_credits
 from app.workers import previews
 
 log = logging.getLogger("pipeline")
@@ -734,12 +734,15 @@ def rescore_output(output_id: uuid.UUID) -> str | None:
 
 
 def fail_output(output_id: uuid.UUID, reason: str) -> None:
+    """generating -> failed, and its reservation goes back in the same transaction (exactly once)."""
     with sync_session() as db:
-        db.execute(
+        res = db.execute(
             update(Output)
             .where(Output.id == output_id, Output.status == "generating")
             .values(status="failed", qa_details={"error": reason[:500]}, updated_at=func.now())
         )
+        if res.rowcount:
+            output_credits.release_failed(db, output_id)
 
 
 def finish_shoot(shoot_id: uuid.UUID) -> str:
@@ -757,7 +760,7 @@ def finish_shoot(shoot_id: uuid.UUID) -> str:
         )
         if res.rowcount and not ok:
             shoot = db.get(Shoot, shoot_id)
-            ledger.release_remaining(db, shoot.workspace_id, shoot_id, note="shoot failed")
+            output_credits.release_unkept(db, shoot.workspace_id, shoot_id, note="shoot failed")
             shoot.finalized_at = datetime.now(UTC)
     emit(shoot_id, type="shoot", status=new_status)
     return new_status
@@ -769,6 +772,7 @@ def fail_shoot(shoot_id: uuid.UUID, reason: str) -> None:
             text("UPDATE outputs SET status='failed' WHERE shoot_id=:id AND status IN ('pending','generating')"),
             {"id": shoot_id},
         )
+        output_credits.release_failed_in_shoot(db, shoot_id)
         shoot = db.get(Shoot, shoot_id)
         if shoot and shoot.status in ("queued", "processing"):
             ok = db.scalar(
@@ -779,6 +783,6 @@ def fail_shoot(shoot_id: uuid.UUID, reason: str) -> None:
             shoot.status = "done" if ok else "failed"
             shoot.error = reason[:500]
             if not ok and shoot.finalized_at is None:
-                ledger.release_remaining(db, shoot.workspace_id, shoot_id, note=f"failed: {reason[:80]}")
+                output_credits.release_unkept(db, shoot.workspace_id, shoot_id, note=f"failed: {reason[:80]}")
                 shoot.finalized_at = datetime.now(UTC)
     emit(shoot_id, type="shoot", status="failed", error=reason)

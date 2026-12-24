@@ -11,7 +11,7 @@ from app.core.cleaner import CleanerError
 from app.core.config import settings
 from app.db.models import Apparel, Output, Shoot
 from app.db.session import sync_session
-from app.modules.credits import ledger
+from app.modules.credits import output_credits
 from app.modules.shoots import cleaning
 from app.workers import pipeline, previews
 from app.workers.celery_app import app
@@ -151,11 +151,17 @@ def sweep():
     cutoff = datetime.now(UTC) - timedelta(minutes=settings.heartbeat_timeout_minutes)
     with sync_session() as db:
         stuck = db.scalars(select(Shoot.id).where(Shoot.status == "processing", Shoot.heartbeat_at < cutoff)).all()
-        db.execute(
-            text("""UPDATE outputs SET status='failed', qa_details = qa_details || '{"error":"timed out"}'
-                           WHERE status='generating' AND updated_at < :cutoff"""),
-            {"cutoff": cutoff},
+        timed_out = (
+            db.execute(
+                text("""UPDATE outputs SET status='failed', qa_details = qa_details || '{"error":"timed out"}'
+                           WHERE status='generating' AND updated_at < :cutoff RETURNING id"""),
+                {"cutoff": cutoff},
+            )
+            .scalars()
+            .all()
         )
+        for oid in timed_out:  # same transaction: each timed-out image returns its credit exactly once
+            output_credits.release_failed(db, oid, note="timed out")
     for sid in stuck:
         pipeline.fail_shoot(sid, "timed out (no worker heartbeat)")
     for gid in pipeline.stuck_Apparels():
@@ -177,7 +183,7 @@ def auto_finalize(days: int = 7):
             )
         ).all()
         for s in shoots:
-            ledger.release_remaining(db, s.workspace_id, s.id, note="auto-finalised")
+            output_credits.release_unkept(db, s.workspace_id, s.id, note="auto-finalised")
             s.finalized_at = datetime.now(UTC)
             n += 1
     return n

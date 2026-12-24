@@ -27,7 +27,7 @@ from app.core.redis import async_redis, rate_limit, shoot_channel
 from app.core.security import CurrentUser, current_user, current_user_sse
 from app.db.models import Apparel, BrandModel, Output, Preset, ProviderCall, Shoot
 from app.db.session import get_db
-from app.modules.credits import ledger
+from app.modules.credits import ledger, output_credits
 from app.modules.shoots import cleaning
 from app.workers import previews
 
@@ -439,8 +439,8 @@ async def keep_output(
         raise AppError("shoot_finalised", "This shoot is finalised; unkept credits were already returned", 409)
     if out.status not in ("ready", "needs_review"):
         raise AppError("output_not_ready", "Only finished images can be kept", 409)
-    cost = int(shoot.preset_snapshot.get("credits_per_image", 1))
-    await db.run_sync(lambda s: ledger.capture_for_output(s, user.workspace_id, shoot.id, out.id, cost))
+    cost = output_credits.per_image_cost(shoot.preset_snapshot)
+    await db.run_sync(lambda s: output_credits.capture_kept(s, user.workspace_id, shoot.id, out.id, cost))
     out.kept_at = datetime.now(UTC)
     await db.commit()
     _enqueue_clean(out.id)  # after the commit, so keeping stays instant; the sweep re-enqueues if this is lost
@@ -606,7 +606,7 @@ async def finalize_shoot(
         )
         if busy:
             raise AppError("shoot_busy", "Wait for all images to finish before finalising", 409)
-        await db.run_sync(lambda s: ledger.release_remaining(s, user.workspace_id, shoot.id))
+        await db.run_sync(lambda s: output_credits.release_unkept(s, user.workspace_id, shoot.id))
         await db.execute(update(Shoot).where(Shoot.id == shoot.id).values(finalized_at=func.now()))
         await db.commit()
         await db.refresh(shoot)

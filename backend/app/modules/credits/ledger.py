@@ -3,7 +3,9 @@
 Flow for a shoot of N images at C credits each:
   hold     -N*C  (shoot)    when the shoot is created
   keep     capture -C (output) + release +C (shoot)  -> net 0, the held credit becomes a charge
+  fail     release +C (shoot)   as soon as one image fails (exactly once: output_credits.release_failed)
   finalize release +remaining (shoot)  for every image not kept (or all of them if the shoot failed)
+Per-output state (outputs.credit_state) moves with these rows: see app.modules.credits.output_credits.
 
 Every function runs inside the caller's transaction and takes a per-workspace advisory lock first,
 so concurrent requests serialise per workspace and the balance can never go negative or double-charge.
@@ -90,6 +92,31 @@ def capture_for_output(db: Session, workspace_id, shoot_id, output_id, cost: int
         raise AppError("hold_exhausted", "This shoot has no held credits left (already finalised?)", 409)
     _insert(db, workspace_id, -cost, "capture", "output", output_id)
     _insert(db, workspace_id, cost, "release", "shoot", shoot_id, "converted to capture")
+
+
+def release_for_output(db: Session, workspace_id, shoot_id, output_id, cost: int, note: str = "failed output") -> int:
+    """Return one output's share of the shoot hold (never more than is still held). Callers make it exactly-once
+    with a compare-and-set on outputs.credit_state in the same transaction (app.modules.credits.output_credits)."""
+    _lock(db, workspace_id)
+    released = min(cost, remaining_hold(db, shoot_id))
+    if released <= 0:
+        return 0
+    _insert(db, workspace_id, released, "release", "shoot", shoot_id, f"{note} {output_id}")
+    return released
+
+
+def reserve_for_output(db: Session, workspace_id, shoot_id, output_id, cost: int) -> None:
+    """Hold credit again for one output whose reservation was already returned (it is about to be kept)."""
+    _lock(db, workspace_id)
+    available = balance(db, workspace_id)
+    if available < cost:
+        raise AppError(
+            "insufficient_credits",
+            "This image's credit was returned when it failed; keeping it now needs that credit again",
+            402,
+            {"balance": available, "cost": cost},
+        )
+    _insert(db, workspace_id, -cost, "hold", "shoot", shoot_id, f"re-reserved for output {output_id}")
 
 
 def release_remaining(db: Session, workspace_id, shoot_id, note: str = "finalised") -> int:
