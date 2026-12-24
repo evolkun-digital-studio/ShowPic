@@ -1,0 +1,8 @@
+{
+  // CI/typecheck entry point. tsconfig.json also includes .next-dev/** (Next adds it for `next dev`), which goes
+  // stale when routes are deleted while no dev server runs. `npm run typecheck` regenerates .next/types with
+  // `next typegen` and checks against those only.
+  "extends": "./tsconfig.json",
+  "include": ["**/*.ts", "**/*.tsx", "next-env.d.ts", ".next/types/**/*.ts"],
+  "exclude": ["node_modules", ".next-dev", ".next/dev", ".next/standalone", "cache"]
+}

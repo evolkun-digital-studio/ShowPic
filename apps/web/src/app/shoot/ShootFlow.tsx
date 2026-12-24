@@ -923,14 +923,14 @@ function ResultStep({ starting, startError, shoot, shootError, count, summary, o
   const working = !startError && !failed && !shootError && !done;
   const n = shoot?.shots ?? count;
   // Real elapsed time while the shoot runs (no fake progress): counted from when this screen started waiting
-  const startedAt = useRef(Date.now());
-  const [now, setNow] = useState(Date.now());
+  const [startedAt] = useState(() => Date.now());
+  const [now, setNow] = useState(startedAt);
   useEffect(() => {
     if (!working) return;
     const t = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(t);
   }, [working]);
-  const elapsed = Math.max(0, Math.round((now - startedAt.current) / 1000));
+  const elapsed = Math.max(0, Math.round((now - startedAt) / 1000));
   return (
     <>
       <Heading

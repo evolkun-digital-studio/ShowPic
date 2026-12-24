@@ -13,6 +13,9 @@ const WEB_ROOT = dirname(fileURLToPath(import.meta.url));
 const nextConfig = {
   // Keep development and production builds from overwriting each other's server chunks.
   distDir: process.env.NODE_ENV === "development" ? ".next-dev" : ".next",
+  // tsconfig.json also lists .next-dev/** for `next dev`; those types go stale when a route is deleted while no dev
+  // server runs, so builds and `npm run typecheck` read only their own freshly generated .next/types.
+  typescript: { tsconfigPath: process.env.NODE_ENV === "development" ? "tsconfig.json" : "tsconfig.typecheck.json" },
   output: "standalone",
   reactStrictMode: true,
   turbopack: { root: WEB_ROOT },

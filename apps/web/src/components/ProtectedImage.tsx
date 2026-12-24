@@ -54,7 +54,10 @@ export function ProtectedImage({
   const [attempt, setAttempt] = useState(0);
   const refreshed = useRef(false);
   const refresh = useRef(onRefresh);
-  refresh.current = onRefresh;
+  // Keep the latest callback without re-running the load effect (refs may only be written outside render)
+  useEffect(() => {
+    refresh.current = onRefresh;
+  }, [onRefresh]);
 
   useEffect(() => registerProtectedImage(preview), [preview]);
 
