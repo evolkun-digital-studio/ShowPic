@@ -31,6 +31,20 @@
         "crop": "head-to-toe with headroom",
         "pose_gendered": false
       },
+      "subject": {
+        "hair": "short dark curly hair, mostly hidden under the cap, curls showing at the nape and over the ear",
+        "grooming": "clean-shaven, natural brows, no visible makeup",
+        "expression": "neutral and relaxed, lips closed, no smile",
+        "gaze": "away over the shoulder to frame left",
+        "head": "turned about 90 degrees over the shoulder into profile toward frame left, level, no tilt",
+        "body_orientation": "fully away, back to the camera",
+        "hands": "frame-right arm hanging loosely at the side; frame-left hand tucked at the trouser pocket",
+        "accessories": "white six-panel cap worn forward with a curved brim; a khaki cloth rag hanging from the back pocket",
+        "footwear": "black leather low shoes with white trim",
+        "other_garments": "a white long-sleeve layer under the short-sleeve top; loose sand-beige canvas carpenter trousers, slightly worn with a few paint flecks, stacked at the ankle",
+        "props": "none",
+        "background_detail": "barrel-vaulted brick ceiling with one fluorescent tube, grey breeze-block back wall, a gutted car shell with metal shelving inside, stacked tyres at frame right, a loose car door and alloy wheel at frame left, dust sheets and cardboard boxes, red-painted concrete floor"
+      },
       "match_strict": true,
       "subject_gender": "man"
     },
@@ -63,6 +77,20 @@
         "pose": "Back to camera, standing upright with level shoulders, head turned to her right into a clean profile, gaze off to frame right, arms relaxed at the sides.",
         "crop": "hip-up with headroom, framed by the dark windscreen edges and dashboard in the foreground",
         "pose_gendered": false
+      },
+      "subject": {
+        "hair": "dark hair slicked back tight from the face into a small low bun, a few flyaways",
+        "grooming": "groomed brows, natural makeup with a soft matte lip",
+        "expression": "calm and composed, lips closed, no smile",
+        "gaze": "away to frame right, past the camera",
+        "head": "turned into a clean profile toward frame right, chin level",
+        "body_orientation": "fully away, back to the camera, shoulders level",
+        "hands": "arms relaxed at the sides; only the frame-right forearm visible, hanging loosely",
+        "accessories": "slim dark oval sunglasses, small gold hoop earrings",
+        "footwear": "not in frame",
+        "other_garments": "none visible; the top is the only garment in frame",
+        "props": "none",
+        "background_detail": "seen through the windscreen of a vintage convertible: dark dashboard and rear-view mirror in the foreground with reflections on the glass; behind her round clipped olive trees, a terracotta building and agave leaves under a clear blue sky"
       },
       "match_strict": true,
       "subject_gender": "woman"
@@ -97,6 +125,20 @@
         "crop": "head-to-toe seen from above, head large at the top and feet small at the bottom",
         "pose_gendered": false
       },
+      "subject": {
+        "hair": "short hair almost fully covered by a black knit beanie pulled low over the ears, short twists showing at the sides",
+        "grooming": "thin moustache and light chin stubble, natural brows, tattooed forearms",
+        "expression": "cool and unsmiling, lips closed in a slight pout",
+        "gaze": "straight up into the lens",
+        "head": "chin raised and head tipped back to look up at the camera above, slight tilt toward frame right",
+        "body_orientation": "square to camera, seen from above",
+        "hands": "both hands in the trouser pockets",
+        "accessories": "black knit beanie, black wraparound oval sunglasses, silver chain necklace, small ear piercings",
+        "footwear": "red-and-white leather low-top sneakers",
+        "other_garments": "a black crew-neck layer showing at the neckline under the top; dark loose cargo trousers",
+        "props": "none",
+        "background_detail": "red seamless backdrop and floor, a bright pool of light around the feet falling off to near-black at the edges, the model's long shadow cast toward frame left"
+      },
       "match_strict": false,
       "subject_gender": "man"
     },
@@ -129,6 +171,20 @@
         "pose": "Facing the camera, right arm stretched out to the side holding a fence post at shoulder height, left arm hanging by the side, weight on the back leg, chin slightly lowered, direct gaze into the lens.",
         "crop": "thigh-up, camera below chest height looking up, open sky behind",
         "pose_gendered": false
+      },
+      "subject": {
+        "hair": "tight cornrow braids running straight back from the hairline",
+        "grooming": "thin moustache and light chin beard, natural brows",
+        "expression": "serious and self-assured, lips closed in a slight pout, no smile",
+        "gaze": "direct into the lens",
+        "head": "chin slightly lowered, head tilted a touch toward frame left",
+        "body_orientation": "square to camera, leaning slightly toward frame left",
+        "hands": "frame-left arm stretched out to the side gripping a fence post at shoulder height; frame-right arm hanging by the side, fingers loosely curled",
+        "accessories": "small stud earring, thin gold chain barely visible at the neck",
+        "footwear": "not in frame",
+        "other_garments": "loose black knee-length shorts",
+        "props": "a weathered green metal fence post, gripped with one hand",
+        "background_detail": "green chain-link fence with a barbed top rail against a blue sky with wispy clouds; low apartment blocks, palm trees and shipping containers far behind"
       },
       "match_strict": true,
       "subject_gender": "man"
@@ -163,6 +219,20 @@
         "crop": "thigh-up with headroom; dragged shutter blurs the people behind while the flash freezes the subject",
         "pose_gendered": false
       },
+      "subject": {
+        "hair": "brown hair pulled up into a loose messy bun high on the back of the head, wisps at the nape",
+        "grooming": "groomed brows, natural makeup",
+        "expression": "relaxed, lips slightly parted as if mid-conversation, no smile",
+        "gaze": "away to frame left",
+        "head": "turned into profile toward frame left, chin level",
+        "body_orientation": "back to the camera, angled slightly toward frame left",
+        "hands": "frame-left hand raised to chest height holding a stemmed glass; the other arm relaxed at the side",
+        "accessories": "black rectangular glasses, gold drop earrings, thin gold chain necklace, beaded bracelet on the glass hand",
+        "footwear": "not in frame",
+        "other_garments": "light-wash high-waisted baggy jeans",
+        "props": "a stemmed glass of white wine",
+        "background_detail": "dim bar with backlit shelves of bottles, motion-blurred guests in white tees behind, one seated with a red handbag, dark floor"
+      },
       "match_strict": true,
       "subject_gender": "woman"
     },
@@ -195,6 +265,20 @@
         "pose": "Back to camera, standing with weight even on both feet, right hand holding a phone to the right ear, left arm hanging straight, head slightly bowed.",
         "crop": "head-to-toe, small in the frame with lots of road around, seen from above",
         "pose_gendered": false
+      },
+      "subject": {
+        "hair": "cornrow braids running straight back",
+        "grooming": "not visible; the face is turned away",
+        "expression": "not visible; the face is turned away",
+        "gaze": "down and away, toward the road ahead",
+        "head": "slightly bowed, turned a little toward the phone",
+        "body_orientation": "fully away, back to the camera, seen from above and behind",
+        "hands": "frame-left hand holding a phone to the ear; frame-right arm hanging straight, hand by the thigh",
+        "accessories": "none visible",
+        "footwear": "black low-top sneakers",
+        "other_garments": "loose black cargo trousers with side pockets, pooling over the shoes",
+        "props": "a black smartphone held to the ear",
+        "background_detail": "empty asphalt road with double yellow lines and white road markings, a black cast-iron bollard on the kerb in the foreground, stone pavement, black iron railings and a pale stone classical building behind"
       },
       "match_strict": true,
       "subject_gender": "man"
@@ -229,6 +313,20 @@
         "crop": "full body, feet closest to a low camera",
         "pose_gendered": true
       },
+      "subject": {
+        "hair": "long dark-brown hair with soft waves, gathered and lifted at the back of the head by both hands, loose strands around the face",
+        "grooming": "groomed brows, natural makeup with a muted mauve lip, a small tattoo on the upper arm",
+        "expression": "cool and detached, lips closed in a slight pout, no smile",
+        "gaze": "past the camera to frame left",
+        "head": "chin slightly raised, head turned a little toward frame left, resting back against the wall",
+        "body_orientation": "seated side-on along the ledge, torso turned toward the camera, legs stretched toward the lens",
+        "hands": "both hands behind the head, gathering and lifting the hair",
+        "accessories": "amber-tinted aviator sunglasses, small stud earrings, thin bracelet",
+        "footwear": "brown suede low-top sneakers with white side stripes and white soles, soles toward the lens",
+        "other_garments": "light-wash baggy straight-leg jeans",
+        "props": "none",
+        "background_detail": "pale granite wall and ledge, a rusted metal pole covered in stickers and posters at frame left, a street lamp and trees beyond, a dark shopfront sign at top right"
+      },
       "match_strict": true,
       "subject_gender": "woman"
     },
@@ -261,6 +359,20 @@
         "pose": "Walking toward the camera mid-stride, shoulders square, arms relaxed close to the body, chin level, head turned slightly with the gaze off to frame right.",
         "crop": "thigh-up with a little headroom; passing car behind blurred by motion",
         "pose_gendered": false
+      },
+      "subject": {
+        "hair": "long straight dark-brown hair, tucked behind the ear on the camera side and falling behind the shoulders",
+        "grooming": "groomed brows, natural makeup with a soft lip",
+        "expression": "composed and aloof, lips closed, no smile",
+        "gaze": "off to frame right, past the camera",
+        "head": "chin level, head turned slightly toward frame right",
+        "body_orientation": "square to camera, walking toward the lens",
+        "hands": "arms relaxed close to the body, hands down at the hips out of sight",
+        "accessories": "small narrow oval sunglasses with thin gold frames, large silver hoop earrings",
+        "footwear": "not in frame",
+        "other_garments": "metallic silver wide-leg trousers",
+        "props": "none",
+        "background_detail": "grey stone building with air-conditioning units, a bare tree, a motion-blurred orange-red car passing behind, a pedestrian in a yellow-and-white jacket at frame right"
       },
       "match_strict": true,
       "subject_gender": "woman"
@@ -296,6 +408,20 @@
         "crop": "head-to-toe seated, shoes at the bottom edge",
         "pose_gendered": false
       },
+      "subject": {
+        "hair": "long straight dark hair worn down past the shoulders under a cap",
+        "grooming": "natural makeup, groomed brows",
+        "expression": "laughing openly, wide smile showing teeth",
+        "gaze": "eyes closed",
+        "head": "tipped back slightly against the car, turned a touch toward frame left",
+        "body_orientation": "square to camera, sitting on the ground leaning back against the car",
+        "hands": "frame-left forearm resting on the bent knee, hand hanging loose; frame-right hand resting on a tote bag in the lap",
+        "accessories": "plain royal-blue six-panel cap with a curved brim, small hoop earrings, dark watch",
+        "footwear": "white leather low-top sneakers with black side stripes and gum soles, white crew socks",
+        "other_garments": "short white shorts",
+        "props": "a natural canvas tote bag resting on the lap",
+        "background_detail": "a red vintage saloon car door and chrome hubcap wheel behind her, dark asphalt with a painted white parking line, low golden sun casting her shadow on the car"
+      },
       "match_strict": true,
       "subject_gender": "woman"
     },
@@ -329,6 +455,20 @@
         "crop": "head to knees on a diagonal across the frame, seen from above",
         "pose_gendered": true
       },
+      "subject": {
+        "hair": "dark hair slicked back into a high bun with a centre parting",
+        "grooming": "defined brows, natural makeup with a nude-brown lip, neutral manicure",
+        "expression": "cool and unimpressed, lips closed in a slight pout",
+        "gaze": "direct into the lens, over the top of the sunglasses",
+        "head": "chin lowered, head tilted slightly toward frame left",
+        "body_orientation": "lying on her side along the sofa, torso turned toward the camera",
+        "hands": "frame-left hand holding a phone receiver to the ear; the other arm propped on the seat, hand resting flat",
+        "accessories": "small black oval sunglasses worn low on the nose, silver rings",
+        "footwear": "not in frame",
+        "other_garments": "mid-blue straight-leg jeans",
+        "props": "a green retro telephone receiver on a coiled cord; a beaded clutch bag and a small pink box on the sofa",
+        "background_detail": "a green tweed button-tufted retro sofa filling the frame, plain white wall above"
+      },
       "match_strict": true,
       "subject_gender": "woman"
     },
@@ -361,6 +501,20 @@
         "pose": "Standing square to the camera, arms hanging relaxed at the sides, head tilted slightly to her right, chin lowered, direct gaze into the lens.",
         "crop": "knee-up, strong fisheye curvature with dark circular edges at the corners",
         "pose_gendered": false
+      },
+      "subject": {
+        "hair": "shoulder-length messy dark-blonde hair, centre-parted, loose and tousled",
+        "grooming": "natural brows, minimal makeup, a nose piercing, tattooed forearms",
+        "expression": "neutral and cool, lips closed in a slight pout",
+        "gaze": "direct into the lens",
+        "head": "chin lowered, head tilted slightly toward frame left",
+        "body_orientation": "square to camera",
+        "hands": "arms hanging relaxed at the sides, hands loose by the thighs",
+        "accessories": "black choker and a thin chain with a small cross pendant, black cord bracelets on one wrist, a silver watch on the other",
+        "footwear": "not in frame",
+        "other_garments": "black shorts mostly hidden under the long top",
+        "props": "none",
+        "background_detail": "outdoor basketball court with a hoop and net at top left, faded painted lines on worn asphalt, a graffiti-covered wall, tall concrete apartment blocks, blue sky with white clouds"
       },
       "match_strict": false,
       "subject_gender": "woman"

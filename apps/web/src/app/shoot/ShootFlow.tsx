@@ -220,6 +220,8 @@ export function ShootFlow() {
   // A situation with a library photo copies that photo's light and camera (style_strength "match"). Turning this on
   // shows the pickers and lets them override the reference look ("loose").
   const [ownDirection, setOwnDirection] = useState(false);
+  // Also copy the reference photo's hair and styling (copy_look), even over the hair picked in step 2
+  const [copyLook, setCopyLook] = useState(false);
   const [count, setCount] = useState<number>(2);
 
   // 5 · photos
@@ -323,6 +325,7 @@ export function ShootFlow() {
         presetSlug: situation.preset, styleId: situation.styleId, gender, skinTone: tone, sceneLabel: situation.label,
         camera: directionUsed ? camera : "auto", light: directionUsed ? light : "auto",
         ...(hasReference ? { styleStrength: ownDirection ? ("loose" as const) : ("match" as const) } : {}),
+        ...(hasReference && !ownDirection && copyLook ? { copyLook: true } : {}),
       });
       setShootId(id);
     } catch (e) {
@@ -355,10 +358,11 @@ export function ShootFlow() {
     if (varyModel) parts.push("Different model per photo");
     if (situation) parts.push(situation.label);
     if (hasReference && !ownDirection) parts.push("Reference light & camera");
+    if (hasReference && !ownDirection && copyLook) parts.push("Reference hair & styling");
     if (directionUsed && light !== "auto") parts.push(LIGHTS.find((l) => l.id === light)!.label);
     if (directionUsed && camera !== "auto") parts.push(CAMERA_ANGLES.find((c) => c.id === camera)!.label);
     return parts.join(" · ");
-  }, [gender, tone, age, bodyType, hair, varyModel, lookOptions.data, situation, light, camera, hasReference, ownDirection, directionUsed]);
+  }, [gender, tone, age, bodyType, hair, varyModel, lookOptions.data, situation, light, camera, hasReference, ownDirection, copyLook, directionUsed]);
 
   return (
     <div className="flex min-h-[100dvh] flex-col bg-white font-jakarta text-[#0A0A0A]">
@@ -485,6 +489,24 @@ export function ShootFlow() {
                 ))}
               </div>
             </Section>
+            {hasReference && !ownDirection && (
+              <Section title="Look">
+                <label className="flex max-w-[620px] cursor-pointer items-start gap-3 rounded-[18px] bg-[#F7F7F5] p-4">
+                  <input
+                    type="checkbox"
+                    className="mt-1 size-4 accent-[#0A0A0A]"
+                    checked={copyLook}
+                    onChange={(e) => setCopyLook(e.target.checked)}
+                  />
+                  <span className="text-[14px] leading-relaxed">
+                    <span className="font-semibold">Copy this look&apos;s hair and styling</span>
+                    <span className="block text-[#6B6B67]">
+                      Hair, grooming, shoes, accessories and the other clothes follow the &quot;{situation!.label}&quot; photo, even over your hair pick. The model&apos;s face is always different.
+                    </span>
+                  </span>
+                </label>
+              </Section>
+            )}
             {hasReference && (
               <Section title="Light & camera">
                 <label className="flex max-w-[620px] cursor-pointer items-start gap-3 rounded-[18px] bg-[#F7F7F5] p-4">

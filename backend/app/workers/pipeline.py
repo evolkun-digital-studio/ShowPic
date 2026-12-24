@@ -321,6 +321,8 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
     style_png = None  # the STYLE REFERENCE bytes sent, for qa.style_match
     style_pose_mode = None  # "exact" / "adapted" once a library photo is used (prompts.pose_mode)
     resolved_look = None  # photoshoots: the look used for this image (dataset bias report)
+    copy_look = False
+    subject_source = None  # photoshoots under match: who set each subject field (prompts.subject_source)
     with sync_session() as db:
         shoot = db.get(Shoot, shoot_id)
         from app.ai.tools import registry
@@ -392,6 +394,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
             mode = "custom" if shoot.prompt_mode == "custom" else "realistic"
             # missing (shoots made before style_strength) = loose: exactly the prompt those shoots had
             style_strength = prompts.style_strength_of(shoot.params)
+            copy_look = bool((shoot.params or {}).get("copy_look"))  # missing (older shoots) = off
             prompt = prompts.build_prompt(
                 shoot.preset_snapshot,
                 apparel.Apparel_json,
@@ -403,7 +406,16 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
                 image_labels=image_labels,
                 style={"guide": style_library.style_guide(), "entry": style_entry} if style_entry else None,
                 style_strength=style_strength,
+                copy_look=copy_look,
             )
+            # which subject field the reference drove and which the customer's pick (match only; dataset report)
+            if style_entry and prompts.effective_style_strength(style_strength, mode) == "match":
+                subject_source = prompts.subject_source(
+                    style_entry,
+                    prompts.resolve_look(shoot.look, output.position),
+                    copy_look=copy_look,
+                    brand_model=bm is not None,
+                )
             resolved_look = prompts.resolve_look(
                 shoot.look,
                 output.position,
@@ -599,6 +611,8 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID) -> str:
                     # so the dataset can measure whether adapted poses score worse than exact ones
                     "style_subject_gender": style_entry["subject_gender"] if style_entry else None,
                     "style_pose_mode": style_pose_mode,
+                    "copy_look": copy_look,
+                    **({"subject_source": subject_source} if subject_source is not None else {}),
                     "input_images": image_labels,
                     "input_image_sizes": input_sizes,  # [w, h] per input image, same order as input_images
                     **({"style_strength": style_strength} if style_strength else {}),

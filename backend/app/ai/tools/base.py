@@ -61,6 +61,9 @@ class TryParams(Params):
     # camera / light are ignored; loose: the reference is mood only and camera / light win. Stored shoots without
     # it are treated as loose, so they regenerate exactly as before.
     style_strength: Literal[prompts.STYLE_STRENGTHS] = prompts.DEFAULT_STYLE_STRENGTH  # type: ignore[valid-type]
+    # Under match: the library photo's hair, grooming, accessories, footwear and other garments win over the look's
+    # picks. Never the face or the person (region, skin tone, age, gender, body). Missing (older shoots) = off.
+    copy_look: bool = False
 
     @field_validator("style_id")
     @classmethod

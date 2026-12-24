@@ -261,6 +261,7 @@ export const api = {
       camera?: string;
       light?: string;
       style_strength?: "match" | "light_only" | "loose";
+      copy_look?: boolean;
     },
     idempotencyKey: string,
   ) => post<Shoot>("/v1/shoots", d, { idempotencyKey }),

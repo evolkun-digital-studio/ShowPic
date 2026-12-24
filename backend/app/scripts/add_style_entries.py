@@ -5,7 +5,8 @@
 Each image is re-encoded (metadata stripped, long side capped at imaging.MAX_SIDE), copied into
 style_library/images as NN-slug.ext and appended to library.json as a skeleton entry: the id, file, group tags and
 the fields the script can measure (the grade, from imaging.grade_stats). Everything that has to be seen by eye -
-framing, angle, setting, light, pose, lens, crop, subject_gender - is written as null.
+framing, angle, setting, light, pose, lens, crop, subject_gender and the whole `subject` block (hair, expression,
+gaze, hands, accessories, ...) - is written as null.
 
 Null fields do not validate: style_library.load_library() raises until a person fills them in, so a half-described
 entry can never reach a customer's shoot. Run `--check` to list what is still missing.
@@ -29,6 +30,7 @@ from app.ai.style_library import (
     PHOTOGRAPHY_BOOL,
     PHOTOGRAPHY_CHOICES,
     PHOTOGRAPHY_KEYS,
+    SUBJECT_KEYS,
     LibraryError,
 )
 
@@ -81,6 +83,7 @@ def skeleton(entry_id: str, filename: str, group: str, data: bytes) -> dict:
         **{k: None for k in BY_EYE},
         "tags": list(GROUPS[group]),
         "photography": photography,
+        "subject": {k: None for k in SUBJECT_KEYS},  # all by eye: how the subject is presented
         "match_strict": True,
     }
 
@@ -89,6 +92,8 @@ def missing_fields(entry: dict) -> list[str]:
     out = [k for k in BY_EYE if entry.get(k) is None]
     ph = entry.get("photography") or {}
     out += [f"photography.{k}" for k in sorted(PHOTOGRAPHY_KEYS) if ph.get(k) is None]
+    sub = entry.get("subject") or {}
+    out += [f"subject.{k}" for k in SUBJECT_KEYS if not (isinstance(sub.get(k), str) and sub[k].strip())]
     # a value outside its vocabulary is as unusable as a missing one
     out += [
         f"photography.{k} ({ph[k]!r})"

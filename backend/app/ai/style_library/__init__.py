@@ -7,6 +7,10 @@ Every entry carries a `photography` block (lens, distance, grade, pose, crop) th
 into CAMERA / COLOUR GRADE / POSE directives, and `match_strict` (false = the look is extreme enough that copying it
 exactly would hurt product readability: the prompt then asks for the look, not an exact match). The values were
 read by eye from each photo, helped by imaging.grade_stats for the grade; none come from EXIF (the files have none).
+A `subject` block (hair, grooming, expression, gaze, head, body, hands, accessories, footwear, other garments,
+props, background) describes how the subject is presented; prompts.subject_lines turns it into SUBJECT / STYLING /
+BACKGROUND directives under style_strength match. It was read by eye from each photo, in frame-left / frame-right
+terms, and describes a look, never the person.
 The library is validated at import: a bad entry stops the API and the worker from starting, not one image.
 """
 
@@ -22,8 +26,8 @@ IMAGES_DIR = LIBRARY_DIR / "images"
 SETTINGS = ("studio", "outdoor", "indoor", "night")
 BACK_POSES = {"back", "back_view", "looking_over_shoulder"}
 
-ENTRY_KEYS = {"id", "file", "framing", "angle", "setting", "light", "tags", "photography", "match_strict",
-              "subject_gender"}  # fmt: skip
+ENTRY_KEYS = {"id", "file", "framing", "angle", "setting", "light", "tags", "photography", "subject",
+              "match_strict", "subject_gender"}  # fmt: skip
 # Who the reference photo shows. "none" = no person in frame. prompts.pose_lines compares this with the shoot's
 # chosen gender: same (or androgynous/none, or the customer left gender open) copies the pose, different adapts it.
 SUBJECT_GENDERS = {"woman", "man", "androgynous", "none"}
@@ -43,6 +47,11 @@ PHOTOGRAPHY_TEXT = ("subject_distance", "film_stock", "white_balance", "pose", "
 # pockets). Only consulted when the genders differ at all.
 PHOTOGRAPHY_BOOL = ("pose_gendered",)
 PHOTOGRAPHY_KEYS = {"lens_mm", "aperture", *PHOTOGRAPHY_CHOICES, *PHOTOGRAPHY_TEXT, *PHOTOGRAPHY_BOOL}
+# How the subject is presented, read by eye from the photo (prompts.subject_lines). All free text, all required:
+# "none" / "not in frame" are written out, never left null. Describes a look, never the person: no ethnicity, skin
+# tone, age or body, and garments by shape and colour only (no logos or lettering).
+SUBJECT_KEYS = ("hair", "grooming", "expression", "gaze", "head", "body_orientation", "hands", "accessories",
+                "footwear", "other_garments", "props", "background_detail")  # fmt: skip
 
 
 class LibraryError(ValueError):
@@ -84,6 +93,16 @@ def validate_entry(e: dict) -> None:
     for key in PHOTOGRAPHY_BOOL:
         if not isinstance(ph[key], bool):
             fail(f"photography.{key} must be true or false")
+    sub = e["subject"]
+    if not isinstance(sub, dict):
+        fail("subject must be an object")
+    if unknown := set(sub) - set(SUBJECT_KEYS):
+        fail(f"unknown subject keys {sorted(unknown)}")
+    if missing := set(SUBJECT_KEYS) - set(sub):
+        fail(f"missing subject keys {sorted(missing)}")
+    for key in SUBJECT_KEYS:
+        if not (isinstance(sub[key], str) and sub[key].strip()):
+            fail(f"subject.{key} must be non-empty text")
 
 
 def validate(data: dict) -> dict:

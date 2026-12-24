@@ -8,8 +8,10 @@ the STYLE REFERENCE image. All modes always get the Apparel fidelity rules and t
 accuracy never depends on what the user typed.
 
 How closely the reference is followed is the shoot's style_strength (shoots.params["style_strength"]):
-  match      - the reference's photography as hard directives (CAMERA / COLOUR GRADE / POSE); the customer's camera
-               and light picks are not sent, and the reference's grade replaces the neutral-grade rules [new default]
+  match      - the reference's photography as hard directives (CAMERA / COLOUR GRADE / POSE) and its subject block as
+               SUBJECT / STYLING / BACKGROUND (subject_lines: open look fields follow the reference, explicit picks
+               win unless copy_look); the customer's camera and light picks are not sent, and the reference's grade
+               replaces the neutral-grade rules [new default]
   light_only - the brand or preset sets scene, pose and camera; only the reference's light and grade are used
   loose      - the prompt as it was before style_strength existed (reference as mood, customer picks win). Shoots
                stored without style_strength are loose, so they regenerate exactly as before.
@@ -18,7 +20,7 @@ Custom mode keeps the brand's scene text, so match is treated as light_only ther
 
 import random
 
-PROMPT_VERSION = "2026-12-23.2"
+PROMPT_VERSION = "2026-12-23.3"
 MAX_CUSTOM_PROMPT = 1000
 
 FIDELITY_RULES = (
@@ -505,6 +507,104 @@ def photography_lines(entry: dict, grade_only: bool = False, look_gender: str | 
     return [camera, grade_line, pose_line(entry, look_gender, how)]
 
 
+# ---------------------------------------------------------------- subject directives (style_strength match)
+# The entry's `subject` block: how the person in the reference is presented. Each field is decided between the
+# reference and the customer's look (see subject_source). The face and the person never come from the reference:
+# region, skin tone, age, gender and body are the brand's choice (or left open), never the reference's.
+SUBJECT_LINE_FIELDS = ("hair", "grooming", "expression", "gaze", "head", "body_orientation", "hands")
+STYLING_LINE_FIELDS = ("other_garments", "footwear", "accessories", "props")
+SUBJECT_FIELDS = (*SUBJECT_LINE_FIELDS, *STYLING_LINE_FIELDS, "background_detail")
+# copy_look on: the reference wins these even over an explicit pick
+COPY_LOOK_FIELDS = ("hair", "grooming", "accessories", "footwear", "other_garments")
+# restaged rather than copied when the pose is gender-adapted (pose_mode "adapted")
+ADAPTED_FIELDS = ("hair", "grooming", "hands")
+PERSON_FIELDS = ("region", "skin_tone", "age", "gender", "body_type")  # never from the reference
+_SUBJECT_WORD = {"hair": "hair", "grooming": "", "expression": "expression", "gaze": "gaze", "head": "head",
+                 "body_orientation": "body", "hands": "hands", "other_garments": "other garments",
+                 "footwear": "footwear", "accessories": "accessories", "props": "props"}  # fmt: skip
+_OVERRIDE_LABEL = {"hair": "HAIR", "grooming": "GROOMING", "accessories": "ACCESSORIES", "footwear": "FOOTWEAR",
+                   "other_garments": "OTHER GARMENTS"}  # fmt: skip
+STYLING_REFERENCE_RULE = (
+    "Shapes and colours only: no logo, lettering or print on any of these pieces. If any of them would cover or "
+    "clash with the PRODUCT garment, leave it out - the PRODUCT wins."
+)
+
+
+def _customer_choice(field: str, look: dict) -> str | None:
+    """What the customer's look says for this subject field, or None when it was left open."""
+    style = look.get("style", "auto")
+    extras = look.get("extras") or []
+    styled = f"to suit the chosen {STYLE_LABELS[style]} styling (see the STYLING line)" if style != "auto" else None
+    if field == "hair":
+        return HAIR.get(look.get("hair", "any"))
+    if field == "grooming":
+        return ", ".join(FACE_EXTRAS[x] for x in extras if x != "glasses") or None
+    if field == "accessories":
+        parts = [FACE_EXTRAS["glasses"]] if "glasses" in extras else []
+        return "; ".join([*parts, f"accessories {styled}"] if styled else parts) or None
+    if field in ("footwear", "other_garments"):
+        return f"{_SUBJECT_WORD[field]} {styled}" if styled else None
+    return None  # expression, gaze, head, body, hands, props, background: no picker, the reference sets them
+
+
+def subject_source(entry: dict, look: dict, *, copy_look: bool = False, brand_model: bool = False) -> dict:
+    """Who sets each field, as recorded in generation_meta.subject_source. look is the resolved look
+    (resolve_look / _resolve_look). Subject fields: "reference", "customer", "adapted" (the reference's, restaged
+    for the chosen gender) or "brand_model" (hair and grooming come from the brand model's photos). Person fields
+    (region, skin tone, age, gender, body): "customer", "open" or "brand_model" - never "reference"."""
+    adapted = pose_mode(entry, None if brand_model else look.get("gender")) == "adapted"
+    out = {}
+    for f in SUBJECT_FIELDS:
+        if brand_model and f in ("hair", "grooming"):
+            out[f] = "brand_model"
+        elif not (copy_look and f in COPY_LOOK_FIELDS) and _customer_choice(f, look):
+            out[f] = "customer"
+        else:
+            out[f] = "adapted" if adapted and f in ADAPTED_FIELDS else "reference"
+    for f in PERSON_FIELDS:
+        out[f] = "brand_model" if brand_model else ("open" if look.get(f, "any") == "any" else "customer")
+    return out
+
+
+def subject_lines(entry: dict, look: dict, *, copy_look: bool, brand_model: bool = False) -> list[str]:
+    """SUBJECT / STYLING / BACKGROUND directives from the entry's subject block (style_strength match only; the
+    caller decides that). Where the customer's pick wins, the reference's value is still named and an override line
+    follows it, so the later instruction is the operative one. A gender-adapted pose restages hair, grooming and
+    hands instead of copying them."""
+    sub = entry["subject"]
+    strict = entry.get("match_strict", True)
+    how = "match the style reference exactly" if strict else "follow the style reference, softened for the product"
+    src = subject_source(entry, look, copy_look=copy_look, brand_model=brand_model)
+
+    def phrase(f: str) -> str:
+        return f"{_SUBJECT_WORD[f]} {sub[f]}".strip()
+
+    subject = []
+    if src["hair"] == "brand_model":
+        subject.append("hair and grooming as in the BRAND MODEL photos")
+    subject += [phrase(f) for f in SUBJECT_LINE_FIELDS if src[f] not in ("brand_model", "adapted")]
+    lines = [f"SUBJECT ({how}): " + "; ".join(subject) + "."]
+    if adapted := [f for f in ADAPTED_FIELDS if src[f] == "adapted"]:
+        ref, chosen = _gender_word(entry["subject_gender"]), _gender_word(look["gender"])
+        words = [_SUBJECT_WORD[f] or f for f in adapted]
+        names = words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
+        lines.append(
+            f"{names.upper()}: the style reference shows a {ref}. Keep the same mood and level of styling, "
+            f"but restage the {names} so they read naturally for a {chosen}. Do not copy them literally. For "
+            "reference, in the photo: " + "; ".join(f"{_SUBJECT_WORD[f] or f} {sub[f]}" for f in adapted) + "."
+        )
+    lines.append(f"STYLING ({how}): " + "; ".join(phrase(f) for f in STYLING_LINE_FIELDS) + ". "
+                 + STYLING_REFERENCE_RULE)  # fmt: skip
+    lines.append(f"BACKGROUND ({how}): {sub['background_detail']}.")
+    for f, label in _OVERRIDE_LABEL.items():
+        if src[f] == "customer":
+            lines.append(
+                f"{label}: {_customer_choice(f, look)} (the brand chose this; it replaces the style reference's "
+                f"{_SUBJECT_WORD[f] or f})."
+            )
+    return lines
+
+
 def style_reference_lines(
     style: dict | None,
     own_scene: bool = False,
@@ -623,6 +723,7 @@ def build_prompt(
     image_labels: list[str] | None = None,
     style: dict | None = None,
     style_strength: str = "loose",
+    copy_look: bool = False,
 ) -> str:
     """position varies the pose (and, with look.vary_model, the person) between images of one shoot.
     A brand model overrides the look's appearance fields; the look's styling still applies.
@@ -630,7 +731,11 @@ def build_prompt(
     style = {"guide": library style guide, "entry": chosen library entry} when a STYLE REFERENCE image is sent:
     in realistic mode it sets pose, framing, angle, setting and light; in custom mode only light and film look.
     style_strength (match / light_only / loose, see the module docstring) sets how closely the reference is followed;
-    loose builds exactly the prompt of PROMPT_VERSION 2026-12-18.1."""
+    loose builds exactly the prompt of PROMPT_VERSION 2026-12-18.1.
+    Under match (realistic mode) the reference's subject block adds SUBJECT / STYLING / BACKGROUND lines after the
+    MODEL and STYLING lines (subject_lines). copy_look (shoots.params["copy_look"]) lets the reference's hair,
+    grooming, accessories, footwear and other garments win over the customer's picks; the MODEL and STYLING lines
+    then leave those picks out so the prompt does not contradict itself."""
     labels = image_labels or []
     kind = preset.get("kind", "studio")
     flat = kind == "flatlay"
@@ -668,6 +773,16 @@ def build_prompt(
     else:
         # A brand model's own photos set the person, so the reference's pose is never restaged for a gender
         gender = None if brand_model else lk["gender"]
+        subject = (
+            subject_lines(style["entry"], lk, copy_look=copy_look, brand_model=bool(brand_model))
+            if style and strength == "match"
+            else []
+        )
+        copying = bool(subject) and copy_look
+        # copy_look: the reference sets hair, grooming and the outfit, so the customer's picks for those leave the
+        # MODEL and STYLING lines (the person - region, skin tone, age, gender, body - always stays the brand's)
+        model_look = dict(lk, hair="any", extras=[]) if copying else lk
+        styling = "STYLING: " + STYLE_RULE if copying else _styling_line(lk["style"])
         if style and strength != "light_only":  # the library photo sets the scene, camera and pose
             scene = style_reference_lines(style, strength=strength, image_no=image_no, look_gender=gender)
             pose = ""
@@ -684,8 +799,9 @@ def build_prompt(
         parts = [
             *head,
             *scene,
-            "" if flat else (_brand_model_line(brand_model) if brand_model else _model_line(lk)),
-            STYLE_RULE if flat else _styling_line(lk["style"]),
+            "" if flat else (_brand_model_line(brand_model) if brand_model else _model_line(model_look)),
+            STYLE_RULE if flat else styling,
+            *subject,
             pose,
             FIDELITY_RULES,
             *_Apparel_facts(Apparel),

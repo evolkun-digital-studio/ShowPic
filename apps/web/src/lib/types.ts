@@ -31,6 +31,8 @@ export type ShootRequest = {
   /** How closely the library photo is followed: match = copy its photography (camera / light are ignored),
    *  loose = the photo is mood only and camera / light win. */
   styleStrength?: "match" | "light_only" | "loose";
+  /** With match: also copy the library photo's hair, grooming, shoes, accessories and other clothes (never the face). */
+  copyLook?: boolean;
   gender?: string;
   skinTone?: string;
   /** More of the look (values from GET /v1/look-options); "any" leaves it open. */

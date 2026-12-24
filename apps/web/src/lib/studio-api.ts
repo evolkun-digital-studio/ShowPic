@@ -135,6 +135,7 @@ export async function createShoot(req: ShootRequest): Promise<{ shootId: string;
         ...(req.camera ? { camera: req.camera } : {}),
         ...(req.light ? { light: req.light } : {}),
         ...(req.styleStrength ? { style_strength: req.styleStrength } : {}),
+        ...(req.copyLook ? { copy_look: true } : {}),
       },
       newIdempotencyKey(),
     );
