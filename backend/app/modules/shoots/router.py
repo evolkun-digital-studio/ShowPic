@@ -19,6 +19,7 @@ from starlette.concurrency import run_in_threadpool
 from app.ai import imaging, prompts
 from app.ai.tools import ReferenceOut, ShootIn, registry
 from app.ai.tools.base import REFERENCE_MODE_REMOVED
+from app.contracts.quality import gate_for_output
 from app.core import storage
 from app.core.cleaner import CleanerError
 from app.core.config import settings
@@ -460,6 +461,7 @@ async def keep_output(
         raise AppError("shoot_finalised", "This shoot is finalised; unkept credits were already returned", 409)
     if out.status not in ("ready", "needs_review"):
         raise AppError("output_not_ready", "Only finished images can be kept", 409)
+    _require_accepted(out)  # before any charge: a blocked image is never captured
     cost = output_credits.per_image_cost(shoot.preset_snapshot)
     await db.run_sync(lambda s: output_credits.capture_kept(s, user.workspace_id, shoot.id, out.id, cost))
     out.kept_at = datetime.now(UTC)
@@ -472,6 +474,18 @@ async def keep_output(
         except Exception:
             log.warning("could not build display copy for %s", out.id, exc_info=True)
     return output_out(out)
+
+
+def _require_accepted(out: Output) -> None:
+    """Shared QAVerdict contract (app.contracts.quality): a mandatory FAIL or UNKNOWN blocks keep and download."""
+    decision = gate_for_output(out.qa_details)
+    if not decision.accepted:
+        raise AppError(
+            "qa_blocked",
+            "This image did not pass the required quality checks, so it can't be kept or downloaded",
+            409,
+            {"summary": decision.summary, "checks": [c.name for c in decision.blocking]},
+        )
 
 
 def _enqueue_clean(output_id: uuid.UUID) -> None:
@@ -522,6 +536,7 @@ async def download_output(
         raise not_found("Output")
     if out.kept_at is None:
         raise AppError("not_kept", "Keep this image to download it", 403)
+    _require_accepted(out)  # a later re-check can block an image that was kept earlier
     await rate_limit(f"download:{user.workspace_id}", 120)
     key = await _clean_key(out)
     obj = await run_in_threadpool(storage.internal.get_object, Bucket=settings.s3_bucket, Key=key)
@@ -547,6 +562,8 @@ async def download_zip(
     ).all()
     if not kept:
         raise AppError("nothing_kept", "Keep at least one image to download", 409)
+    for o in kept:
+        _require_accepted(o)
     await rate_limit(f"download:{user.workspace_id}", 120)
     base = await _download_base(db, shoot)
     keys = [(o.position, await _clean_key(o)) for o in kept]
