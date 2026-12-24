@@ -2,6 +2,7 @@
 pipeline (QA, keep, redo, credits) can be exercised locally. Every 5th nonce shifts the hue on purpose,
 so you can watch QA catch a colour error and retry."""
 
+import io
 import random
 import time
 
@@ -36,6 +37,8 @@ class MockProvider(ImageProvider):
         rng = random.Random(req.nonce)
         time.sleep(rng.uniform(0.5, 1.5))
         w, h = (int(v) for v in req.size.split("x"))
+        if req.base_png is not None:
+            return self._edit_base(req, rng, start, (w, h))
         bg = BACKDROPS.get(req.preset_kind, BACKDROPS["studio"])
         canvas = Image.new("RGB", (w, h), bg)
         draw = ImageDraw.Draw(canvas)
@@ -61,6 +64,32 @@ class MockProvider(ImageProvider):
             model="mock-1",
             latency_ms=int((time.perf_counter() - start) * 1000),
             meta={"nonce": req.nonce},
+        )
+
+    def _edit_base(self, req: GenerationRequest, rng: random.Random, start: float, size) -> GenerationResult:
+        """Reference-locked mock: the base image with the garment pasted over its centre. Like a real model it
+        also disturbs pixels outside the edit area (a faint global tint), so the compositor's protection is
+        actually exercised. With a mask, the garment lands only where the mask is transparent."""
+        base = imaging.load(req.base_png).resize(size)
+        tinted = Image.blend(base, Image.new("RGB", size, (255, 0, 0)), 0.03)
+        Apparel = imaging.load(req.Apparel_png)
+        if req.nonce % 5 == 0:
+            Apparel = _shift_hue(Apparel, 0.18)  # deliberate error for QA to catch
+        w, h = size
+        scale = min(w * 0.4 / Apparel.width, h * 0.4 / Apparel.height)
+        g = Apparel.resize((max(1, int(Apparel.width * scale)), max(1, int(Apparel.height * scale))))
+        layer = tinted.copy()
+        layer.paste(g, ((w - g.width) // 2, (h - g.height) // 2))
+        if req.mask_png is not None:
+            with Image.open(io.BytesIO(req.mask_png)) as m:
+                editable = Image.eval(m.convert("RGBA").getchannel("A").resize(size), lambda a: 255 - a)
+            layer = Image.composite(layer, tinted, editable)
+        return GenerationResult(
+            image_png=imaging.to_png(layer),
+            provider=self.name,
+            model="mock-1",
+            latency_ms=int((time.perf_counter() - start) * 1000),
+            meta={"nonce": req.nonce, "edited_base": True},
         )
 
 

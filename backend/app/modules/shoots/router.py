@@ -16,7 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
-from app.ai import imaging, prompts
+from app.ai import imaging, prompts, style_library
 from app.ai.tools import ReferenceOut, ShootIn, registry
 from app.ai.tools.base import REFERENCE_MODE_REMOVED
 from app.contracts.quality import gate_for_output
@@ -28,6 +28,7 @@ from app.core.redis import async_redis, rate_limit, shoot_channel
 from app.core.security import CurrentUser, current_user, current_user_sse
 from app.db.models import Apparel, BrandModel, Output, Preset, ProviderCall, Shoot
 from app.db.session import get_db
+from app.locked import preflight
 from app.modules.credits import ledger, output_credits
 from app.modules.shoots import cleaning
 from app.workers import previews
@@ -59,6 +60,10 @@ class OutputOut(BaseModel):
     redos_left: int
     # The highest QA-scoring finished image in the shoot: surfaced as the "best shot" so brands review it first
     recommended: bool = False
+    # The shared QA gate (app.contracts.quality): False = a mandatory check is FAIL or UNKNOWN, so keep and
+    # download refuse it. blocked_reason is the gate's summary, for the customer and reviewers.
+    accepted: bool = True
+    blocked_reason: str | None = None
 
 
 class ShootOut(BaseModel):
@@ -101,6 +106,7 @@ def shown_key(o: Output) -> tuple[str | None, bool]:
 def output_out(o: Output) -> OutputOut:
     kept = o.kept_at is not None
     key, is_preview = shown_key(o)
+    gate = gate_for_output(o.qa_details)
     return OutputOut(
         id=o.id,
         position=o.position,
@@ -115,6 +121,8 @@ def output_out(o: Output) -> OutputOut:
         redos_left=max(0, settings.max_free_redos_per_output - o.redo_count),
         clean_status=o.clean_status or "none",
         download_url=_api_url(f"/v1/shoots/{o.shoot_id}/outputs/{o.id}/download") if kept else None,
+        accepted=gate.accepted,
+        blocked_reason=None if gate.accepted else gate.summary,
     )
 
 
@@ -286,6 +294,35 @@ async def look_options(_: CurrentUser = Depends(current_user)) -> dict:
     return prompts.look_options()
 
 
+class ReferenceCompatibility(BaseModel):
+    style_id: str
+    name: str
+    compatible: bool
+    reason: str | None = None  # app.locked.preflight.REASONS key when refused
+    message: str | None = None
+
+
+@router.get("/reference-compatibility", response_model=list[ReferenceCompatibility])
+async def reference_compatibility(
+    apparel_id: uuid.UUID = Query(...),
+    user: CurrentUser = Depends(current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Which library photographs this garment can be generated on (reference-locked flow). Names and verdicts
+    only: nothing about how a photo is shot."""
+    from app.modules.style_library.router import display_name
+
+    apparel = await db.get(Apparel, apparel_id)
+    if not apparel or apparel.workspace_id != user.workspace_id:
+        raise not_found("Apparel")
+    out = []
+    for entry in style_library.load_library():
+        d = preflight.decide(apparel.category, apparel.Apparel_json, entry)
+        out.append(ReferenceCompatibility(style_id=entry["id"], name=display_name(entry), compatible=d.compatible,
+                                          reason=d.reason, message=d.message))  # fmt: skip
+    return out
+
+
 @router.post("/shoots", response_model=ShootOut, status_code=201)
 async def create_shoot(
     body: ShootIn,
@@ -309,6 +346,13 @@ async def create_shoot(
         raise not_found("Apparel")
     if apparel.status != "ready":
         raise AppError("Apparel_not_ready", "Apparel is not ready (still analysing or rejected)", 409)
+    if body.reference_locked:  # refused pairs: no shoot, no credit hold, no provider call
+        decision = preflight.decide(apparel.category, apparel.Apparel_json, style_library.get_entry(body.style_id))
+        if not decision.compatible:
+            raise AppError(
+                "incompatible_reference", decision.message, 422,
+                {"reason": decision.reason, "rules_version": decision.rules_version},
+            )  # fmt: skip
     preset = await db.get(Preset, body.preset_id)
     if not preset or not preset.active:
         raise not_found("Preset")

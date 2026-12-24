@@ -260,7 +260,13 @@ function Look() {
           </Card>
 
           <div className="grid grid-cols-4 gap-1 card-glow rounded-[24px] p-2 sm:p-4 [&>*]:min-w-0">
-            <button type="button" onClick={download} disabled={downloading} className="flex min-h-[44px] flex-col items-center gap-2 rounded-2xl p-2 hover:bg-sp-inset disabled:opacity-60">
+            <button
+              type="button"
+              onClick={download}
+              disabled={downloading || current.accepted === false}
+              aria-describedby={current.accepted === false ? "qa-blocked" : undefined}
+              className="flex min-h-[44px] flex-col items-center gap-2 rounded-2xl p-2 hover:bg-sp-inset disabled:opacity-60"
+            >
               <span className="inline-flex h-[52px] w-[52px] items-center justify-center rounded-full bg-white on-white text-[#0B0B0D]">
                 {downloading ? <Loader2 size={22} color="#0B0B0D" className="animate-spin" aria-hidden /> : <Download size={22} color="#0B0B0D" aria-hidden />}
               </span>
@@ -276,8 +282,15 @@ function Look() {
                 setNotice(now ? "Saved to My looks." : "Removed from My looks.");
               }}
             />
-            <ActionTile icon={UserRoundPlus} label="New model" href="/shoot" />
+            <ActionTile icon={UserRoundPlus} label="New shoot" href="/shoot" />
           </div>
+          {current.accepted === false && (
+            // Mandatory quality checks (shared QA gate): FAIL or UNKNOWN can't be kept or downloaded
+            <p id="qa-blocked" role="status" className="text-[13px] text-sp-text2">
+              This image hasn&apos;t passed every required quality check yet, so it can&apos;t be downloaded.
+              {current.blockedReason ? ` (${current.blockedReason})` : ""}
+            </p>
+          )}
           {notice && <p role="status" className="text-[13px] text-sp-text2">{notice}</p>}
         </aside>
       </div>

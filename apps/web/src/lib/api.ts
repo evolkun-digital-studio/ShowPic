@@ -4,6 +4,7 @@
 // Relative by default: the Next.js server proxies /api/* to the API container (see next.config.mjs), so the
 // browser only ever talks to the origin it loaded the page from. Set NEXT_PUBLIC_API_URL only to bypass the proxy.
 import { authFetch } from "./http";
+import type { LockedShootBody, ReferenceCompatibility } from "./locked-shoot";
 import { session } from "./session";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL || "/api";
@@ -93,6 +94,9 @@ export type Output = {
   redo_count: number;
   redos_left: number;
   recommended: boolean;
+  /** Shared QA gate: false = a mandatory check is FAIL or UNKNOWN, so keep and download are refused. */
+  accepted?: boolean;
+  blocked_reason?: string | null;
   clean_status: CleanStatus;
   download_url: string | null;
 };
@@ -249,23 +253,10 @@ export const api = {
   lookOptions: () => request<LookOptions>("/v1/look-options"),
   shoots: () => request<Shoot[]>("/v1/shoots"),
   shoot: (id: string) => request<Shoot>(`/v1/shoots/${id}`),
-  createShoot: (
-    d: {
-      Apparel_id: string;
-      preset_id: string;
-      brand_model_id?: string | null;
-      num_images: number;
-      prompt_mode: PromptMode;
-      custom_prompt?: string | null;
-      look?: Look;
-      style_id?: string;
-      camera?: string;
-      light?: string;
-      style_strength?: "match" | "light_only" | "loose";
-      copy_look?: boolean;
-    },
-    idempotencyKey: string,
-  ) => post<Shoot>("/v1/shoots", d, { idempotencyKey }),
+  /** Reference-locked shoots only (lib/locked-shoot.ts builds the body): no look, camera or light fields. */
+  createShoot: (d: LockedShootBody, idempotencyKey: string) => post<Shoot>("/v1/shoots", d, { idempotencyKey }),
+  referenceCompatibility: (apparelId: string) =>
+    request<ReferenceCompatibility[]>(`/v1/reference-compatibility?apparel_id=${encodeURIComponent(apparelId)}`),
   keep: (shootId: string, outputId: string) => post<Output>(`/v1/shoots/${shootId}/outputs/${outputId}/keep`),
   redo: (shootId: string, outputId: string, reason: RedoReason) =>
     post<Output>(`/v1/shoots/${shootId}/outputs/${outputId}/redo`, { reason }),

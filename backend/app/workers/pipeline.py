@@ -15,14 +15,18 @@ from sqlalchemy import column, func, select, text, update
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Session
 
+from app import locked
 from app.ai import fingerprint, imaging, prompts, protection, qa, style_library
 from app.ai.providers.base import GenerationRequest, PermanentProviderError, ProviderError
 from app.ai.router import route
+from app.contracts.quality import REPORT_KEY, gate_for_output
 from app.core import storage
 from app.core.config import settings
 from app.core.redis import publish_shoot_event
 from app.db.models import Apparel, BrandModel, Output, OutputAttempt, ProviderCall, Shoot
 from app.db.session import sync_session
+from app.locked import engine as locked_engine
+from app.locked import prompt as locked_prompt
 from app.modules.credits import output_credits
 from app.workers import previews
 
@@ -388,6 +392,8 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
     resolved_look = None  # photoshoots: the look used for this image (dataset bias report)
     copy_look = False
     subject_source = None  # photoshoots under match: who set each subject field (prompts.subject_source)
+    locked_plan = None  # reference-locked photoshoots (app.locked): the edit of the chosen library photograph
+    locked_meta: dict[int, dict] = {}  # per try: the composite's hashes and changed-pixel report
     with sync_session() as db:
         shoot = db.get(Shoot, shoot_id)
         from app.ai.tools import registry
@@ -423,6 +429,41 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
             input_prep_ms = None  # tools fetch their inputs in the block above, mixed with other work
             previous_preview = output.preview_key
             style_strength = None
+        elif locked.is_locked(shoot.params):
+            # Reference-locked: the chosen library photograph itself is edited and only the garment changes. The
+            # look, camera, light, copy_look, brand model and custom text stored on the shoot are never read here,
+            # so no legacy default can override the photograph.
+            apparel = db.get(Apparel, shoot.Apparel_id)
+            if _spend_today(db) >= settings.daily_ai_spend_cap_usd:
+                raise PermanentProviderError("daily AI spend cap reached")
+            prep_started = time.perf_counter()
+            Apparel_png, g_sig = apparel_inputs(apparel.clean_key)
+            output = db.get(Output, output_id)
+            previous_preview = output.preview_key
+            chosen_id = (shoot.params or {}).get("style_id")
+            # a redo keeps the photo stored with the output; a new image uses the customer's choice, never a pick
+            style_entry = style_library.get_entry((output.generation_meta or {}).get("style_reference"))
+            style_entry = style_entry or style_library.get_entry(chosen_id)
+            try:
+                locked_plan = locked_engine.plan(style_entry, apparel.category, apparel.Apparel_json, Apparel_png)
+            except locked_engine.LockedRefused as exc:
+                raise PermanentProviderError(str(exc)) from exc
+            # what the shoot was created with, read independently of the plan (QA: correct photo and garment)
+            locked_expected = (
+                style_library.library_png(chosen_id) if style_library.get_entry(chosen_id) else b"",
+                apparel_inputs(shoot.source_keys[0])[0] if shoot.source_keys else b"",
+            )
+            sent_product, _ = sent_image(Apparel_png, settings.provider_product_max_side, "png")
+            sent_refs = []
+            image_labels = [locked_prompt.LIBRARY, locked_prompt.PRODUCT]
+            input_sizes = [image_size(locked_plan.base_png), image_size(sent_product)]
+            input_bytes = len(locked_plan.base_png) + len(sent_product)
+            input_prep_ms = int((time.perf_counter() - prep_started) * 1000)
+            prompt = locked_plan.prompt
+            refs_used = []
+            style_strength = None  # no style directives: the photo itself is the image
+            g_json, g_category = apparel.Apparel_json, apparel.category
+            preset_kind = shoot.preset_snapshot.get("kind", "studio")
         else:
             apparel = db.get(Apparel, shoot.Apparel_id)
             bm = db.get(BrandModel, shoot.brand_model_id) if shoot.brand_model_id else None
@@ -570,20 +611,27 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
                 with Image.open(io.BytesIO(png)) as image:
                     report = engine.qa(shoot, image, params)
             else:
+                # locked: no streamed partials (a raw frame is padded and not composited yet)
+                partials = 0 if locked_plan else settings.provider_partial_images
                 req = GenerationRequest(
                     prompt=prompt,
                     Apparel_png=sent_product,
                     reference_pngs=[b for b, _ in sent_refs],
                     reference_mimes=[m for _, m in sent_refs],
-                    size=settings.image_size,
+                    size=locked_plan.placement.size_str if locked_plan else settings.image_size,
                     quality=quality_for(shoot),
                     nonce=nonce,
                     preset_kind=shoot.preset_snapshot.get("kind", "studio"),
-                    partial_images=settings.provider_partial_images,
+                    partial_images=partials,
+                    base_png=locked_plan.base_png if locked_plan else None,
+                    mask_png=locked_plan.mask_png if locked_plan else None,
                 )
-                result = _generate_with_fallback(
-                    shoot, req, on_partial if settings.provider_partial_images > 0 else None
-                )
+                result = _generate_with_fallback(shoot, req, on_partial if partials > 0 else None)
+                if locked_plan:
+                    # the canonical composite replaces the raw provider image everywhere from here on
+                    comp = locked_engine.finish(locked_plan, result.image_png)
+                    result.image_png = comp.png
+                    locked_meta[attempt] = locked_engine.composite_meta(comp)
                 qa_started = time.perf_counter()
                 report = qa.score(
                     g_json,
@@ -593,6 +641,12 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
                     category=g_category,
                     style_reference_png=style_png,
                 )
+                if locked_plan:
+                    qrep = locked_engine.quality_report(
+                        locked_plan, comp, expected_master_png=locked_expected[0],
+                        expected_garment_png=locked_expected[1], colour_score=report["score"],
+                    )  # fmt: skip
+                    report[REPORT_KEY] = qrep.to_dict()
             try_qa_ms = int((time.perf_counter() - qa_started) * 1000)
             qa_ms += try_qa_ms
             provider_ms += getattr(result, "latency_ms", 0) or 0
@@ -621,6 +675,8 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
 
     score, result, report, nonce, attempt = best
     status = qa_status(score)
+    if locked_plan and not gate_for_output(report).accepted:
+        status = "needs_review"  # a mandatory check is FAIL or UNKNOWN: shown, but keep and download refuse it
     generate_ms = int((time.perf_counter() - started) * 1000)
 
     # The browser only ever gets these: a watermarked preview while unkept, a clean display copy once kept
@@ -681,6 +737,11 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
                     "input_images": image_labels,
                     "input_image_sizes": input_sizes,  # [w, h] per input image, same order as input_images
                     **({"style_strength": style_strength} if style_strength else {}),
+                    **(
+                        {"reference_locked": True, "locked": {**locked_plan.meta, **locked_meta.get(attempt, {})}}
+                        if locked_plan
+                        else {}
+                    ),
                     "preview": shown["meta"],
                     **result.meta,
                 },
@@ -760,6 +821,8 @@ def rescore_output(output_id: uuid.UUID) -> str | None:
         preset_kind = shoot.preset_snapshot.get("kind", "studio")
         shoot_id = shoot.id
         style_entry = style_library.get_entry((out.generation_meta or {}).get("style_reference"))
+        if (out.generation_meta or {}).get("reference_locked"):
+            style_entry = None  # the library photo is the base image, not a style to score against
 
     g_sig = Apparel_reference_signature(storage.get_bytes(clean_key))
     report = qa.score(
@@ -771,7 +834,10 @@ def rescore_output(output_id: uuid.UUID) -> str | None:
         style_reference_png=style_library.library_png(style_entry) if style_entry else None,
     )
     status = qa_status(report["score"])
-    keep = {k: old_details[k] for k in ("attempts", "tries") if k in old_details}
+    # the locked path's QualityReport is not recomputed here: it stays as written (keep and download read it)
+    keep = {k: old_details[k] for k in ("attempts", "tries", REPORT_KEY) if k in old_details}
+    if REPORT_KEY in keep and not gate_for_output(keep).accepted:
+        status = "needs_review"
 
     with sync_session() as db:
         res = db.execute(

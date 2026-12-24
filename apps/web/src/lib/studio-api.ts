@@ -6,6 +6,7 @@ import { API_URL, api, newIdempotencyKey, uploadFiles, type RedoReason, type Sho
 import { session } from "@/lib/session";
 import { isDemoId, readPath, shootPath, uploadPath, type StudioMode } from "@/lib/studio-mode";
 import { ANGLES, BACKEND_CATEGORY, MOCK_MODELS, MOCK_RESULTS, POSES } from "@/config/studio";
+import { lockedShootBody, type ReferenceCompatibility } from "@/lib/locked-shoot";
 import type {
   AiModel, ApparelCategory, ApparelCheck, Scene, ShootRequest, ShootResult, ShotImage, UploadedApparel,
 } from "@/lib/types";
@@ -56,11 +57,6 @@ export async function uploadApparel(file: File, category: ApparelCategory, mode:
   const g = await api.createApparel({ name, category: BACKEND_CATEGORY[category], source_keys: [key] });
   return { id: g.id, url: g.image_url ?? localUrl, category, name: g.name };
 }
-
-const DEFAULT_LOOK = {
-  style: "auto", region: "any", skin_tone: "any", gender: "any", age: "any", body_type: "any", hair: "any",
-  extras: [] as string[], vary_model: false,
-};
 
 /** Longest we wait for the garment check before giving up (the server also ends stuck checks after 10 min). */
 const APPAREL_CHECK_TIMEOUT_MS = 120_000;
@@ -117,32 +113,9 @@ export async function createShoot(req: ShootRequest, mode: StudioMode): Promise<
       presets.find((p) => p.kind !== "flatlay") ??
       presets[0];
     if (!preset) throw new Error("No scene presets are set up on the server.");
+    // Reference-locked: the library photo is the model and the scene; only the garment changes
     const s = await api.createShoot(
-      {
-        Apparel_id: req.apparelId,
-        preset_id: preset.id,
-        brand_model_id: isMock(req.modelId) ? null : req.modelId,
-        num_images: req.shots,
-        prompt_mode: "realistic",
-        ...(req.gender || req.skinTone || req.age || req.bodyType || req.hair || req.varyModel
-          ? {
-              look: {
-                ...DEFAULT_LOOK,
-                gender: req.gender ?? "any",
-                skin_tone: req.skinTone ?? "any",
-                age: req.age ?? "any",
-                body_type: req.bodyType ?? "any",
-                hair: req.hair ?? "any",
-                vary_model: !!req.varyModel,
-              },
-            }
-          : {}),
-        ...(req.styleId ? { style_id: req.styleId } : {}),
-        ...(req.camera ? { camera: req.camera } : {}),
-        ...(req.light ? { light: req.light } : {}),
-        ...(req.styleStrength ? { style_strength: req.styleStrength } : {}),
-        ...(req.copyLook ? { copy_look: true } : {}),
-      },
+      lockedShootBody({ apparelId: req.apparelId, presetId: preset.id, styleId: req.styleId, shots: req.shots }),
       newIdempotencyKey(),
     );
     return { shootId: s.id, status: s.status };
@@ -185,6 +158,8 @@ function fromLive(s: Shoot, apparel: { name: string; url: string | null; categor
         redoCount: o.redo_count,
         kept: o.kept,
         status: o.status,
+        accepted: o.accepted ?? true,
+        blockedReason: o.blocked_reason ?? null,
       })),
     apparel: { ...apparel, sku: (s.Apparel_id ?? s.id).slice(0, 8).toUpperCase() },
     modelName: "AI model",
@@ -192,6 +167,14 @@ function fromLive(s: Shoot, apparel: { name: string; url: string | null; categor
     error: s.error,
     finalised: s.finalized,
   };
+}
+
+/** Which library photos this garment can be generated on. Demo garments: every photo (nothing is generated). */
+export async function getReferenceCompatibility(apparelId: string, styleIds: string[]): Promise<ReferenceCompatibility[]> {
+  if (isMock(apparelId)) {
+    return styleIds.map((id) => ({ style_id: id, name: id, compatible: true, reason: null, message: null }));
+  }
+  return api.referenceCompatibility(apparelId);
 }
 
 export async function getShoot(id: string): Promise<ShootResult> {

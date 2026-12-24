@@ -4,24 +4,25 @@ import { useQuery } from "@tanstack/react-query";
 import Image from "next/image";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, ImagePlus, Loader2, Plus, RotateCcw, Sparkles, UserRound, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowLeft, ArrowRight, Check, ImagePlus, Loader2, Plus, RotateCcw, X } from "lucide-react";
 import { ACCEPTED_TYPES, CATEGORIES, MAX_UPLOAD_MB } from "@/config/studio";
+import { LIBRARY_PHOTOS, PHOTO_COUNTS, SCENE_GROUPS, UPLOAD_EXAMPLES, type SceneGroup } from "@/config/shoot-flow";
 import {
-  CAMERA_ANGLES, GENDERS, LIGHTS, PHOTO_COUNTS, SCENE_GROUPS, SITUATIONS, TONE_IMAGES, TONES, UPLOAD_EXAMPLES,
-  type CameraAngle, type Gender, type Light, type SceneGroup, type SkinTone,
-} from "@/config/shoot-flow";
-import {
-  confirmApparelDetails, createShoot, getCredits, getShoot, recheckApparel, uploadApparel, waitForApparel,
+  confirmApparelDetails, createShoot, getCredits, getReferenceCompatibility, getShoot, recheckApparel, uploadApparel,
+  waitForApparel,
 } from "@/lib/studio-api";
-import { api, type LookOption } from "@/lib/api";
+import { selectableStyles } from "@/lib/locked-shoot";
 import { modeFromSearch, type StudioMode } from "@/lib/studio-mode";
 import { loginHref, useSession } from "@/lib/use-session";
 import type { ApparelCategory, ApparelCheck, UploadedApparel } from "@/lib/types";
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
-const STEPS = ["Upload", "Details", "Model", "Scene", "Photos"] as const;
-type Step = 0 | 1 | 2 | 3 | 4;
+// Upload -> the garment is checked and analysed (Details) -> choose a compatible library photo -> generate, check
+// and review. The library photo is the model, pose, background, camera and light: there is nothing else to pick.
+const STEPS = ["Upload", "Details", "Photo", "Results"] as const;
+type Step = 0 | 1 | 2 | 3;
+const RESULT_STEP: Step = 3;
 
 /** Plain-language text for the garment input checks (issues reject the photo, warnings only lower accuracy). */
 const ISSUE_TEXT: Record<string, string> = {
@@ -46,13 +47,19 @@ const EMPTY_DETAILS: Details = { colours: "", material: "", pattern: "", mustKee
 
 /** Photo choice: image fills a soft tile, the label sits under it. Selected = black ring + accent check. */
 function Tile({
-  image, label, selected, onClick, ratio = "4/5", swatch, sub, position = "center 25%", className, icon,
+  image, label, selected, onClick, ratio = "4/5", swatch, sub, position = "center 25%", className, icon, disabled,
 }: {
   image: string | null; label: string; selected: boolean; onClick: () => void; ratio?: string;
-  swatch?: string; sub?: string; position?: string; className?: string; icon?: React.ReactNode;
+  swatch?: string; sub?: string; position?: string; className?: string; icon?: React.ReactNode; disabled?: boolean;
 }) {
   return (
-    <button type="button" aria-pressed={selected} onClick={onClick} className={cx("group flex flex-col gap-2 text-left", className)}>
+    <button
+      type="button"
+      aria-pressed={selected}
+      disabled={disabled}
+      onClick={onClick}
+      className={cx("group flex flex-col gap-2 text-left disabled:cursor-not-allowed", disabled && "opacity-45", className)}
+    >
       <span
         className={cx(
           "relative block w-full overflow-hidden rounded-[18px] bg-[#F3F3F1] transition-[box-shadow,transform] duration-200",
@@ -92,17 +99,6 @@ function Tile({
         {sub && <span className="mt-0.5 block text-[12px] text-[#8A8A86]">{sub}</span>}
       </span>
     </button>
-  );
-}
-
-/** One look option row (age, body type, hair) from GET /v1/look-options. "any" is shown as "Any". */
-function LookPicker({ title, hint, options, value, onChange }: {
-  title: string; hint?: string; options: LookOption[]; value: string; onChange: (v: string) => void;
-}) {
-  return (
-    <Section title={title} hint={hint}>
-      <Segmented label={title} options={options.map((o) => ({ id: o.value, label: o.label }))} value={value} onChange={onChange} />
-    </Section>
   );
 }
 
@@ -153,15 +149,6 @@ function Heading({ title, text }: { title: string; text: string }) {
   );
 }
 
-/** Horizontal strip that scrolls on small screens and wraps into a grid on large ones. */
-function Rail({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="sp-scroll -mx-5 flex gap-3 overflow-x-auto px-5 pb-1 md:mx-0 md:grid md:grid-cols-5 md:overflow-visible md:px-0 lg:grid-cols-9">
-      {children}
-    </div>
-  );
-}
-
 function Problem({ text, action }: { text: string; action?: React.ReactNode }) {
   return (
     <div role="alert" className="flex flex-wrap items-center gap-3 rounded-2xl bg-[#FDF0EC] px-4 py-3 text-[14px] text-[#8A2A14]">
@@ -187,7 +174,7 @@ export function ShootFlow() {
   const sessionStatus = useSession(); // any 401 anywhere (e.g. the credits poll) flips this to "expired"
   const signedIn = sessionStatus === "authenticated";
 
-  const [step, setStep] = useState<Step>(params.get("shoot") ? 4 : 0);
+  const [step, setStep] = useState<Step>(params.get("shoot") ? RESULT_STEP : 0);
 
   // 1 · upload
   const [category, setCategory] = useState<ApparelCategory>("Top");
@@ -205,41 +192,30 @@ export function ShootFlow() {
   const [savingDetails, setSavingDetails] = useState(false);
   const [detailsError, setDetailsError] = useState<string | null>(null);
 
-  // 3 · model
-  const [gender, setGender] = useState<Gender | null>(null);
-  const [tone, setTone] = useState<SkinTone | null>(null);
-  const [age, setAge] = useState("any");
-  const [bodyType, setBodyType] = useState("any");
-  const [hair, setHair] = useState("any");
-  const [varyModel, setVaryModel] = useState(false);
-  // Age, body type and hair come from the server, the single source of truth for look options (signed in only;
-  // demo shoots are not generated, so the demo shows just model and skin tone)
-  const lookOptions = useQuery({ queryKey: ["look-options"], queryFn: api.lookOptions, enabled: signedIn && !demo, staleTime: Infinity });
-
-  // 4 · scene
+  // 3 · library photo (the model, pose, background, camera and light all come from it)
   const [group, setGroup] = useState<SceneGroup | "all">("all");
-  const [situationId, setSituationId] = useState<string | null>(null);
-  const [light, setLight] = useState<Light>("auto");
-  const [camera, setCamera] = useState<CameraAngle>("auto");
-  // A situation with a library photo copies that photo's light and camera (style_strength "match"). Turning this on
-  // shows the pickers and lets them override the reference look ("loose").
-  const [ownDirection, setOwnDirection] = useState(false);
-  // Also copy the reference photo's hair and styling (copy_look), even over the hair picked in step 2
-  const [copyLook, setCopyLook] = useState(false);
+  const [photoId, setPhotoId] = useState<string | null>(null);
   const [count, setCount] = useState<number>(2);
 
-  // 5 · photos
+  // 4 · results
   const [shootId, setShootId] = useState<string | null>(params.get("shoot"));
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
 
-  const situation = SITUATIONS.find((s) => s.id === situationId) ?? null;
-  const hasReference = !!situation && situation.styleId !== "none";
-  // camera / light reach the prompt only when they can: no reference photo, or the reference is overridden
-  const directionUsed = !hasReference || ownDirection;
-  const cost = (situation?.credits ?? 1) * count;
+  const photo = LIBRARY_PHOTOS.find((s) => s.id === photoId) ?? null;
+  const cost = (photo?.credits ?? 1) * count;
   const credits = useQuery({ queryKey: ["studio-credits"], queryFn: getCredits, enabled: signedIn && !demo, refetchInterval: 20_000 });
   const lowCredits = signedIn && !demo && credits.data !== undefined && credits.data < cost;
+
+  // Which library photos this garment can be generated on (refused pairs never cost a credit or a provider call)
+  const compat = useQuery({
+    queryKey: ["reference-compatibility", apparel?.id],
+    queryFn: () => getReferenceCompatibility(apparel!.id, LIBRARY_PHOTOS.map((p) => p.styleId)),
+    enabled: !!apparel && check?.status === "ready",
+    staleTime: Infinity,
+  });
+  const selectable = selectableStyles(LIBRARY_PHOTOS.map((p) => p.styleId), compat.data);
+  const refusal = (styleId: string) => compat.data?.find((v) => v.style_id === styleId)?.message ?? undefined;
 
   const shoot = useQuery({
     queryKey: ["studio-shoot", shootId],
@@ -315,21 +291,16 @@ export function ShootFlow() {
   }
 
   async function generate() {
-    if (!apparel || !gender || !tone || !situation) return;
+    if (!apparel || !photo || !selectable.has(photo.styleId)) return;
     setStartError(null);
     setStarting(true);
     setShootId(null);
-    setStep(4);
+    setStep(RESULT_STEP);
     try {
       const { shootId: id } = await createShoot({
         apparelId: apparel.id, apparelUrl: apparel.url, apparelName: apparel.name, category,
-        modelId: "mock-model-1", modelName: `${GENDERS.find((g) => g.id === gender)!.label} model`,
-        age, bodyType, hair, varyModel,
-        scene: situation.group === "studio" ? "Studio" : "Street", shots: count, tool: "try-on",
-        presetSlug: situation.preset, styleId: situation.styleId, gender, skinTone: tone, sceneLabel: situation.label,
-        camera: directionUsed ? camera : "auto", light: directionUsed ? light : "auto",
-        ...(hasReference ? { styleStrength: ownDirection ? ("loose" as const) : ("match" as const) } : {}),
-        ...(hasReference && !ownDirection && copyLook ? { copyLook: true } : {}),
+        modelName: "Library model", scene: photo.group === "studio" ? "Studio" : "Street", shots: count,
+        tool: "try-on", presetSlug: photo.preset, styleId: photo.styleId, sceneLabel: photo.label,
       }, mode);
       setShootId(id);
     } catch (e) {
@@ -343,30 +314,15 @@ export function ShootFlow() {
     uploadRun.current++;
     setStep(0); setPreview(null); setApparel(null); setCheck(null); setShootId(null); setStartError(null);
     setDetails(EMPTY_DETAILS); setConfirmed(false); setDetailsError(null);
-    setGender(null); setTone(null); setAge("any"); setBodyType("any"); setHair("any"); setVaryModel(false);
-    setSituationId(null); setLight("auto"); setCamera("auto"); setOwnDirection(false);
+    setPhotoId(null);
     window.history.replaceState(null, "", demo ? "/shoot?demo=1" : "/shoot");
   }
 
   const ready = check?.status === "ready";
   const canContinue =
-    step === 1 ? ready : step === 2 ? ready && !!gender && !!tone : step === 3 ? !!situation && !lowCredits : false;
+    step === 1 ? ready : step === 2 ? ready && !!photo && selectable.has(photo.styleId) && !lowCredits : false;
 
-  const summary = useMemo(() => {
-    const parts: string[] = [];
-    if (gender) parts.push(GENDERS.find((g) => g.id === gender)!.label);
-    if (tone) parts.push(TONES.find((t) => t.id === tone)!.label);
-    const pick = (field: "age" | "body_type" | "hair", v: string) =>
-      v !== "any" ? lookOptions.data?.[field].find((o) => o.value === v)?.label : undefined;
-    for (const label of [pick("age", age), pick("body_type", bodyType), pick("hair", hair)]) if (label) parts.push(label);
-    if (varyModel) parts.push("Different model per photo");
-    if (situation) parts.push(situation.label);
-    if (hasReference && !ownDirection) parts.push("Reference light & camera");
-    if (hasReference && !ownDirection && copyLook) parts.push("Reference hair & styling");
-    if (directionUsed && light !== "auto") parts.push(LIGHTS.find((l) => l.id === light)!.label);
-    if (directionUsed && camera !== "auto") parts.push(CAMERA_ANGLES.find((c) => c.id === camera)!.label);
-    return parts.join(" · ");
-  }, [gender, tone, age, bodyType, hair, varyModel, lookOptions.data, situation, light, camera, hasReference, ownDirection, copyLook, directionUsed]);
+  const summary = photo ? `${photo.label} · ${count} photo${count > 1 ? "s" : ""}` : "";
 
   if (!demo && !signedIn) return <SessionGate status={sessionStatus} />;
 
@@ -374,7 +330,7 @@ export function ShootFlow() {
     <div className="flex min-h-[100dvh] flex-col bg-white font-jakarta text-[#0A0A0A]">
       <TopBar
         step={step}
-        onBack={step > 0 && step < 4 ? () => setStep((step - 1) as Step) : undefined}
+        onBack={step > 0 && step < RESULT_STEP ? () => setStep((step - 1) as Step) : undefined}
         credits={demo ? undefined : credits.data}
         demo={demo}
       />
@@ -414,159 +370,39 @@ export function ShootFlow() {
         )}
 
         {step === 2 && (
-          !ready ? (
-            <CheckSkeleton preview={preview} check={check} onUploadAnother={restart} onRecheck={recheck} />
-          ) : (
-            <>
-              <Heading title="Who should wear it?" text="Pick a model and skin tone. Every model is generated fresh, never a real person." />
-              <div className="grid gap-10 lg:grid-cols-[260px_minmax(0,1fr)] lg:gap-14">
-                <GarmentCard preview={preview} warnings={check.warnings} />
-                <div>
-                  <Section title="Model">
-                    <div className="grid max-w-[720px] grid-cols-2 gap-3 sm:grid-cols-4 md:gap-4">
-                      {GENDERS.map((g) => (
-                        <Tile
-                          key={g.id}
-                          image={g.image}
-                          label={g.label}
-                          sub={g.sub}
-                          icon={g.id === "any" ? <Sparkles size={28} strokeWidth={1.6} /> : <UserRound size={28} strokeWidth={1.6} />}
-                          selected={gender === g.id}
-                          onClick={() => setGender(g.id)}
-                          ratio="4/5"
-                        />
-                      ))}
-                    </div>
-                  </Section>
-                  <Section title="Skin tone" hint={gender ? undefined : "Choose a model first"}>
-                    <div className={cx("grid grid-cols-3 gap-3 sm:grid-cols-6", !gender && "pointer-events-none opacity-35")} aria-disabled={!gender}>
-                      {TONES.map((t) => (
-                        <Tile
-                          key={t.id}
-                          image={TONE_IMAGES[gender ?? "woman"]?.[t.id] ?? null}
-                          swatch={t.swatch}
-                          label={t.label}
-                          ratio="3/4"
-                          position="center 15%"
-                          selected={tone === t.id}
-                          onClick={() => setTone(t.id)}
-                        />
-                      ))}
-                    </div>
-                  </Section>
-                  {lookOptions.data && (
-                    <>
-                      <LookPicker title="Age" options={lookOptions.data.age} value={age} onChange={setAge} />
-                      <LookPicker title="Body type" options={lookOptions.data.body_type} value={bodyType} onChange={setBodyType} />
-                      <LookPicker
-                        title="Hair"
-                        hint="Head coverings are only used when you choose them"
-                        options={lookOptions.data.hair}
-                        value={hair}
-                        onChange={setHair}
-                      />
-                      <Section title="Variety">
-                        <label className="flex max-w-[620px] cursor-pointer items-start gap-3 rounded-[18px] bg-[#F7F7F5] p-4">
-                          <input type="checkbox" className="mt-1 size-4 accent-[#0A0A0A]" checked={varyModel} onChange={(e) => setVaryModel(e.target.checked)} />
-                          <span className="text-[14px] leading-relaxed">
-                            <span className="font-semibold">A different model in each photo</span>
-                            <span className="block text-[#6B6B67]">
-                              Anything you left on Any (gender, heritage, body type, hair) changes from photo to photo. Your picks above stay fixed.
-                            </span>
-                          </span>
-                        </label>
-                      </Section>
-                    </>
-                  )}
-                </div>
-              </div>
-            </>
-          )
-        )}
-
-        {step === 3 && (
           <>
-            <Heading title="Set the scene" text="Choose where it's shot, the light and the camera angle. Every option comes from the ShowPic library." />
-            <Section title="Situation" action={<Segmented label="Scene type" options={SCENE_GROUPS} value={group} onChange={setGroup} />}>
-              <div className="grid grid-cols-2 gap-x-3 gap-y-5 sm:grid-cols-3 md:gap-x-4 lg:grid-cols-5">
-                {SITUATIONS.filter((s) => group === "all" || s.group === group).map((s) => (
-                  <Tile
-                    key={s.id}
-                    image={s.image}
-                    label={s.label}
-                    sub={`${s.credits} credit${s.credits > 1 ? "s" : ""} / photo`}
-                    selected={situationId === s.id}
-                    onClick={() => setSituationId(s.id)}
-                  />
-                ))}
+            <Heading
+              title="Choose the photo"
+              text="Pick a photo from the library. We change only the clothing: the model, pose, background, camera and light stay exactly as they are."
+            />
+            <Section title="Library photos" action={<Segmented label="Photo type" options={SCENE_GROUPS} value={group} onChange={setGroup} />}>
+              {compat.isError && (
+                <Problem text="Could not check which photos fit this garment." action={<button type="button" onClick={() => compat.refetch()} className={ghostBtn}>Try again</button>} />
+              )}
+              <div className="grid grid-cols-2 gap-x-3 gap-y-5 sm:grid-cols-3 md:gap-x-4 lg:grid-cols-5" aria-busy={compat.isPending}>
+                {LIBRARY_PHOTOS.filter((s) => group === "all" || s.group === group).map((s) => {
+                  const ok = selectable.has(s.styleId);
+                  return (
+                    <Tile
+                      key={s.id}
+                      image={s.image}
+                      label={s.label}
+                      sub={ok ? `${s.credits} credit${s.credits > 1 ? "s" : ""} / photo` : compat.isPending ? "Checking fit…" : refusal(s.styleId) ?? "Not available for this garment"}
+                      selected={photoId === s.id}
+                      disabled={!ok}
+                      onClick={() => setPhotoId(s.id)}
+                    />
+                  );
+                })}
               </div>
             </Section>
-            {hasReference && !ownDirection && (
-              <Section title="Look">
-                <label className="flex max-w-[620px] cursor-pointer items-start gap-3 rounded-[18px] bg-[#F7F7F5] p-4">
-                  <input
-                    type="checkbox"
-                    className="mt-1 size-4 accent-[#0A0A0A]"
-                    checked={copyLook}
-                    onChange={(e) => setCopyLook(e.target.checked)}
-                  />
-                  <span className="text-[14px] leading-relaxed">
-                    <span className="font-semibold">Copy this look&apos;s hair and styling</span>
-                    <span className="block text-[#6B6B67]">
-                      Hair, grooming, shoes, accessories and the other clothes follow the &quot;{situation!.label}&quot; photo, even over your hair pick. The model&apos;s face is always different.
-                    </span>
-                  </span>
-                </label>
-              </Section>
-            )}
-            {hasReference && (
-              <Section title="Light & camera">
-                <label className="flex max-w-[620px] cursor-pointer items-start gap-3 rounded-[18px] bg-[#F7F7F5] p-4">
-                  <input
-                    type="checkbox"
-                    className="mt-1 size-4 accent-[#0A0A0A]"
-                    checked={ownDirection}
-                    onChange={(e) => setOwnDirection(e.target.checked)}
-                  />
-                  <span className="text-[14px] leading-relaxed">
-                    <span className="font-semibold">Set my own light and camera</span>
-                    <span className="block text-[#6B6B67]">
-                      {ownDirection
-                        ? "Your picks below override the reference look; the photo is used for mood only."
-                        : `Off: the light, colour, lens, camera angle and pose are copied from the "${situation!.label}" photo.`}
-                    </span>
-                  </span>
-                </label>
-              </Section>
-            )}
-            {directionUsed && (
-              <>
-                <Section
-                  title={hasReference ? "Lighting (overrides the reference look)" : "Lighting"}
-                  hint={hasReference ? undefined : "Match scene keeps the light of the situation"}
-                >
-                  <Rail>
-                    {LIGHTS.map((l) => (
-                      <Tile key={l.id} className="w-[128px] shrink-0 md:w-auto" image={l.image ?? situation?.image ?? null} label={l.label} ratio="3/4" selected={light === l.id} onClick={() => setLight(l.id)} />
-                    ))}
-                  </Rail>
-                </Section>
-                <Section title={hasReference ? "Camera angle (overrides the reference look)" : "Camera angle"}>
-                  <Rail>
-                    {CAMERA_ANGLES.map((c) => (
-                      <Tile key={c.id} className="w-[128px] shrink-0 md:w-auto" image={c.image ?? situation?.image ?? null} label={c.label} ratio="3/4" selected={camera === c.id} onClick={() => setCamera(c.id)} />
-                    ))}
-                  </Rail>
-                </Section>
-              </>
-            )}
             <Section title="How many photos?">
               <Segmented label="Number of photos" options={PHOTO_COUNTS.map((n) => ({ id: n as number, label: String(n) }))} value={count} onChange={setCount} />
             </Section>
           </>
         )}
 
-        {step === 4 && (
+        {step === RESULT_STEP && (
           <ResultStep
             starting={starting}
             startError={startError}
@@ -591,11 +427,11 @@ export function ShootFlow() {
               </span>
             )}
             <div className="min-w-0">
-              <p className="truncate text-[14px] font-semibold">{step === 4 ? "Your photoshoot" : apparel?.name ?? "Your garment"}</p>
+              <p className="truncate text-[14px] font-semibold">{step === RESULT_STEP ? "Your photoshoot" : apparel?.name ?? "Your garment"}</p>
               <p className="truncate text-[12.5px] text-[#8A8A86]">
                 {step === 1 && !confirmed ? (
                   "Confirming details gives more accurate results"
-                ) : lowCredits && step === 3 ? (
+                ) : lowCredits && step === 2 ? (
                   <>Needs {cost} credits, you have {credits.data}. <Link href="/credits" className="font-semibold text-[var(--accent)] underline-offset-2 hover:underline">Get credits</Link></>
                 ) : summary || "Make your choices to continue"}
               </p>
@@ -610,15 +446,14 @@ export function ShootFlow() {
               </button>
             </>
           )}
-          {step === 2 && <button type="button" disabled={!canContinue} onClick={() => setStep(3)} className={solidBtn}>Continue <ArrowRight size={16} aria-hidden /></button>}
-          {step === 3 && (
+          {step === 2 && (
             <button type="button" disabled={!canContinue} onClick={generate} className={solidBtn}>
               Generate<span className="hidden sm:inline"> · {cost} credit{cost > 1 ? "s" : ""}</span>
             </button>
           )}
-          {step === 4 && (
+          {step === RESULT_STEP && (
             <>
-              <button type="button" onClick={() => setStep(3)} disabled={starting} className={cx(ghostBtn, "hidden sm:inline-flex")}>Change scene</button>
+              <button type="button" onClick={() => setStep(2)} disabled={starting} className={cx(ghostBtn, "hidden sm:inline-flex")}>Change photo</button>
               <button type="button" onClick={restart} className={solidBtn}><RotateCcw size={16} aria-hidden /> New shoot</button>
             </>
           )}
@@ -982,7 +817,7 @@ function ResultStep({ starting, startError, shoot, shootError, count, summary, o
     <>
       <Heading
         title={done ? "Your photos are ready" : failed || startError ? "Something went wrong" : "Shooting your photos"}
-        text={done ? "Tap a photo to open it, edit or download." : summary || "This usually takes under a minute."}
+        text={done ? "Tap a photo to open it, check it and download." : summary || "This usually takes under a minute."}
       />
       {startError && <Problem text={startError} action={<button type="button" onClick={onRetry} className={solidBtn}>Try again</button>} />}
       {failed && <Problem text={shoot?.error || "The shoot failed. Your credits were returned."} action={<button type="button" onClick={onRetry} className={solidBtn}>Try again</button>} />}
@@ -1018,6 +853,11 @@ function ResultStep({ starting, startError, shoot, shootError, count, summary, o
                 <Link key={im.id} href={`/looks/${shoot.id}?image=${im.id}`} aria-label={`Open photo ${i + 1}`}
                   className="group relative block aspect-[3/4] overflow-hidden rounded-[20px] bg-[#F3F3F1]">
                   <Image src={im.url} alt={`Photo ${i + 1}`} fill sizes="(max-width: 768px) 50vw, 280px" className="object-cover transition-transform duration-500 group-hover:scale-[1.03]" />
+                  {im.accepted === false && (
+                    <span className="absolute bottom-3 left-3 rounded-full bg-white/90 px-2.5 py-1 text-[11.5px] font-semibold text-[#8A2A14]">
+                      Not verified · can&apos;t download
+                    </span>
+                  )}
                 </Link>
               ))}
             </div>

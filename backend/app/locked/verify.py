@@ -1,0 +1,77 @@
+"""The QualityReport (app.contracts.quality) written for every reference-locked output.
+
+P2 records what it can establish by construction: which library photo and garment were bound to the request,
+that the composite has the master's exact dimensions, and the protected-pixel diff from the CompositeResult.
+Garment-identity gates (colour, logo/print/text, texture, internal-label occlusion) are P3's (plan P3-03..06,
+`backend/app/quality/**`); until they exist they are recorded as mandatory UNKNOWN, never as PASS. The existing
+colour score (app.ai.qa) is reported as an optional, uncalibrated measurement for reviewers.
+
+Consequence, on purpose: with no approved mask bundle (P1-03) or no P3 garment gates, a locked output is blocked
+from keep and download. Nothing here claims a check passed that was not measured.
+"""
+
+from app.contracts.quality import QAVerdict, QualityCheck, QualityReport
+from app.locked.composite import CompositeResult
+
+PRODUCER = "locked.verify@1"
+
+# Mandatory garment checks that need P3's gates. One place to change when they land.
+PENDING_P3_CHECKS = {
+    "garment_external_details": "External logos, prints and construction are not verified yet (P3 gate pending)",
+    "garment_internal_label_occluded": "Inside labels are not verified as hidden yet (P3 gate pending)",
+    "garment_colour_texture": "Colour and texture are not verified against calibrated thresholds yet (P3 gate pending)",
+    "identity_pose_unchanged": "Model identity and pose are only proven with an approved mask bundle",
+}
+
+
+def _check(name, ok: bool | None, reason_fail: str, *, metric=None, mandatory=True, reason_unknown="") -> QualityCheck:
+    if ok is None:
+        return QualityCheck(name, QAVerdict.UNKNOWN, mandatory, reason_unknown, metric, producer=PRODUCER)
+    return QualityCheck(
+        name, QAVerdict.PASS if ok else QAVerdict.FAIL, mandatory, "" if ok else reason_fail, metric,
+        producer=PRODUCER,
+    )  # fmt: skip
+
+
+def report(
+    *,
+    comp: CompositeResult,
+    expected_master_sha256: str,
+    sent_master_sha256: str,
+    expected_garment_sha256: str,
+    sent_garment_sha256: str,
+    master_size: tuple[int, int],
+    colour_score: float | None,
+) -> QualityReport:
+    checks = [
+        _check("library_photo_bound", sent_master_sha256 == expected_master_sha256,
+               "The image sent was not the selected library photograph"),
+        _check("garment_bound", sent_garment_sha256 == expected_garment_sha256,
+               "The garment sent was not the customer's uploaded garment"),
+        _check("framing_preserved", comp.size == tuple(master_size),
+               f"Composite is {comp.size}, the library photograph is {tuple(master_size)}"),
+        _check(
+            "protected_pixels_unchanged",
+            None if not comp.protected_checked else comp.protected_changed == 0,
+            f"{comp.protected_changed} protected pixels differ from the library photograph",
+            metric=comp.protected_changed,
+            reason_unknown="No approved mask bundle for this library photograph: preservation cannot be proven",
+        ),
+    ]  # fmt: skip
+    if comp.protected_checked and comp.protected_changed == 0:
+        # identity, pose, hair, background and framing are protected pixels: equal by construction and re-checked
+        checks.append(_check("identity_pose_unchanged", True, "", metric=0))
+    pending = {k: v for k, v in PENDING_P3_CHECKS.items() if not any(c.name == k for c in checks)}
+    checks += [QualityCheck(k, QAVerdict.UNKNOWN, True, v, producer=PRODUCER) for k, v in pending.items()]
+    if colour_score is not None:
+        checks.append(
+            QualityCheck(
+                "legacy_colour_score",
+                QAVerdict.NOT_APPLICABLE,
+                False,
+                "Informational: uncalibrated colour similarity from the legacy QA",
+                colour_score,
+                producer="ai.qa",
+            )
+        )
+    return QualityReport(tuple(checks))

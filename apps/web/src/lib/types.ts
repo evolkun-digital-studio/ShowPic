@@ -16,31 +16,16 @@ export type ShootRequest = {
   apparelUrl: string;
   apparelName: string;
   category: ApparelCategory;
-  modelId: string;
+  /** Display label only (demo shoots); the library photo is the model. */
   modelName: string;
   scene: Scene;
   pose?: Pose;
   shots: number;
   tool: ToolId;
-  /** Guided flow (/shoot): server preset slug, library photo id ("none" = plain preset scene), camera, light and
-   *  the model's look. All optional so older callers keep working. */
+  /** Reference-locked flow (/shoot): the server preset (price) and the selected library photo. The photo is the
+   *  person, pose, background, camera and light: there is nothing else to choose (lib/locked-shoot.ts). */
   presetSlug?: string;
-  styleId?: string;
-  camera?: string;
-  light?: string;
-  /** How closely the library photo is followed: match = copy its photography (camera / light are ignored),
-   *  loose = the photo is mood only and camera / light win. */
-  styleStrength?: "match" | "light_only" | "loose";
-  /** With match: also copy the library photo's hair, grooming, shoes, accessories and other clothes (never the face). */
-  copyLook?: boolean;
-  gender?: string;
-  skinTone?: string;
-  /** More of the look (values from GET /v1/look-options); "any" leaves it open. */
-  age?: string;
-  bodyType?: string;
-  hair?: string;
-  /** A different model in each photo of the shoot. */
-  varyModel?: boolean;
+  styleId: string;
   sceneLabel?: string;
 };
 
@@ -62,6 +47,9 @@ export type ShotImage = {
   /** Real shoots only: the output's own status. pending / generating = a regeneration is running (the old image is
    *  still shown); failed = the last regeneration failed (the previous image is still shown). */
   status?: "pending" | "generating" | "ready" | "needs_review" | "failed";
+  /** Real shoots: false when a mandatory quality check failed or could not be verified (keep / download refused). */
+  accepted?: boolean;
+  blockedReason?: string | null;
 };
 
 export type ShootStatus = "queued" | "processing" | "done" | "failed";

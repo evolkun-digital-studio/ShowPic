@@ -24,6 +24,11 @@ class GenerationRequest:
     nonce: int = 0
     preset_kind: str = "studio"
     partial_images: int = 0  # generate_stream only: partial frames to stream (0-3)
+    # Reference-locked edits (app.locked): the library photograph to edit, sent as the FIRST image, then the
+    # product, then reference_pngs. mask_png (optional, same size as base_png, transparent = may change) limits
+    # the edit. Both None = the legacy request, byte-for-byte unchanged.
+    base_png: bytes | None = None
+    mask_png: bytes | None = None
 
 
 @dataclass

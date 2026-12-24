@@ -64,6 +64,29 @@ class TryParams(Params):
     # Under match: the library photo's hair, grooming, accessories, footwear and other garments win over the look's
     # picks. Never the face or the person (region, skin tone, age, gender, body). Missing (older shoots) = off.
     copy_look: bool = False
+    # Reference-locked (app.locked): the chosen library photograph is edited and only the garment changes. The
+    # person, pose, background, camera and light all come from that photo, so every customisation field below is
+    # reset to its neutral default here, whatever the client sent, and the worker never reads them. Missing
+    # (every shoot made before it) = the legacy path, unchanged.
+    reference_locked: bool = False
+
+    @model_validator(mode="after")
+    def _lock_to_reference(self):
+        if not self.reference_locked:
+            return self
+        if self.style_id in (None, "none"):
+            raise AppError("reference_required", "Choose a library photo", 422)
+        if self.brand_model_id is not None:
+            raise AppError("brand_model_not_allowed", "The library photo sets the model: no brand model", 422)
+        if self.prompt_mode != "realistic" or (self.custom_prompt or "").strip():
+            raise AppError("custom_prompt_not_allowed", "The library photo sets the scene: no custom text", 422)
+        self.look = Look()
+        self.camera = "auto"
+        self.light = "auto"
+        self.copy_look = False
+        self.style_strength = prompts.DEFAULT_STYLE_STRENGTH
+        self.custom_prompt = None
+        return self
 
     @field_validator("style_id")
     @classmethod

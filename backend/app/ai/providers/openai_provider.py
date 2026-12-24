@@ -59,7 +59,9 @@ class OpenAIImageProvider(ImageProvider):
 
     def _edit(self, req: GenerationRequest, on_partial: OnPartial | None) -> GenerationResult:
         # The file name's extension and the mime type always agree (png / jpg / webp)
-        files = [("Apparel.png", req.Apparel_png, "image/png")]
+        # Reference-locked: the library photograph is the image being edited, so it goes first
+        files = [("library.png", req.base_png, "image/png")] if req.base_png is not None else []
+        files.append(("Apparel.png", req.Apparel_png, "image/png"))
         for i, ref in enumerate(req.reference_pngs):
             mime = req.reference_mimes[i] if i < len(req.reference_mimes) else "image/png"
             files.append((f"reference-{i}.{EXT[mime]}", ref, mime))
@@ -71,6 +73,8 @@ class OpenAIImageProvider(ImageProvider):
             quality=req.quality,
             n=1,
         )
+        if req.mask_png is not None:
+            kwargs["mask"] = ("mask.png", io.BytesIO(req.mask_png), "image/png")
         start = time.perf_counter()
         first_partial_ms = None
         try:
