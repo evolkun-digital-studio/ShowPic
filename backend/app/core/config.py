@@ -89,6 +89,18 @@ class Settings(BaseSettings):
     # same images again. Added 2026-12-26 so unverified images can be downloaded while the masks do not exist.
     qa_allow_unverified: bool = False
 
+    # Reference-locked shoots (app.locked): the library model's face is replaced by a new, natural face with the
+    # same expression, gaze and head angle, its colour matched to the body's visible skin (app.locked.refine).
+    # False = the face is treated like the rest of the photo (kept as it is).
+    locked_face_refresh: bool = True
+    # Deterministic finishing on the provider image before compositing (app.locked.refine): face-to-body skin
+    # colour match and film-grain / noise match to the library photo, so the edit does not read as rendered.
+    locked_skin_match: bool = True
+    locked_grain_match: bool = True
+    # Give the library photo back its own colour grade and camera detail wherever the edit did not change it
+    # (app.locked.restore); the new garment and the refreshed face are only sharpened to the photo's detail level.
+    locked_restore_reference: bool = True
+
     qa_pass_threshold: float = 0.80
     qa_review_threshold: float = 0.65
     # A second provider call is made only when the first image scores below this (it still needs review below

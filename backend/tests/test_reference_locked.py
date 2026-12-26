@@ -14,7 +14,7 @@ import pytest
 from PIL import Image
 from sqlalchemy import select, update
 
-from app.ai import prompts, style_library
+from app.ai import colour, prompts, style_library
 from app.ai.tools.base import TryParams
 from app.contracts.quality import QAVerdict, QualityReport
 from app.core import storage
@@ -162,11 +162,17 @@ def test_reach_reads_the_crop_before_the_framing():
 # ---------------------------------------------------------------- prompt: garment only
 
 
+@pytest.mark.parametrize("face_refresh", [False, True])
 @pytest.mark.parametrize("slot", sorted(locked_prompt.SLOT_TEXT))
-def test_locked_prompt_never_describes_the_person_or_photography(slot):
-    text = locked_prompt.build(slot).lower()
+def test_locked_prompt_never_describes_the_person_or_photography(slot, face_refresh):
+    full = locked_prompt.build(slot, face_refresh=face_refresh)
+    text = _without_face_blocks(full).lower()
     hits = [w for w in locked_prompt.forbidden_terms() if w in text]
     assert hits == []
+    # the face blocks only name what to keep from image 1, never a look
+    face_hits = {w for b in locked_prompt.face_blocks() for w in locked_prompt.forbidden_terms() if w in b.lower()}
+    assert face_hits <= locked_prompt.FACE_ALLOWED_TERMS
+    assert ("FACE:" in full) is face_refresh and ("SKIN MATCH:" in full) is face_refresh
     for rule in ("inside neck label", "back print never appears on the front", "do not invent pockets"):
         assert rule in text
 
@@ -301,8 +307,14 @@ async def _locked_shoot(client, h, g, entry_id: str, **extra):
     )
 
 
+def _without_face_blocks(text: str) -> str:
+    for block in locked_prompt.face_blocks():
+        text = text.replace(block, "")
+    return text
+
+
 def _assert_no_customisation(prompt: str):
-    low = prompt.lower()
+    low = _without_face_blocks(prompt).lower()
     assert [w for w in locked_prompt.forbidden_terms() if w in low] == []
     assert "MODEL:" not in prompt and "CAMERA" not in prompt and "STYLE REFERENCE" not in prompt
 
@@ -329,7 +341,7 @@ async def test_locked_shoot_end_to_end(client, provider_spy):  # noqa: F811
     master = master_of(FULL_FRONT)
     p = canvas.place(master.size)
     expected_base = io.BytesIO()
-    canvas.to_canvas(master, p).save(expected_base, format="PNG")
+    canvas.to_canvas(master, p).save(expected_base, format="PNG", icc_profile=colour.srgb_icc())
     for req in provider_spy:
         assert sha(req.base_png) == sha(expected_base.getvalue())
         assert req.reference_pngs == [] and req.size == p.size_str and req.partial_images == 0

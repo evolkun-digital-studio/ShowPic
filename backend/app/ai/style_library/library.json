@@ -659,6 +659,99 @@
       },
       "match_strict": true,
       "subject_gender": "man"
+    },
+    {
+      "id": "green_seamless",
+      "file": "15-green-seamless-full-body.jpg",
+      "framing": "full body, front, standing with hands on hips",
+      "angle": "eye level",
+      "setting": "sage green-grey seamless studio backdrop fading to a pale floor",
+      "light": "soft diffused key from frame left, gentle falloff into a darker backdrop",
+      "tags": [
+        "front",
+        "studio",
+        "standing",
+        "full_body"
+      ],
+      "photography": {
+        "lens_mm": 50,
+        "aperture": "f/5.6",
+        "subject_distance": "full body, ~4 m",
+        "shutter_feel": "static",
+        "film_stock": "digital, editorial studio",
+        "grain": "fine",
+        "white_balance": "neutral 5200K studio light",
+        "tint": "green",
+        "contrast": "medium",
+        "fade": "slight lifted blacks",
+        "saturation": "muted",
+        "vignette": "soft",
+        "pose": "Standing upright and square to the camera, feet slightly apart, both hands on the hips with the elbows out, chin slightly raised.",
+        "crop": "head-to-toe full body with feet and shoes in frame and generous backdrop above the head",
+        "pose_gendered": false
+      },
+      "subject": {
+        "hair": "short dark hair, cropped close with a short fringe",
+        "grooming": "thin moustache",
+        "expression": "neutral, calm, mouth closed",
+        "gaze": "straight into the lens",
+        "head": "upright, chin slightly raised, square to camera",
+        "body_orientation": "square to camera, standing with weight even on both feet",
+        "hands": "both hands on the hips, elbows bent outward",
+        "accessories": "none",
+        "footwear": "black leather derby shoes",
+        "other_garments": "dark long-sleeved layer under the top, olive green wide-leg trousers",
+        "props": "none",
+        "background_detail": "plain sage green-grey seamless paper, darker at the top, pale at the floor, no visible horizon"
+      },
+      "match_strict": true,
+      "subject_gender": "man"
+    },
+    {
+      "id": "white_studio",
+      "file": "16-white-studio-thigh-up.jpg",
+      "framing": "three-quarter, front, from head to mid-thigh",
+      "angle": "eye level",
+      "setting": "plain white studio backdrop",
+      "light": "soft, even frontal studio light, very low shadow",
+      "tags": [
+        "front",
+        "studio",
+        "standing"
+      ],
+      "photography": {
+        "lens_mm": 85,
+        "aperture": "f/8",
+        "subject_distance": "head to mid-thigh, ~2.5 m",
+        "shutter_feel": "static",
+        "film_stock": "digital, clean e-commerce studio",
+        "grain": "none",
+        "white_balance": "neutral 5500K",
+        "tint": "neutral",
+        "contrast": "medium",
+        "fade": "none",
+        "saturation": "natural",
+        "vignette": "none",
+        "pose": "Standing square to the camera, arms relaxed and hanging at the sides, shoulders level, head upright.",
+        "crop": "head to mid-thigh, a little space above the head, cropped at the mid-thigh",
+        "pose_gendered": false
+      },
+      "subject": {
+        "hair": "medium-length tousled hair with a fringe falling over the forehead",
+        "grooming": "clean shaven",
+        "expression": "neutral, serious, mouth closed",
+        "gaze": "straight into the lens",
+        "head": "upright, square to camera",
+        "body_orientation": "square to camera, standing upright",
+        "hands": "arms hanging relaxed at the sides, hands hidden by the jacket sleeves",
+        "accessories": "a beaded keychain clipped to the trouser waist",
+        "footwear": "not in frame, cropped at mid-thigh",
+        "other_garments": "black crew-neck T-shirt under the outer layer, black trousers",
+        "props": "none",
+        "background_detail": "plain white seamless backdrop, no visible edges or shadows"
+      },
+      "match_strict": true,
+      "subject_gender": "man"
     }
   ]
 }

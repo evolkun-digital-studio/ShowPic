@@ -8,13 +8,17 @@ finish() - after it: maps the provider image back onto the master grid, composit
 
 import hashlib
 import io
+import logging
 from dataclasses import dataclass, field
 
 from PIL import Image
 
-from app.ai import style_library
+from app.ai import colour, style_library
 from app.contracts.quality import QualityReport
-from app.locked import canvas, composite, masks, preflight, prompt, verify
+from app.core.config import settings
+from app.locked import canvas, composite, masks, preflight, prompt, refine, verify
+
+log = logging.getLogger("locked.engine")
 
 
 class LockedRefused(Exception):
@@ -27,7 +31,7 @@ def sha256(b: bytes) -> str:
 
 def _png(img: Image.Image) -> bytes:
     buf = io.BytesIO()
-    img.save(buf, format="PNG")
+    img.save(buf, format="PNG", icc_profile=colour.srgb_icc())
     return buf.getvalue()
 
 
@@ -43,10 +47,20 @@ class LockedPlan:
     bundle: masks.MaskBundle | None
     prompt: str
     garment_sha256: str
+    face_refresh: bool = False
     meta: dict = field(default_factory=dict)
 
+    @property
+    def seed(self) -> int:
+        """Deterministic grain seed: the same photo and garment give the same finishing."""
+        return int(sha256(f"{self.meta.get('master_sha256')}:{self.garment_sha256}".encode())[:8], 16)
 
-def plan(entry: dict | None, category: str | None, garment_meta: dict | None, garment_png: bytes) -> LockedPlan:
+
+def plan(
+    entry: dict | None, category: str | None, garment_meta: dict | None, garment_png: bytes,
+    *, face_refresh: bool | None = None,
+) -> LockedPlan:  # fmt: skip
+    """face_refresh None = settings.locked_face_refresh. A back view has no face to refresh."""
     decision = preflight.decide(category, garment_meta, entry)
     if not decision.compatible:
         raise LockedRefused(f"incompatible_reference: {decision.reason}")
@@ -57,9 +71,10 @@ def plan(entry: dict | None, category: str | None, garment_meta: dict | None, ga
         bundle = masks.load_bundle(entry["id"], master.size)
     except masks.MaskError as exc:
         raise LockedRefused(f"mask_bundle_invalid: {exc}") from exc
+    face = (settings.locked_face_refresh if face_refresh is None else face_refresh) and preflight.view(entry) != "back"
     p = canvas.place(master.size)
     base_png = _png(canvas.to_canvas(master, p))
-    mask_png = masks.provider_mask_png(bundle, p.canvas_size, p.box) if bundle is not None else None
+    mask_png = masks.provider_mask_png(bundle, p.canvas_size, p.box, face) if bundle is not None else None
     return LockedPlan(
         entry_id=entry["id"],
         slot=decision.slot,
@@ -69,9 +84,11 @@ def plan(entry: dict | None, category: str | None, garment_meta: dict | None, ga
         base_png=base_png,
         mask_png=mask_png,
         bundle=bundle,
-        prompt=prompt.build(decision.slot),
+        prompt=prompt.build(decision.slot, face_refresh=face),
         garment_sha256=sha256(garment_png),
+        face_refresh=face,
         meta={
+            "face_refresh": face,
             "prompt_version": prompt.PROMPT_VERSION,
             "rules_version": decision.rules_version,
             "slot": decision.slot,
@@ -85,10 +102,29 @@ def plan(entry: dict | None, category: str | None, garment_meta: dict | None, ga
 
 
 def finish(lp: LockedPlan, provider_png: bytes) -> composite.CompositeResult:
-    """The canonical composite: provider image cropped back onto the master grid, then composited."""
+    """The canonical composite: provider image cropped back onto the master grid, finished (skin and grain match,
+    app.locked.refine) on the editable pixels, then composited."""
     with Image.open(io.BytesIO(provider_png)) as r:
-        on_grid = canvas.from_canvas(r.convert("RGB"), lp.placement)
-    return composite.composite(lp.master_png, on_grid, lp.bundle)
+        on_grid = canvas.from_canvas(colour.to_srgb(r), lp.placement)
+    report = None
+    if settings.locked_skin_match or settings.locked_grain_match or settings.locked_restore_reference:
+        b = lp.bundle
+        face_editable = lp.face_refresh and (b is None or b.face is not None)
+        try:
+            with Image.open(io.BytesIO(lp.master_png)) as m:
+                master = m.convert("RGB")
+            on_grid, report = refine.refine(
+                master, on_grid,
+                region=b.effective_editable(lp.face_refresh) if b is not None else None,
+                face_mask=b.face if (b is not None and face_editable) else None,
+                face_editable=face_editable,  # back views and face refresh off: the face is not colour-matched
+                seed=lp.seed, skin=settings.locked_skin_match, grain=settings.locked_grain_match,
+                restore_reference=settings.locked_restore_reference,
+            )  # fmt: skip
+        except Exception as exc:  # finishing is an improvement, never a reason to lose the image
+            log.exception("locked finishing skipped")
+            report = {"error": type(exc).__name__}
+    return composite.composite(lp.master_png, on_grid, lp.bundle, face_refresh=lp.face_refresh, refine=report)
 
 
 def quality_report(
@@ -108,6 +144,7 @@ def quality_report(
         sent_garment_sha256=lp.garment_sha256,
         master_size=lp.master_size,
         colour_score=colour_score,
+        face_refresh=lp.face_refresh,
     )
 
 
@@ -118,4 +155,6 @@ def composite_meta(comp: composite.CompositeResult) -> dict:
         "protected_changed": comp.protected_changed,
         "changed_pixels": comp.changed_pixels,
         "changed_bounds": list(comp.changed_bounds) if comp.changed_bounds else None,
+        "face_refreshed": comp.face_refresh,
+        "refine": comp.refine,
     }

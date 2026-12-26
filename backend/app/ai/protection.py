@@ -30,6 +30,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
+from app.ai import colour
 from app.core.config import settings
 
 log = logging.getLogger("protection")
@@ -135,7 +136,8 @@ def visible_watermark(img: Image.Image) -> Image.Image:
 
 def _jpeg(img: Image.Image, quality: int) -> bytes:
     buf = io.BytesIO()
-    img.save(buf, "JPEG", quality=quality, optimize=True)  # Pillow writes no EXIF/XMP unless asked
+    # Pillow writes no EXIF/XMP unless asked; the sRGB tag is colour data, not personal metadata
+    img.save(buf, "JPEG", quality=quality, optimize=True, icc_profile=colour.srgb_icc())
     return buf.getvalue()
 
 
@@ -146,7 +148,7 @@ def payload(output_id: uuid.UUID, owner_id: uuid.UUID) -> bytes:
 def render_preview(raw: bytes, *, mark: bytes | None) -> bytes:
     """PREVIEW: <= PREVIEW_MAX_SIDE, visible (PREVIEW_WATERMARK) and forensic (FORENSIC_WATERMARK) marks, JPEG q80."""
     with Image.open(io.BytesIO(raw)) as src:
-        img = _flatten(ImageOps.exif_transpose(src))
+        img = _flatten(colour.to_srgb(ImageOps.exif_transpose(src)))
     img.thumbnail((settings.preview_max_side, settings.preview_max_side), Image.LANCZOS)
     if settings.preview_watermark:
         img = visible_watermark(img)
@@ -161,12 +163,11 @@ def render_preview(raw: bytes, *, mark: bytes | None) -> bytes:
 def render_display(raw: bytes) -> tuple[bytes, str, str]:
     """Clean on-screen copy of a kept image: <= DISPLAY_MAX_SIDE, metadata-free. PNG when it has transparency."""
     with Image.open(io.BytesIO(raw)) as src:
-        img = ImageOps.exif_transpose(src)
-        img.load()
+        img = colour.to_srgb(ImageOps.exif_transpose(src))
     img.thumbnail((settings.display_max_side, settings.display_max_side), Image.LANCZOS)
     if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
         buf = io.BytesIO()
-        img.convert("RGBA").save(buf, "PNG", optimize=True)
+        img.convert("RGBA").save(buf, "PNG", optimize=True, icc_profile=colour.srgb_icc())
         return buf.getvalue(), "image/png", ".png"
     return _jpeg(img.convert("RGB"), DISPLAY_QUALITY), "image/jpeg", ".jpg"
 

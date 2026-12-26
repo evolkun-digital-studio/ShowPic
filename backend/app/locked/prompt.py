@@ -4,11 +4,16 @@ It names the two inputs, says which garment slot changes, and carries the garmen
 rules. It never describes the person, their look, the pose, the camera, the light or the background: those come
 from the library photograph's own pixels (and, with an approved mask bundle, are copied back by the compositor).
 Describing them would invite the model to reconstruct them. `forbidden_terms()` is the lint the tests run.
+
+With face refresh (settings.locked_face_refresh) the face is the one other region that changes: FACE_RULES ask for
+a new, natural face that keeps the photo's own expression, gaze and head angle, with the same colour as the body's
+skin and real photographic texture. They still describe no look: no age, ethnicity, colour or style is named, only
+"keep what image 1 shows". The word "expression" is the one lint term FACE_RULES may use (FACE_ALLOWED_TERMS).
 """
 
 from app.ai import prompts
 
-PROMPT_VERSION = "locked-2026-12-24.1"
+PROMPT_VERSION = "locked-2026-12-26.2"
 
 LIBRARY = "LIBRARY PHOTOGRAPH"
 PRODUCT = "PRODUCT"
@@ -43,18 +48,59 @@ HALLUCINATION_RULES = (
 
 COMPLEMENTARY_RULE = "Every other garment, shoe and accessory already in image 1 stays exactly as it is."
 
+FACE_TASK = (
+    "The face is the one other area that changes: see FACE. Everything else that is not that garment stays exactly "
+    "as it is."
+)
 
-def build(slot: str) -> str:
+FACE_RULES = (
+    "FACE: the person in image 1 must become a different individual - someone who knows them would not recognise "
+    "them - while the moment stays the same. Redesign the facial structure itself, not only the surface: a "
+    "different eye shape and spacing, a different nose (bridge, width and tip), different lips (shape and "
+    "fullness), a different jaw and chin, different cheekbones and brow shape, a different face shape overall. "
+    "Do not reuse the original features with small touch-ups; no mole, mark, stubble pattern or proportion of the "
+    "original face may give them away. "
+    "Keep exactly the same facial expression: the same mouth shape and openness, the same eye openness and "
+    "eyelid position, the same brow position, gaze direction, head angle and tilt, with the face at the same "
+    "position and size in the frame. Keep the hair, hairline, ears, jewellery and anything in front of the face "
+    "(hands, strands of hair, eyewear frames and lenses) as they are. The new face is well balanced and "
+    "photogenic, with natural bone structure and features in proportion, and still a real person: never "
+    "idealised, doll-like or retouched."
+)
+
+SKIN_MATCH_RULES = (
+    "SKIN MATCH: the face, ears and neck are exactly the same colour, undertone and brightness as the hands, arms, "
+    "chest and every other visible area of this person's skin, under the same light, shadows and colour cast as "
+    "the rest of image 1. No colour step or blend line at the jaw, hairline or neck; no face lighter, pinker, "
+    "greyer or more orange than the body."
+)
+
+PHOTO_REAL_RULES = (
+    "PHOTOGRAPHIC, NOT RENDERED: real skin with visible pores, fine texture, tiny natural asymmetries and minor "
+    "imperfections; the same focus, depth of field, sharpness, noise and film grain as the rest of image 1. No "
+    "airbrushed, plastic, waxy or glowing skin, no over-sharpened or glossy eyes, no perfectly symmetrical face, "
+    "no added makeup, no beauty filter, no CGI look."
+)
+
+
+def build(slot: str, *, face_refresh: bool = False) -> str:
     fmt = {"library": LIBRARY, "product": PRODUCT, "slot": SLOT_TEXT[slot]}
-    return "\n".join(
-        [
-            TASK.format(**fmt),
-            GARMENT_RULES.format(**fmt),
-            HALLUCINATION_RULES.format(**fmt),
-            COMPLEMENTARY_RULE,
-            prompts.ADULT_RULE,
-        ]
-    )
+    lines = [TASK.format(**fmt)]
+    if face_refresh:
+        lines += [FACE_TASK]
+    lines += [GARMENT_RULES.format(**fmt), HALLUCINATION_RULES.format(**fmt), COMPLEMENTARY_RULE]
+    if face_refresh:
+        lines += [FACE_RULES, SKIN_MATCH_RULES, PHOTO_REAL_RULES]
+    lines += [prompts.ADULT_RULE]
+    return "\n".join(lines)
+
+
+# The only forbidden_terms() FACE_RULES may contain: it names the photo's own expression to keep, not a look
+FACE_ALLOWED_TERMS = {"expression"}
+
+
+def face_blocks() -> tuple[str, ...]:
+    return (FACE_TASK, FACE_RULES, SKIN_MATCH_RULES, PHOTO_REAL_RULES)
 
 
 def forbidden_terms() -> set[str]:

@@ -6,6 +6,11 @@ Garment-identity gates (colour, logo/print/text, texture, internal-label occlusi
 `backend/app/quality/**`); until they exist they are recorded as mandatory UNKNOWN, never as PASS. The existing
 colour score (app.ai.qa) is reported as an optional, uncalibrated measurement for reviewers.
 
+Face refresh (settings.locked_face_refresh): the model's identity is meant to change, so "identity unchanged" is
+no longer a goal. The mandatory check becomes `pose_unchanged` (body, hair and background are still protected
+pixels), and `face_refresh` is an informational check carrying the measured face-to-body skin colour gap from
+app.locked.refine. Expression is asked for in the prompt but not measured: reviewers see it in the image.
+
 Consequence, on purpose: with no approved mask bundle (P1-03) or no P3 garment gates, a locked output is blocked
 from keep and download. Nothing here claims a check passed that was not measured.
 """
@@ -22,6 +27,8 @@ PENDING_P3_CHECKS = {
     "garment_colour_texture": "Colour and texture are not verified against calibrated thresholds yet (P3 gate pending)",
     "identity_pose_unchanged": "Model identity and pose are only proven with an approved mask bundle",
 }
+# The same, with face refresh: identity changes on purpose, only the pose must not
+FACE_REFRESH_IDENTITY = ("pose_unchanged", "Pose, hair and background are only proven with an approved mask bundle")
 
 
 def _check(name, ok: bool | None, reason_fail: str, *, metric=None, mandatory=True, reason_unknown="") -> QualityCheck:
@@ -42,6 +49,7 @@ def report(
     sent_garment_sha256: str,
     master_size: tuple[int, int],
     colour_score: float | None,
+    face_refresh: bool = False,
 ) -> QualityReport:
     checks = [
         _check("library_photo_bound", sent_master_sha256 == expected_master_sha256,
@@ -58,11 +66,28 @@ def report(
             reason_unknown="No approved mask bundle for this library photograph: preservation cannot be proven",
         ),
     ]  # fmt: skip
+    pending_all = dict(PENDING_P3_CHECKS)
+    identity = "identity_pose_unchanged"
+    if face_refresh:
+        identity = FACE_REFRESH_IDENTITY[0]
+        if "identity_pose_unchanged" in pending_all:
+            del pending_all["identity_pose_unchanged"]
+            pending_all[identity] = FACE_REFRESH_IDENTITY[1]
     if comp.protected_checked and comp.protected_changed == 0:
-        # identity, pose, hair, background and framing are protected pixels: equal by construction and re-checked
-        checks.append(_check("identity_pose_unchanged", True, "", metric=0))
-    pending = {k: v for k, v in PENDING_P3_CHECKS.items() if not any(c.name == k for c in checks)}
+        # identity (unless refreshed), pose, hair, background and framing are protected pixels: equal by
+        # construction and re-checked
+        checks.append(_check(identity, True, "", metric=0))
+    pending = {k: v for k, v in pending_all.items() if not any(c.name == k for c in checks)}
     checks += [QualityCheck(k, QAVerdict.UNKNOWN, True, v, producer=PRODUCER) for k, v in pending.items()]
+    if face_refresh:
+        skin = (comp.refine or {}).get("skin") or {}
+        gap = skin.get("delta_ab_after", skin.get("delta_ab_before"))
+        note = "Face replaced on purpose (same expression asked for); metric: face-to-body skin colour gap, CIE76 a*b*"
+        if not comp.face_refresh:
+            note = "Face refresh asked for, but the approved mask bundle has no face mask: the original face was kept"
+        elif not skin.get("applied"):
+            note += f" (no correction: {skin.get('reason', 'not run')})"
+        checks.append(QualityCheck("face_refresh", QAVerdict.NOT_APPLICABLE, False, note, gap, producer=PRODUCER))
     if colour_score is not None:
         checks.append(
             QualityCheck(
