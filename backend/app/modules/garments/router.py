@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
@@ -12,6 +13,7 @@ from app.core.errors import AppError, not_found
 from app.core.security import CurrentUser, current_user
 from app.db.models import Apparel
 from app.db.session import get_db
+from app.quality import structure
 
 router = APIRouter(prefix="/v1", tags=["Apparels"])
 
@@ -60,6 +62,9 @@ class ApparelConfirmIn(BaseModel):
     colour_names: list[str] = Field(default_factory=list, max_length=5)
     material: str | None = None
     pattern: str | None = None  # solid | stripes | check | print | logo | other
+    # Construction the photo may not show (app.quality.structure); what the brand picks wins over what we read
+    sleeve_length: Literal[structure.SLEEVE_LENGTHS] | None = None
+    leg_length: Literal[structure.LEG_LENGTHS] | None = None
     must_keep: list[str] = Field(default_factory=list, max_length=12, description="e.g. '3 gold buttons'")
     notes: str | None = Field(default=None, max_length=500)
 

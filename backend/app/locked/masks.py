@@ -30,6 +30,7 @@ class MaskBundle:
     editable: np.ndarray  # bool, shape (h, w) of the master
     protected: np.ndarray
     occluder: np.ndarray
+    source: str = "approved"  # approved = P1's human-reviewed files; target = built for a garment (regions.py)
 
     @property
     def size(self) -> tuple[int, int]:

@@ -23,7 +23,8 @@ from app.db.models import Output, Shoot
 from app.db.session import sync_session
 from app.locked import canvas, composite, masks, preflight, verify
 from app.locked import prompt as locked_prompt
-from tests.conftest import Apparel_photo, signup, upload
+from tests.conftest import signup, upload
+from tests.garments import garment_photo
 from tests.test_generation_speed import provider_spy  # noqa: F401 (fixture)
 
 FULL_FRONT = "red_studio"  # head-to-toe, front
@@ -131,19 +132,23 @@ def test_mask_bundle_files(tmp_path):
 
 # ---------------------------------------------------------------- compatibility, before any credit
 
+SHORT = {"confirmed": {"sleeve_length": "short"}}
+
 
 @pytest.mark.parametrize(
     "category,meta,entry,ok,reason",
     [
-        ("shirt", {}, FULL_FRONT, True, None),
-        ("shirt", {}, HALF_FRONT, True, None),
+        ("shirt", SHORT, FULL_FRONT, True, None),
+        ("shirt", SHORT, HALF_FRONT, True, None),
+        ("shirt", {}, FULL_FRONT, False, "sleeve_length_unknown"),  # never guessed
         ("shirt", {}, BACK_VIEW, False, "back_view_unseen"),  # the garment's back was never photographed
-        ("shirt", {"view": "back"}, BACK_VIEW, True, None),
+        ("shirt", {"view": "back"}, BACK_VIEW, False, "reference_not_prepared"),  # no body geometry yet
         ("shirt", {"view": "back"}, FULL_FRONT, False, "front_view_unseen"),
         ("trousers", {}, HALF_FRONT, False, "garment_cut_off"),  # no invisible legs
-        ("trousers", {}, FULL_FRONT, True, None),
+        ("trousers", {"confirmed": {"leg_length": "full"}}, FULL_FRONT, True, None),
+        ("trousers", {}, FULL_FRONT, False, "leg_length_unknown"),
         ("gown", {}, "court_fisheye", False, "garment_cut_off"),  # knee-up
-        ("dress", {}, "court_fisheye", True, None),
+        ("dress", {"confirmed": {"sleeve_length": "short", "leg_length": "knee"}}, "court_fisheye", True, None),
         ("other", {}, FULL_FRONT, False, "category_unsupported"),
     ],
 )
@@ -171,6 +176,67 @@ def test_locked_prompt_never_describes_the_person_or_photography(slot):
         assert rule in text
 
 
+# ---------------------------------------------------------------- face variation (settings.locked_face_variation)
+
+
+def _annotated_body():
+    from app.locked import regions
+
+    for entry in style_library.load_library():
+        body = regions.load_body(entry["id"])
+        if body is not None and body.arms:
+            return body
+    pytest.skip("no library photograph has prepared body geometry")
+
+
+def test_face_variation_puts_the_head_in_the_edit_and_keeps_the_hands_out():
+    """The whole point of the option: the face may be redrawn. Everything else it protects stays protected."""
+    from app.locked import regions
+
+    body = _annotated_body()
+    common = dict(sleeve="full", leg=None, category="jacket")
+    off = regions.target(body, "upper", face_editable=False, **common)
+    on = regions.target(body, "upper", face_editable=True, **common)
+
+    assert not (off.bundle.effective_editable() & body.head).any(), "the head must be protected by default"
+    assert (on.bundle.effective_editable() & body.head).sum() == body.head.sum(), "the whole head becomes editable"
+    for t in (off, on):
+        assert (t.bundle.protected & body.hands).sum() == body.hands.sum(), "hands stay protected either way"
+
+
+def test_face_variation_asks_for_a_small_change_and_no_look_vocabulary():
+    """The prompt may not describe the person: the same lint as the ordinary prompt, plus the face wording."""
+    for slot in ("upper", "outer", "lower", "full"):
+        text = locked_prompt.build(slot, None, face_variation=True).lower()
+        assert [w for w in locked_prompt.forbidden_terms() if w in text] == [], slot
+        assert "slightly different face" in text
+        assert "nothing below the chin changes" in text
+        assert "the hair and any headwear stay exactly as photographed" in text
+    plain = locked_prompt.build("upper", None).lower()
+    assert "the same person, face" in plain, "the default still pins the person"
+    assert "different face" not in plain
+
+
+def test_face_variation_never_claims_the_identity_was_kept():
+    """With the head inside the edit, nothing measures the head: the check is mandatory and UNKNOWN, never a PASS
+    and never NOT_APPLICABLE, which would retire the pose and hair it still covers."""
+    report = _report(_comp(0), face_variation=True)
+    check = next(c for c in report.checks if c.name == "identity_pose_unchanged")
+    assert check.mandatory
+    assert check.effective_verdict() is QAVerdict.UNKNOWN
+    assert "face variation is on" in check.reason.lower()
+    assert not report.acceptance().accepted, "an unchecked head must not be downloadable as accepted"
+    # what is still proven by construction is untouched
+    assert next(c for c in report.checks if c.name == "protected_pixels_unchanged").verdict is QAVerdict.PASS
+
+
+def test_without_face_variation_the_identity_check_is_unchanged():
+    report = _report(_comp(0))
+    check = next(c for c in report.checks if c.name == "identity_pose_unchanged")
+    assert check.effective_verdict() is QAVerdict.PASS
+    assert "face variation" not in check.reason.lower()
+
+
 # ---------------------------------------------------------------- verification and the gate
 
 
@@ -196,11 +262,12 @@ def test_unbuilt_garment_gates_are_unknown_not_pass(monkeypatch):
     verdicts = {c.name: c.verdict for c in rep.checks}
     assert verdicts["protected_pixels_unchanged"] == QAVerdict.PASS
     assert verdicts["identity_pose_unchanged"] == QAVerdict.PASS
-    for name in ("garment_external_details", "garment_internal_label_occluded", "garment_colour_texture"):
+    for name in verify.MANDATORY_GARMENT_CHECKS:
         assert verdicts[name] == QAVerdict.UNKNOWN
     assert not rep.acceptance().accepted
-    monkeypatch.setattr(verify, "PENDING_P3_CHECKS", {})  # once P3's gates exist and pass
+    monkeypatch.setattr(verify, "MANDATORY_GARMENT_CHECKS", ())  # as if every garment gate had passed
     assert _report(_comp(0)).acceptance().accepted
+    assert not _report(_comp(0), regions_reviewed=False).acceptance().accepted  # unsigned outlines prove nothing
 
 
 @pytest.mark.parametrize(
@@ -275,13 +342,15 @@ def test_legacy_params_are_unchanged_without_the_flag():
 # ---------------------------------------------------------------- end to end (mock provider)
 
 
-async def _apparel(client, h, category: str) -> dict:
-    key = await upload(client, h, Apparel_photo())
+async def _apparel(client, h, category: str, **confirm) -> dict:
+    key = await upload(client, h, garment_photo("short"))
     body = {"name": "Garment", "category": category, "source_keys": [key]}
     r = await client.post("/v1/Apparels", headers=h, json=body)
     assert r.status_code == 201, r.text
     g = (await client.get(f"/v1/Apparels/{r.json()['id']}", headers=h)).json()
     assert g["status"] == "ready", g
+    if confirm:
+        g = (await client.post(f"/v1/Apparels/{g['id']}/confirm", headers=h, json=confirm)).json()
     return g
 
 
@@ -345,12 +414,16 @@ async def test_locked_shoot_end_to_end(client, provider_spy):  # noqa: F811
     with Image.open(io.BytesIO(storage.get_bytes(image_key))) as im:
         assert im.size == master.size and im.format == "PNG"  # canonical, lossless, the master's grid
 
-    # no approved mask bundle exists: preservation is UNKNOWN, so the image is shown but cannot be kept or downloaded
+    # nobody has signed off this photo's outlines and no vision inspector is enabled: those stay UNKNOWN, so the image
+    # is shown but cannot be kept or downloaded, whatever the measured checks say
     rep = QualityReport.from_dict(details["quality_report"])
     verdicts = {c.name: c.verdict for c in rep.checks}
-    assert verdicts["library_photo_bound"] == QAVerdict.PASS and verdicts["garment_bound"] == QAVerdict.PASS
-    assert verdicts["framing_preserved"] == QAVerdict.PASS
-    assert verdicts["protected_pixels_unchanged"] == QAVerdict.UNKNOWN
+    for name in ("library_photo_bound", "garment_bound", "framing_preserved", "protected_pixels_unchanged"):
+        assert verdicts[name] == QAVerdict.PASS, name
+    assert verdicts["garment_sleeve_length"] == QAVerdict.PASS, rep
+    assert verdicts["identity_pose_unchanged"] == QAVerdict.UNKNOWN
+    assert verdicts["garment_construction"] == QAVerdict.UNKNOWN
+    assert rep.failures() == ()
     shoot = (await client.get(f"/v1/shoots/{s['id']}", headers=h)).json()
     o = shoot["outputs"][0]
     assert o["status"] == "needs_review" and o["accepted"] is False and o["blocked_reason"]
@@ -362,8 +435,8 @@ async def test_locked_shoot_end_to_end(client, provider_spy):  # noqa: F811
 
 @pytest.mark.asyncio(loop_scope="session")
 async def test_half_body_framing_and_protected_pixels(client, provider_spy, tmp_path, monkeypatch):  # noqa: F811
-    """A thigh-up library photo stays thigh-up, same size; with a mask bundle every protected pixel is the master's
-    even though the (mock) model tints the whole image."""
+    """A thigh-up library photo stays thigh-up, same size, and every protected pixel is the master's even though the
+    (mock) model tints the whole image. An approved bundle's protected mask is added to the photo's own."""
     master = master_of(HALF_FRONT)
     w, h_ = master.size
     folder = tmp_path / HALF_FRONT
@@ -388,17 +461,16 @@ async def test_half_body_framing_and_protected_pixels(client, provider_spy, tmp_
         result = np.asarray(im.convert("RGB"))
     assert result.shape[:2] == (h_, w)
     bundle = masks.load_bundle(HALF_FRONT, master.size, root=tmp_path)
-    locked_px = bundle.locked()
-    assert (result[locked_px] == np.asarray(master)[locked_px]).all()
+    kept = bundle.protected | bundle.occluder
+    assert kept.any() and (result[kept] == np.asarray(master)[kept]).all()
     assert meta["locked"]["protected_checked"] is True and meta["locked"]["protected_changed"] == 0
-    left, top, right, bottom = meta["locked"]["changed_bounds"]
-    assert left >= w // 4 and top >= h_ // 3 + 10 and right <= 3 * w // 4 and bottom <= 2 * h_ // 3
+    assert meta["locked"]["changed_bounds"][1] >= h_ // 3 + 10
 
 
 @pytest.mark.asyncio(loop_scope="session")
 async def test_incompatible_pair_is_refused_before_credits(client, provider_spy):  # noqa: F811
     h = await signup(client, f"locked-refuse-{uuid.uuid4().hex[:6]}@example.com")
-    g = await _apparel(client, h, "trousers")
+    g = await _apparel(client, h, "trousers", leg_length="full")
     before = (await client.get("/v1/credits", headers=h)).json()["balance"]
     r = await _locked_shoot(client, h, g, HALF_FRONT)
     assert r.status_code == 422 and r.json()["error"]["code"] == "incompatible_reference"

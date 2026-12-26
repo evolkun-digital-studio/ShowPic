@@ -7,12 +7,16 @@ garment's category. When P1's engine lands it replaces `decide()`; callers only 
 
 A refusal is conservative on purpose: a pair is refused whenever the photo would need garment regions the upload
 does not show (the back of a garment photographed from the front) or would cut the garment off at the frame edge
-(trousers on a thigh-up photo). Nothing outside the frame is ever generated.
+(trousers on a thigh-up photo). Nothing outside the frame is ever generated. Since 2026-12-26 a pair also needs the
+garment's sleeve (or leg) length and the photo's prepared body geometry: without them there is no safe edit area.
 """
 
 from dataclasses import dataclass
 
-RULES_VERSION = "interim-2026-12-24"
+from app.locked import regions
+from app.quality import structure
+
+RULES_VERSION = "interim-2026-12-26"
 
 # How far down the body the photo reaches, read from photography.crop / framing
 REACH_ORDER = ("hip", "thigh", "knee", "full")
@@ -39,6 +43,12 @@ REASONS = {
     "garment_cut_off": "This photo is cropped too tightly to show the whole garment.",
     "back_view_unseen": "This photo shows the model from behind, and your upload doesn't show the garment's back.",
     "front_view_unseen": "Your upload shows the garment's back; this photo shows the front.",
+    "sleeve_length_unknown": "We couldn't read this garment's sleeve length. Choose it in the garment details.",
+    "leg_length_unknown": "We couldn't read this garment's length. Choose it in the garment details.",
+    "would_invent_arm": "This model's own sleeves are longer than your garment's, so we would have to invent the arms.",
+    "would_invent_leg": "This model's own clothes are longer than your garment, so we would have to invent the legs.",
+    "reference_not_prepared": "This photo isn't ready for garment fitting yet.",
+    "no_editable_region": "Your garment can't be fitted naturally on this photo.",
     "unknown_reference": "This library photo is not available.",
 }
 
@@ -95,4 +105,12 @@ def decide(category: str | None, garment_meta: dict | None, entry: dict | None) 
         return Decision(False, "front_view_unseen")
     if REACH_ORDER.index(reach(entry)) < REACH_ORDER.index(needs):
         return Decision(False, "garment_cut_off")
+    body = regions.load_body(entry["id"])
+    if body is None:
+        return Decision(False, "reference_not_prepared")
+    try:
+        regions.check_limbs(body, slot, structure.value(garment_meta, "sleeve_length"),
+                            structure.value(garment_meta, "leg_length"))  # fmt: skip
+    except regions.RegionError as exc:
+        return Decision(False, exc.reason)
     return Decision(True, slot=slot)

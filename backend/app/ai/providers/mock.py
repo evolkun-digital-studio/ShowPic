@@ -67,25 +67,29 @@ class MockProvider(ImageProvider):
         )
 
     def _edit_base(self, req: GenerationRequest, rng: random.Random, start: float, size) -> GenerationResult:
-        """Reference-locked mock: the base image with the garment pasted over its centre. Like a real model it
-        also disturbs pixels outside the edit area (a faint global tint), so the compositor's protection is
-        actually exercised. With a mask, the garment lands only where the mask is transparent."""
+        """Reference-locked mock: the base image with the editable area dressed in the garment's own fabric, ending a
+        little inside the mask like a garment drawn whole. Like a real model it also disturbs pixels outside the
+        edit area (a faint global tint), so the compositor's protection is actually exercised."""
         base = imaging.load(req.base_png).resize(size)
         tinted = Image.blend(base, Image.new("RGB", size, (255, 0, 0)), 0.03)
-        Apparel = imaging.load(req.Apparel_png)
-        if req.nonce % 5 == 0:
-            Apparel = _shift_hue(Apparel, 0.18)  # deliberate error for QA to catch
+        garment = imaging.load(req.Apparel_png)
         w, h = size
-        scale = min(w * 0.4 / Apparel.width, h * 0.4 / Apparel.height)
-        g = Apparel.resize((max(1, int(Apparel.width * scale)), max(1, int(Apparel.height * scale))))
-        layer = tinted.copy()
-        layer.paste(g, ((w - g.width) // 2, (h - g.height) // 2))
         if req.mask_png is not None:
             with Image.open(io.BytesIO(req.mask_png)) as m:
-                editable = Image.eval(m.convert("RGBA").getchannel("A").resize(size), lambda a: 255 - a)
-            layer = Image.composite(layer, tinted, editable)
+                area = Image.eval(m.convert("RGBA").getchannel("A").resize(size), lambda a: 255 - a)
+        else:
+            area = Image.new("L", size, 0)
+            area.paste(255, (int(w * 0.3), int(h * 0.3), int(w * 0.7), int(h * 0.7)))
+        inset = 2 * (max(size) // 220) + 1
+        area = area.filter(ImageFilter.MinFilter(inset)).filter(ImageFilter.GaussianBlur(1.5))
+        gw, gh = garment.size  # a swatch from the garment's chest, repeated
+        swatch = garment.crop((int(gw * 0.36), int(gh * 0.36), int(gw * 0.46), int(gh * 0.44)))
+        fabric = Image.new("RGB", size)
+        for y in range(0, h, swatch.height):
+            for x in range(0, w, swatch.width):
+                fabric.paste(swatch, (x, y))
         return GenerationResult(
-            image_png=imaging.to_png(layer),
+            image_png=imaging.to_png(Image.composite(fabric, tinted, area)),
             provider=self.name,
             model="mock-1",
             latency_ms=int((time.perf_counter() - start) * 1000),

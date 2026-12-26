@@ -88,6 +88,16 @@ def capture_kept(db: Session, workspace_id, shoot_id: uuid.UUID, output_id: uuid
     ledger.capture_for_output(db, workspace_id, shoot_id, output_id, cost)
 
 
+def release_unverified(db: Session, workspace_id, shoot_id: uuid.UUID, output_id: uuid.UUID, cost: int) -> None:
+    """Kept through the testing override (app.quality.gate): the reservation goes back, nothing is captured."""
+    changed = db.execute(
+        text("UPDATE outputs SET credit_state = 'released' WHERE id = :id AND credit_state = 'held' RETURNING id"),
+        {"id": output_id},
+    ).first()
+    if changed is not None:
+        ledger.release_for_output(db, workspace_id, shoot_id, output_id, cost, note="kept unverified (testing)")
+
+
 def shoot_credit_mismatch(db: Session, shoot_id: uuid.UUID) -> dict | None:
     """None when the ledger and outputs.credit_state agree for this shoot, else both sides (reconciliation)."""
     row = db.execute(

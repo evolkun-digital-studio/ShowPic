@@ -2,6 +2,7 @@
 //   "live" - the real FastAPI back end; requires an authenticated session (StudioAuthError otherwise)
 //   "demo" - an in-browser sample flow with canned images (MOCK_RESULTS); only via an explicit demo entry point
 // A missing or expired token NEVER falls back to demo (see studio-mode.ts).
+import { establishedAttribute } from "@/lib/garment-structure";
 import { API_URL, api, newIdempotencyKey, uploadFiles, type RedoReason, type Shoot } from "@/lib/api";
 import { session } from "@/lib/session";
 import { isDemoId, readPath, shootPath, uploadPath, type StudioMode } from "@/lib/studio-mode";
@@ -75,7 +76,11 @@ export async function waitForApparel(id: string, signal?: AbortSignal): Promise<
     const g = await api.Apparel(id);
     if (g.status === "ready" || g.status === "rejected") {
       const q = g.input_quality ?? {};
-      return { status: g.status, issues: q.issues ?? [], warnings: q.warnings ?? [] };
+      return {
+        status: g.status, issues: q.issues ?? [], warnings: q.warnings ?? [],
+        sleeveLength: establishedAttribute(g.Apparel_json, "sleeve_length"),
+        legLength: establishedAttribute(g.Apparel_json, "leg_length"),
+      };
     }
     if (Date.now() + delay > deadline) {
       throw new Error("Reading your garment is taking too long. Please try again in a moment.");
@@ -86,7 +91,10 @@ export async function waitForApparel(id: string, signal?: AbortSignal): Promise<
 }
 
 /** The brand's confirmed garment details: hard rules in every prompt and accuracy check. */
-export type ApparelDetails = { colour_names: string[]; material?: string; pattern?: string; must_keep: string[]; notes?: string };
+export type ApparelDetails = {
+  colour_names: string[]; material?: string; pattern?: string; must_keep: string[]; notes?: string;
+  sleeve_length?: string; leg_length?: string;
+};
 
 /** Saves the confirmed details (POST /v1/Apparels/{id}/confirm). Demo uploads have nothing to save. */
 export async function confirmApparelDetails(id: string, details: ApparelDetails): Promise<void> {
@@ -175,6 +183,27 @@ export async function getReferenceCompatibility(apparelId: string, styleIds: str
     return styleIds.map((id) => ({ style_id: id, name: id, compatible: true, reason: null, message: null }));
   }
   return api.referenceCompatibility(apparelId);
+}
+
+/** The library photographs with a preview the signed-in customer can actually see. One object URL per entry,
+ *  kept until revokeStyleReferences() - the picker shows them all at once, so they are fetched once per session. */
+export type StyleReference = { id: string; name: string; gender: string; previewUrl: string };
+
+export async function getStyleReferences(): Promise<StyleReference[]> {
+  if (!isLive()) return [];
+  const entries = await api.styleLibrary();
+  return Promise.all(
+    entries.map(async (e) => ({
+      id: e.id,
+      name: e.name,
+      gender: e.subject_gender,
+      previewUrl: await api.styleReferencePreview(e.preview_url).catch(() => ""),
+    })),
+  );
+}
+
+export function revokeStyleReferences(refs: StyleReference[] | undefined) {
+  refs?.forEach((r) => r.previewUrl && URL.revokeObjectURL(r.previewUrl));
 }
 
 export async function getShoot(id: string): Promise<ShootResult> {

@@ -16,6 +16,7 @@ os.environ.setdefault("BROKER_URL", "redis://localhost:6379/6")
 os.environ.setdefault("S3_BUCKET", "studio-test")
 os.environ["OPENAI_API_KEY"] = ""  # always the mock provider in tests
 os.environ["SIGNUP_FREE_CREDITS"] = "20"
+os.environ["QA_ALLOW_UNVERIFIED"] = "false"  # the testing override never leaks into tests
 os.environ.setdefault("FILES_MODE", "proxy")  # browser file access through /v1/files (same-origin)
 os.environ.setdefault("DATASET_EXPORT_SALT", "test-dataset-salt-0123456789")  # app.scripts.export_dataset
 

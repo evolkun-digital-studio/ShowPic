@@ -14,6 +14,7 @@ terms, and describes a look, never the person.
 The library is validated at import: a bad entry stops the API and the worker from starting, not one image.
 """
 
+import io
 import json
 import re
 from functools import cache
@@ -184,6 +185,24 @@ def _png(entry_id: str) -> bytes:
         raise KeyError(entry_id)
     png, _ = imaging.reencode((IMAGES_DIR / entry["file"]).read_bytes())
     return png
+
+
+PREVIEW_MAX_SIDE = 640  # enough for the picker tile on a retina screen, far too small to be the editorial asset
+
+
+def preview_webp(entry: dict | str) -> bytes:
+    """A small, metadata-free WebP of the entry's photo, for the signed-in customer's picker. Not the asset: it is
+    downscaled on purpose, so what the picker serves can never stand in for the library original."""
+    return _preview_webp(entry if isinstance(entry, str) else entry["id"])
+
+
+@cache
+def _preview_webp(entry_id: str) -> bytes:
+    img = imaging.load(library_png(entry_id)).convert("RGB")
+    img.thumbnail((PREVIEW_MAX_SIDE, PREVIEW_MAX_SIDE), imaging.Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    img.save(buf, "WEBP", quality=82, method=4)
+    return buf.getvalue()
 
 
 _data()  # validate at import: a broken library.json fails startup, not one image later

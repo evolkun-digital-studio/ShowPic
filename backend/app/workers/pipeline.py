@@ -19,7 +19,7 @@ from app import locked
 from app.ai import fingerprint, imaging, prompts, protection, qa, style_library
 from app.ai.providers.base import GenerationRequest, PermanentProviderError, ProviderError
 from app.ai.router import route
-from app.contracts.quality import REPORT_KEY, gate_for_output
+from app.contracts.quality import REPORT_KEY, QualityReport, gate_for_output
 from app.core import storage
 from app.core.config import settings
 from app.core.redis import publish_shoot_event
@@ -28,6 +28,7 @@ from app.db.session import sync_session
 from app.locked import engine as locked_engine
 from app.locked import prompt as locked_prompt
 from app.modules.credits import output_credits
+from app.quality import inspector, structure
 from app.workers import previews
 
 log = logging.getLogger("pipeline")
@@ -176,9 +177,21 @@ def analyse_Apparel(Apparel_id: uuid.UUID) -> None:
             "colours": imaging.dominant_colours(img, k=3),
             "analysed_at": datetime.now(UTC).isoformat(),
         }
+        if not quality["issues"]:
+            g.Apparel_json = {**g.Apparel_json, structure.KEY: _garment_structure(db, g, img, clean_png)}
         g.signature = imaging.signature(img)
         # Only hard issues reject; warnings are stored in input_quality and shown to the user
         g.status = "rejected" if quality["issues"] else "ready"
+
+
+def _garment_structure(db: Session, g: Apparel, img, png: bytes) -> dict:
+    """Garment Structural Intelligence V2 (app.quality.structure): geometry, then the optional vision reader."""
+    record, _ = structure.analyse(img, g.category)
+    usage = inspector.Usage()
+    if inspector.enabled() and _spend_today(db) < settings.daily_ai_spend_cap_usd:
+        record = structure.merge(record, inspector.read_product(png, usage), "inspector")
+        _record_inspection(db, g.workspace_id, None, usage)
+    return record
 
 
 ANALYSIS_UNAVAILABLE = "analysis_unavailable"  # the check itself failed (provider down, expired key): not the photo
@@ -240,6 +253,19 @@ def _record_call(db: Session, shoot: Shoot, task: str, provider: str, model: str
     )
 
 
+def _record_inspection(db: Session, workspace_id, shoot_id, usage: inspector.Usage) -> None:
+    if not usage.calls and not usage.errors:
+        return
+    db.add(
+        ProviderCall(
+            workspace_id=workspace_id, shoot_id=shoot_id, task="inspect", provider="openai",
+            model=settings.garment_vision_model, tokens_in=usage.tokens_in, tokens_out=usage.tokens_out,
+            cost_usd=usage.cost_usd, latency_ms=usage.latency_ms, success=not usage.errors,
+            error="; ".join(usage.errors)[:500] or None,
+        )
+    )  # fmt: skip
+
+
 def _generate_with_fallback(shoot: Shoot, req: GenerationRequest, on_partial=None):
     """Try each (provider, model) on the route. Temporary errors move to the next; the last one is raised.
     The preview route uses settings.image_quality_preview; the final route keeps the request's quality.
@@ -261,6 +287,10 @@ def _generate_with_fallback(shoot: Shoot, req: GenerationRequest, on_partial=Non
                 _record_call(db, shoot, "generate", provider.name, model, error=str(exc)[:500])
             log.warning("provider %s/%s failed: %s", provider.name, model, exc)
     raise last_exc or ProviderError("no provider available")
+
+
+def _locked_rank(candidate) -> tuple[bool, float]:
+    return not QualityReport.from_dict(candidate[2][REPORT_KEY]).failures(), candidate[0]
 
 
 def qa_status(score: float) -> str:
@@ -631,7 +661,6 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
                     # the canonical composite replaces the raw provider image everywhere from here on
                     comp = locked_engine.finish(locked_plan, result.image_png)
                     result.image_png = comp.png
-                    locked_meta[attempt] = locked_engine.composite_meta(comp)
                 qa_started = time.perf_counter()
                 report = qa.score(
                     g_json,
@@ -642,11 +671,16 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
                     style_reference_png=style_png,
                 )
                 if locked_plan:
+                    usage = inspector.Usage()
                     qrep = locked_engine.quality_report(
                         locked_plan, comp, expected_master_png=locked_expected[0],
-                        expected_garment_png=locked_expected[1], colour_score=report["score"],
+                        expected_garment_png=locked_expected[1], colour_score=report["score"], usage=usage,
                     )  # fmt: skip
+                    if usage.calls or usage.errors:
+                        with sync_session() as db:
+                            _record_inspection(db, shoot.workspace_id, shoot.id, usage)
                     report[REPORT_KEY] = qrep.to_dict()
+                    locked_meta[attempt] = {**locked_plan.meta, **locked_engine.composite_meta(comp)}
             try_qa_ms = int((time.perf_counter() - qa_started) * 1000)
             qa_ms += try_qa_ms
             provider_ms += getattr(result, "latency_ms", 0) or 0
@@ -661,9 +695,21 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
                     "style_score": sm.get("style_score"),
                     "provider_ms": getattr(result, "latency_ms", None),
                     "qa_ms": try_qa_ms,
+                    **({"failures": [c.code or c.name for c in qrep.failures()]} if locked_plan else {}),
                 }
             )
             candidate = (report["score"], result, report, nonce, attempt)
+            if locked_plan:
+                # a measured construction failure outranks any similarity score
+                if best is None or _locked_rank(candidate) > _locked_rank(best):
+                    best = candidate
+                    best_prompt = prompt
+                if not qrep.failures() and report["score"] >= settings.qa_retry_threshold:
+                    break
+                if attempt == 0 and qrep.failures():
+                    locked_plan = locked_engine.repair_plan(locked_plan, comp, qrep)
+                    prompt = locked_plan.prompt
+                continue
             if best is None or candidate[0] > best[0]:
                 best = candidate
             if report["score"] >= settings.qa_retry_threshold:
@@ -675,6 +721,21 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
 
     score, result, report, nonce, attempt = best
     status = qa_status(score)
+    if locked_plan:
+        prompt = best_prompt
+        failures = QualityReport.from_dict(report[REPORT_KEY]).failures()
+        if failures:
+            # still wrong after the one repair: reject it. Nothing to keep or download, and the credit goes back.
+            drop_partials(restore=True)
+            key = storage.output_key(shoot.workspace_id, shoot.id, position)
+            storage.put_bytes(key, result.image_png)  # evidence for the team, never linked from the output
+            why = "; ".join(c.reason for c in failures)
+            fail_output(
+                output_id, f"quality check failed: {why}", lease_owner=lease_owner,
+                details=qa_details(report, attempts=len(tries), tries=tries, rejected_key=key),
+            )  # fmt: skip
+            emit(shoot_id, type="output", output_id=str(output_id), status="failed")
+            return "failed"
     if locked_plan and not gate_for_output(report).accepted:
         status = "needs_review"  # a mandatory check is FAIL or UNKNOWN: shown, but keep and download refuse it
     generate_ms = int((time.perf_counter() - started) * 1000)
@@ -738,7 +799,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
                     "input_image_sizes": input_sizes,  # [w, h] per input image, same order as input_images
                     **({"style_strength": style_strength} if style_strength else {}),
                     **(
-                        {"reference_locked": True, "locked": {**locked_plan.meta, **locked_meta.get(attempt, {})}}
+                        {"reference_locked": True, "locked": locked_meta[attempt]}
                         if locked_plan
                         else {}
                     ),
@@ -869,17 +930,26 @@ def _fence(lease_owner: uuid.UUID | None) -> list:
     return [_claim_owner == lease_owner] if lease_owner else []
 
 
-def fail_output(output_id: uuid.UUID, reason: str, lease_owner: uuid.UUID | None = None) -> None:
-    """generating -> failed, and its reservation goes back in the same transaction (exactly once)."""
+def fail_output(
+    output_id: uuid.UUID, reason: str, lease_owner: uuid.UUID | None = None, details: dict | None = None
+) -> None:
+    """generating -> failed, and its reservation goes back in the same transaction (exactly once).
+    details: the QA record of an image rejected by its quality checks."""
     with sync_session() as db:
         res = db.execute(
             update(Output)
             .where(Output.id == output_id, Output.status == "generating", *_fence(lease_owner))
-            .values(status="failed", qa_details={"error": reason[:500]}, updated_at=func.now())
+            .values(status="failed", qa_details={**(details or {}), "error": reason[:500]}, updated_at=func.now())
         )
         if res.rowcount:
             db.execute(text(f"UPDATE outputs SET {_CLEAR_LEASE} WHERE id = :id"), {"id": output_id})
             output_credits.release_failed(db, output_id)
+
+
+QUALITY_REJECTED = (
+    "The photo we made didn't match your garment closely enough, so we didn't deliver it. "
+    "Your credits were returned. Try again, or choose another photo."
+)
 
 
 def finish_shoot(shoot_id: uuid.UUID) -> str:
@@ -890,10 +960,15 @@ def finish_shoot(shoot_id: uuid.UUID) -> str:
             return "processing"
         ok = any(s in ("ready", "needs_review") for s in statuses)
         new_status = "done" if ok else "failed"
+        why = "No image could be generated"
+        if not ok:
+            details = db.scalars(select(Output.qa_details).where(Output.shoot_id == shoot_id)).all()
+            if details and all(REPORT_KEY in (d or {}) for d in details):
+                why = QUALITY_REJECTED
         res = db.execute(
             update(Shoot)
             .where(Shoot.id == shoot_id, Shoot.status == "processing")
-            .values(status=new_status, error=None if ok else "No image could be generated", updated_at=func.now())
+            .values(status=new_status, error=None if ok else why, updated_at=func.now())
         )
         if res.rowcount and not ok:
             shoot = db.get(Shoot, shoot_id)

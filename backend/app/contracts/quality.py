@@ -19,7 +19,7 @@ generation pipeline. Outputs of the legacy (pre reference-locked) path carry no 
 from dataclasses import dataclass, field
 from enum import StrEnum
 
-CONTRACT_VERSION = "0.1.0"
+CONTRACT_VERSION = "0.2.0"  # 0.2.0 (PROPOSED, additive): QualityCheck.code, a machine-readable failure reason
 REPORT_KEY = "quality_report"
 
 
@@ -42,6 +42,7 @@ class QualityCheck:
     threshold: float | None = None
     calibrated: bool = False  # True only when the threshold was validated on held-out human-labelled data
     producer: str = ""  # module + version that produced it, e.g. "qa.protected_pixels@1"
+    code: str = ""  # failure reason for FAIL, e.g. SLEEVE_LENGTH_MISMATCH (app.quality.checks); picks the repair
 
     def effective_verdict(self) -> QAVerdict:
         if self.verdict == QAVerdict.NOT_APPLICABLE and not self.reason.strip():
@@ -71,6 +72,10 @@ class QualityReport:
             return AcceptanceDecision(False, blocking, f"Blocked by mandatory checks: {names}")
         return AcceptanceDecision(True, (), "All mandatory checks passed")
 
+    def failures(self) -> tuple[QualityCheck, ...]:
+        """Mandatory checks that were measured and failed (UNKNOWN is not a failure, though it blocks as well)."""
+        return tuple(c for c in self.checks if c.mandatory and c.effective_verdict() == QAVerdict.FAIL)
+
     def to_dict(self) -> dict:
         return {
             "contract_version": self.contract_version,
@@ -84,6 +89,7 @@ class QualityReport:
                     "threshold": c.threshold,
                     "calibrated": c.calibrated,
                     "producer": c.producer,
+                    "code": c.code,
                 }
                 for c in self.checks
             ],
@@ -108,6 +114,7 @@ class QualityReport:
                     threshold=raw.get("threshold"),
                     calibrated=bool(raw.get("calibrated", False)),
                     producer=str(raw.get("producer") or ""),
+                    code=str(raw.get("code") or ""),
                 )
             )
         return cls(tuple(checks), str(data.get("contract_version") or "unknown"))

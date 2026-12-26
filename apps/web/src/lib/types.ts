@@ -67,5 +67,9 @@ export type ShootResult = {
   finalised?: boolean;
 };
 
-export type ApparelCheck = { status: "ready" | "rejected"; issues: string[]; warnings: string[] };
+/** sleeveLength / legLength: read from the garment photo by the server; null = it could not tell (we ask). */
+export type ApparelCheck = {
+  status: "ready" | "rejected"; issues: string[]; warnings: string[];
+  sleeveLength?: string | null; legLength?: string | null;
+};
 

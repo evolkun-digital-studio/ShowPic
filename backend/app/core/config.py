@@ -83,13 +83,32 @@ class Settings(BaseSettings):
     input_blur_hard: float = 12.0  # variance of Laplacian
     input_blur_warn: float = 40.0
 
+    # Reference-locked: let the provider give the model a slightly different face, so a finished image is not a
+    # photograph of the library's own model. The head leaves the protected area and joins the edit, the prompt asks
+    # for a small change only (same age, hair, head position and gaze), and identity_pose_unchanged can no longer
+    # be claimed: it is reported NOT_APPLICABLE, naming this setting. Off = the library person is preserved exactly.
+    locked_face_variation: bool = False
+
+    # Fill a fresh worker's caches (segmentation model, library masters, body geometry) in the background as soon
+    # as it starts, so the first shoot of a process is not the slow one. See app.workers.warmup.
+    worker_warmup: bool = True
+
     qa_pass_threshold: float = 0.80
     qa_review_threshold: float = 0.65
     # A second provider call is made only when the first image scores below this (it still needs review below
     # qa_pass_threshold). Equal to the review threshold: a 0.78 against a 0.80 bar is not worth a second call.
     qa_retry_threshold: float = 0.65
+    # TESTING ONLY: images blocked solely by checks that could not be run (UNKNOWN) may be kept and downloaded, free of
+    # charge. A measured FAIL still blocks. Ignored when environment is production (app.quality.gate).
+    qa_allow_unverified: bool = False
     # Cloth segmentations (imaging.output_Apparel_mask) run at the same time per process. Each peaks at ~1.2 GB.
     qa_segmentation_concurrency: int = Field(1, ge=1)
+    # Vision model that reads garment construction and compares outputs with the upload (app.quality.inspector).
+    # Empty = off: no paid call, and the checks it owns stay UNKNOWN (outputs cannot be kept). Set the model's real
+    # prices with it: they feed provider_calls and the daily spend cap.
+    garment_vision_model: str = ""
+    garment_vision_usd_per_mtok_in: float = 5.0
+    garment_vision_usd_per_mtok_out: float = 30.0
     # Weight of qa.style_match (photography vs the style reference) in the QA score. 0 = only reported in qa_details
     # (style_match) and per attempt (tries); raise it once real values have been reviewed.
     qa_style_weight: float = Field(0.0, ge=0.0, le=1.0)

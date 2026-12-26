@@ -9,12 +9,13 @@ import { ArrowLeft, ArrowRight, Check, ImagePlus, Loader2, Plus, RotateCcw, X } 
 import { ACCEPTED_TYPES, CATEGORIES, MAX_UPLOAD_MB } from "@/config/studio";
 import { LIBRARY_PHOTOS, PHOTO_COUNTS, SCENE_GROUPS, UPLOAD_EXAMPLES, type SceneGroup } from "@/config/shoot-flow";
 import {
-  confirmApparelDetails, createShoot, getCredits, getReferenceCompatibility, getShoot, recheckApparel, uploadApparel,
-  waitForApparel,
+  confirmApparelDetails, createShoot, getCredits, getReferenceCompatibility, getShoot, getStyleReferences,
+  recheckApparel, revokeStyleReferences, uploadApparel, waitForApparel,
 } from "@/lib/studio-api";
 import { selectableStyles } from "@/lib/locked-shoot";
 import { modeFromSearch, type StudioMode } from "@/lib/studio-mode";
 import { loginHref, useSession } from "@/lib/use-session";
+import { LEG_LENGTHS, SLEEVE_LENGTHS, lengthFields } from "@/lib/garment-structure";
 import type { ApparelCategory, ApparelCheck, UploadedApparel } from "@/lib/types";
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
@@ -40,8 +41,19 @@ const ISSUE_TEXT: Record<string, string> = {
 const issueText = (code: string) => ISSUE_TEXT[code] ?? code.replaceAll("_", " ");
 
 const PATTERNS = ["solid", "stripes", "check", "print", "logo", "other"] as const;
-type Details = { colours: string; material: string; pattern: string; mustKeep: string[]; notes: string };
-const EMPTY_DETAILS: Details = { colours: "", material: "", pattern: "", mustKeep: [], notes: "" };
+type Details = {
+  colours: string; material: string; pattern: string; mustKeep: string[]; notes: string;
+  sleeveLength: string; legLength: string;
+};
+const EMPTY_DETAILS: Details = {
+  colours: "", material: "", pattern: "", mustKeep: [], notes: "", sleeveLength: "", legLength: "",
+};
+
+/** Who is in the photograph, shown under its tile: the generated model is this person, so the customer picks
+ *  the gender by picking the photo. "" when the library has not been read yet (demo, or still loading). */
+function genderLabel(gender: string | undefined): string {
+  return { woman: "Woman · ", man: "Man · ", androgynous: "Androgynous · " }[gender ?? ""] ?? "";
+}
 
 /* ------------------------------------------------------------------ building blocks */
 
@@ -72,6 +84,7 @@ function Tile({
             src={image}
             alt=""
             fill
+            unoptimized={image.startsWith("blob:")}  /* a session-only object URL: nothing for the optimizer to fetch */
             sizes="(max-width: 768px) 45vw, 240px"
             className="object-cover transition-transform duration-500 group-hover:scale-[1.03]"
             style={{ objectPosition: position }}
@@ -215,6 +228,18 @@ export function ShootFlow() {
     staleTime: Infinity,
   });
   const selectable = selectableStyles(LIBRARY_PHOTOS.map((p) => p.styleId), compat.data);
+
+  // The reference photographs themselves. They are not public files: each preview is fetched with the session
+  // token as a blob, so the tiles show the actual photo the garment will be put into, and who is in it.
+  const refs = useQuery({
+    queryKey: ["style-references"],
+    queryFn: getStyleReferences,
+    enabled: signedIn && !demo,
+    staleTime: Infinity,
+    gcTime: Infinity,
+  });
+  useEffect(() => () => revokeStyleReferences(refs.data), [refs.data]);
+  const refFor = (styleId: string) => refs.data?.find((r) => r.id === styleId);
   const refusal = (styleId: string) => compat.data?.find((v) => v.style_id === styleId)?.message ?? undefined;
 
   const shoot = useQuery({
@@ -246,12 +271,18 @@ export function ShootFlow() {
       if (run !== uploadRun.current) return;
       setApparel(a);
       const c = await waitForApparel(a.id);
-      if (run === uploadRun.current) setCheck(c);
+      if (run === uploadRun.current) showCheck(c);
     } catch (e) {
       if (run !== uploadRun.current) return;
       setUploadError(e instanceof Error ? e.message : "Upload failed. Try again.");
       setStep(0);
     }
+  }
+
+  /** The finished check, with the lengths the server read filled in so the brand can correct them. */
+  function showCheck(c: ApparelCheck) {
+    setCheck(c);
+    setDetails((d) => ({ ...d, sleeveLength: c.sleeveLength ?? "", legLength: c.legLength ?? "" }));
   }
 
   /** "Check again": re-run the checks on the same upload (e.g. the check service was down), no new upload. */
@@ -261,7 +292,7 @@ export function ShootFlow() {
     setCheck(null);
     try {
       const c = await recheckApparel(apparel.id);
-      if (run === uploadRun.current) setCheck(c);
+      if (run === uploadRun.current) showCheck(c);
     } catch (e) {
       if (run !== uploadRun.current) return;
       setUploadError(e instanceof Error ? e.message : "Could not check the photo again. Try again.");
@@ -280,7 +311,10 @@ export function ShootFlow() {
         pattern: details.pattern || undefined,
         must_keep: details.mustKeep,
         notes: details.notes.trim() || undefined,
+        sleeve_length: (lengthFields(category).sleeve && details.sleeveLength) || undefined,
+        leg_length: (lengthFields(category).leg && details.legLength) || undefined,
       });
+      await compat.refetch(); // which photos fit depends on the garment's lengths
       setConfirmed(true);
       setStep(2);
     } catch (e) {
@@ -363,6 +397,7 @@ export function ShootFlow() {
               warnings={check.warnings}
               details={details}
               setDetails={setDetails}
+              lengths={lengthFields(category)}
               confirmed={confirmed}
               error={detailsError}
             />
@@ -382,12 +417,14 @@ export function ShootFlow() {
               <div className="grid grid-cols-2 gap-x-3 gap-y-5 sm:grid-cols-3 md:gap-x-4 lg:grid-cols-5" aria-busy={compat.isPending}>
                 {LIBRARY_PHOTOS.filter((s) => group === "all" || s.group === group).map((s) => {
                   const ok = selectable.has(s.styleId);
+                  const ref = refFor(s.styleId);
                   return (
                     <Tile
                       key={s.id}
-                      image={s.image}
+                      image={ref?.previewUrl || s.image}
+                      position="center"
                       label={s.label}
-                      sub={ok ? `${s.credits} credit${s.credits > 1 ? "s" : ""} / photo` : compat.isPending ? "Checking fit…" : refusal(s.styleId) ?? "Not available for this garment"}
+                      sub={ok ? `${genderLabel(ref?.gender)}${s.credits} credit${s.credits > 1 ? "s" : ""} / photo` : compat.isPending ? "Checking fit…" : refusal(s.styleId) ?? "Not available for this garment"}
                       selected={photoId === s.id}
                       disabled={!ok}
                       onClick={() => setPhotoId(s.id)}
@@ -704,8 +741,29 @@ const fieldCls =
   "min-h-[48px] w-full rounded-2xl bg-[#F5F5F3] px-4 text-[15px] text-[#0A0A0A] outline-none placeholder:text-[#A8A8A3] focus:ring-2 focus:ring-[#0A0A0A]";
 const labelCls = "mb-1.5 block text-[13px] font-semibold text-[#3A3A3A]";
 
+/** A garment length. Filled in when it could be read from the photo; otherwise it has to be chosen, because the
+ *  photos that fit (and where the garment may be drawn) depend on it. */
+function LengthField({ id, label, options, value, onChange }: {
+  id: string; label: string; options: readonly { id: string; label: string }[]; value: string; onChange: (v: string) => void;
+}) {
+  return (
+    <div>
+      <label htmlFor={id} className={labelCls}>{label}</label>
+      <select id={id} className={fieldCls} value={value} onChange={(e) => onChange(e.target.value)}
+        aria-describedby={value ? undefined : `${id}-help`}>
+        <option value="">Choose…</option>
+        {options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+      </select>
+      {!value && (
+        <p id={`${id}-help`} className="mt-1.5 text-[12.5px] text-[#8A2A14]">We couldn&apos;t read this from your photo.</p>
+      )}
+    </div>
+  );
+}
+
 /** Optional: the brand confirms what the photos must get right. Saved with "Confirm details" in the bottom bar. */
-function DetailsStep({ preview, warnings, details, setDetails, confirmed, error }: {
+function DetailsStep({ preview, warnings, details, setDetails, confirmed, error, lengths }: {
+  lengths: { sleeve: boolean; leg: boolean };
   preview: string | null; warnings: string[]; details: Details; setDetails: (d: Details) => void;
   confirmed: boolean; error: string | null;
 }) {
@@ -717,6 +775,7 @@ function DetailsStep({ preview, warnings, details, setDetails, confirmed, error 
     setDraft("");
   };
 
+  const lengthMissing = (lengths.sleeve && !details.sleeveLength) || (lengths.leg && !details.legLength);
   return (
     <>
       <Heading title="Confirm the details" text="These become hard rules in every prompt and accuracy check. Be specific." />
@@ -725,8 +784,23 @@ function DetailsStep({ preview, warnings, details, setDetails, confirmed, error 
         <div className="max-w-[560px]">
           <p className="mb-6 flex items-center gap-2 rounded-2xl bg-[#F3F3F1] px-4 py-3 text-[13.5px] text-[#3A3A3A]">
             {confirmed && <Check size={15} strokeWidth={3} className="shrink-0 text-[var(--accent)]" aria-hidden />}
-            {confirmed ? "Details confirmed. You can still change them." : "Confirming details gives more accurate results. You can skip this step."}
+            {lengthMissing
+              ? "Choose the length below, then confirm. We need it to know which photos fit your garment."
+              : confirmed
+                ? "Details confirmed. You can still change them."
+                : "Confirming details gives more accurate results. You can skip this step."}
           </p>
+
+          <div className="mb-5 grid grid-cols-2 gap-4">
+            {lengths.sleeve && (
+              <LengthField id="d-sleeve" label="Sleeve length" options={SLEEVE_LENGTHS} value={details.sleeveLength}
+                onChange={(v) => set("sleeveLength", v)} />
+            )}
+            {lengths.leg && (
+              <LengthField id="d-leg" label="Garment length" options={LEG_LENGTHS} value={details.legLength}
+                onChange={(v) => set("legLength", v)} />
+            )}
+          </div>
 
           <label htmlFor="d-colours" className={labelCls}>Colour names</label>
           <input id="d-colours" className={fieldCls} placeholder="navy, white" value={details.colours}

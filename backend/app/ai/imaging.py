@@ -318,16 +318,36 @@ def _cloth_seg_session():
     return _cloth_session
 
 
+_last_cloth: tuple[bytes, dict[str, np.ndarray]] | None = None  # the image most recently segmented
+
+
+def cloth_masks(img: Image.Image) -> dict[str, np.ndarray]:
+    """Clothing of a photo of a person as full-size boolean masks: {"upper", "lower", "full"}. The last result is
+    remembered, because every check of one output looks at the same pixels. Raises when the model is unavailable."""
+    global _last_cloth
+    import hashlib
+
+    rgb = img.convert("RGB")
+    key = hashlib.sha256(rgb.tobytes()).digest() + str(rgb.size).encode()
+    last = _last_cloth
+    if last is not None and last[0] == key:
+        return last[1]
+    session = _cloth_seg_session()
+    with _segment_slots:
+        found = session.predict(rgb)
+    masks = {region: np.asarray(found[i]) > 127 for region, i in CLOTH_MASK_INDEX.items()}
+    _last_cloth = (key, masks)
+    return masks
+
+
 def output_Apparel_mask(img: Image.Image, category: str | None) -> tuple[np.ndarray, str]:
     """Clothing mask of a GENERATED image for the Apparel's category, at the same 256-px width as
     Apparel_mask(). Returns (mask, source) where source is "cloth_seg" or "fallback".
     Plain sync code: called from the Celery worker only."""
     region = CATEGORY_REGION.get(category or "other", "upper")
     try:
-        session = _cloth_seg_session()
-        with _segment_slots:
-            masks = session.predict(img.convert("RGB"))
-        m = masks[CLOTH_MASK_INDEX[region]].resize((256, int(256 * img.height / img.width)))
+        full = Image.fromarray((cloth_masks(img)[region] * 255).astype(np.uint8))
+        m = full.resize((256, int(256 * img.height / img.width)))
         mask = np.asarray(m) > 127
         if mask.mean() >= MIN_MASK_COVERAGE:
             return mask, "cloth_seg"

@@ -1,35 +1,41 @@
 """The QualityReport (app.contracts.quality) written for every reference-locked output.
 
-P2 records what it can establish by construction: which library photo and garment were bound to the request,
-that the composite has the master's exact dimensions, and the protected-pixel diff from the CompositeResult.
-Garment-identity gates (colour, logo/print/text, texture, internal-label occlusion) are P3's (plan P3-03..06,
-`backend/app/quality/**`); until they exist they are recorded as mandatory UNKNOWN, never as PASS. The existing
-colour score (app.ai.qa) is reported as an optional, uncalibrated measurement for reviewers.
+This module records what holds by construction: which library photo and garment were bound to the request, that the
+composite has the master's exact dimensions, and the protected-pixel diff. The garment itself is checked by
+app.quality.checks (measured) and app.quality.inspector (optional vision model); a garment check nobody ran is a
+mandatory UNKNOWN, never a PASS.
 
-Consequence, on purpose: with no approved mask bundle (P1-03) or no P3 garment gates, a locked output is blocked
-from keep and download. Nothing here claims a check passed that was not measured.
+Identity and pose are the head, hands and scene of the library photograph, so they are proven by the pixel diff, but
+only as far as the protected outlines are right: until a person has signed off the photo's outlines (regions.json
+"reviewed_by", or an approved P1 bundle) identity_pose_unchanged stays UNKNOWN. With settings.locked_face_variation
+the face is redrawn deliberately, so that check can never PASS: it stays mandatory and UNKNOWN, naming the setting,
+because nothing measures whether the head kept its position and hair once the head is inside the edit. What still
+holds by construction stays in protected_pixels_unchanged (hands, limbs, scene, framing).
 """
 
 from app.contracts.quality import QAVerdict, QualityCheck, QualityReport
 from app.locked.composite import CompositeResult
+from app.quality import checks, inspector
 
-PRODUCER = "locked.verify@1"
+PRODUCER = "locked.verify@2"
 
-# Mandatory garment checks that need P3's gates. One place to change when they land.
-PENDING_P3_CHECKS = {
-    "garment_external_details": "External logos, prints and construction are not verified yet (P3 gate pending)",
-    "garment_internal_label_occluded": "Inside labels are not verified as hidden yet (P3 gate pending)",
-    "garment_colour_texture": "Colour and texture are not verified against calibrated thresholds yet (P3 gate pending)",
-    "identity_pose_unchanged": "Model identity and pose are only proven with an approved mask bundle",
-}
+# Every one of these must appear in a report; the ones no gate produced are added as UNKNOWN
+MANDATORY_GARMENT_CHECKS = (*checks.GARMENT_CHECKS, *inspector.ASPECTS)
+NOT_MEASURED = "This was not checked"
+FACE_VARIATION_REASON = (
+    "Face variation is on: the face was changed on purpose, and because the head is inside the edit nothing here "
+    "proves that it kept its position, angle and hair, which the prompt asks for but no check measures. Mandatory "
+    "and UNKNOWN on purpose - the head of such an image has to be looked at. Everything outside the garment and "
+    "the head is still unchanged by construction: see protected_pixels_unchanged."
+)
 
 
-def _check(name, ok: bool | None, reason_fail: str, *, metric=None, mandatory=True, reason_unknown="") -> QualityCheck:
+def _check(name, ok: bool | None, reason_fail: str, *, metric=None, reason_unknown="", code="") -> QualityCheck:
     if ok is None:
-        return QualityCheck(name, QAVerdict.UNKNOWN, mandatory, reason_unknown, metric, producer=PRODUCER)
+        return QualityCheck(name, QAVerdict.UNKNOWN, True, reason_unknown, metric, producer=PRODUCER)
     return QualityCheck(
-        name, QAVerdict.PASS if ok else QAVerdict.FAIL, mandatory, "" if ok else reason_fail, metric,
-        producer=PRODUCER,
+        name, QAVerdict.PASS if ok else QAVerdict.FAIL, True, "" if ok else reason_fail, metric,
+        producer=PRODUCER, code="" if ok else code,
     )  # fmt: skip
 
 
@@ -42,8 +48,11 @@ def report(
     sent_garment_sha256: str,
     master_size: tuple[int, int],
     colour_score: float | None,
+    garment_checks: list[QualityCheck] | None = None,
+    regions_reviewed: bool = True,
+    face_variation: bool = False,
 ) -> QualityReport:
-    checks = [
+    checks_ = [
         _check("library_photo_bound", sent_master_sha256 == expected_master_sha256,
                "The image sent was not the selected library photograph"),
         _check("garment_bound", sent_garment_sha256 == expected_garment_sha256,
@@ -56,15 +65,43 @@ def report(
             f"{comp.protected_changed} protected pixels differ from the library photograph",
             metric=comp.protected_changed,
             reason_unknown="No approved mask bundle for this library photograph: preservation cannot be proven",
+            code=checks.PROTECTED_REGION_CHANGED,
         ),
     ]  # fmt: skip
-    if comp.protected_checked and comp.protected_changed == 0:
-        # identity, pose, hair, background and framing are protected pixels: equal by construction and re-checked
-        checks.append(_check("identity_pose_unchanged", True, "", metric=0))
-    pending = {k: v for k, v in PENDING_P3_CHECKS.items() if not any(c.name == k for c in checks)}
-    checks += [QualityCheck(k, QAVerdict.UNKNOWN, True, v, producer=PRODUCER) for k, v in pending.items()]
+    # identity, pose, hair, background and framing are protected pixels: equal by construction and re-checked
+    kept = comp.protected_checked and comp.protected_changed == 0
+    if face_variation:
+        # The face was changed on purpose, so this check cannot PASS. It must not be NOT_APPLICABLE either: that
+        # would retire the whole check, and with it the pose, hair and head position the prompt still demands,
+        # letting an unchecked head through the gate. UNKNOWN is the honest verdict, and it blocks acceptance.
+        checks_.append(
+            QualityCheck(
+                "identity_pose_unchanged", QAVerdict.UNKNOWN, True, FACE_VARIATION_REASON,
+                metric=comp.protected_changed, producer=PRODUCER,
+            )  # fmt: skip
+        )
+    else:
+        checks_.append(
+            _check(
+                "identity_pose_unchanged",
+                True if kept and regions_reviewed else None,
+                "",
+                metric=comp.protected_changed,
+                reason_unknown="The face, hair and hand outlines of this library photograph have not been signed off"
+                " yet"
+                if kept
+                else "Model identity and pose are only proven with protected-pixel masks",
+            )
+        )
+    checks_ += garment_checks or []
+    have = {c.name for c in checks_}
+    checks_ += [
+        QualityCheck(n, QAVerdict.UNKNOWN, True, NOT_MEASURED, producer=PRODUCER)
+        for n in MANDATORY_GARMENT_CHECKS
+        if n not in have
+    ]
     if colour_score is not None:
-        checks.append(
+        checks_.append(
             QualityCheck(
                 "legacy_colour_score",
                 QAVerdict.NOT_APPLICABLE,
@@ -74,4 +111,4 @@ def report(
                 producer="ai.qa",
             )
         )
-    return QualityReport(tuple(checks))
+    return QualityReport(tuple(checks_))

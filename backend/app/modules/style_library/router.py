@@ -28,10 +28,14 @@ def display_name(entry: dict) -> str:
 
 
 class EntryName(BaseModel):
-    """What a signed-in customer may see: which looks exist, nothing about how they are shot."""
+    """What a signed-in customer may see: which looks exist, who is in them and a small preview - nothing about
+    how they are shot. The customer is choosing the photograph their garment will be put into, so they have to be
+    able to see it; the preview is downscaled (style_library.PREVIEW_MAX_SIDE) and served only to a session."""
 
     id: str
     name: str
+    subject_gender: str
+    preview_url: str
 
 
 class EntryFull(EntryName):
@@ -45,17 +49,31 @@ class EntryFull(EntryName):
     tags: list[str]
     photography: dict
     match_strict: bool
-    subject_gender: str
     image_url: str
+
+
+def preview_url(entry: dict) -> str:
+    return f"/v1/style-library/{entry['id']}/preview"
+
+
+def _name(entry: dict) -> EntryName:
+    return EntryName(
+        id=entry["id"],
+        name=display_name(entry),
+        subject_gender=entry["subject_gender"],
+        preview_url=preview_url(entry),
+    )
 
 
 def _full(entry: dict) -> EntryFull:
     return EntryFull(
         id=entry["id"],
         name=display_name(entry),
+        subject_gender=entry["subject_gender"],
+        preview_url=preview_url(entry),
         image_url=f"/v1/admin/style-library/{entry['id']}/image",
         **{k: entry[k] for k in ("file", "framing", "angle", "setting", "light", "tags", "photography",
-                                 "match_strict", "subject_gender")},  # fmt: skip
+                                 "match_strict")},  # fmt: skip
     )
 
 
@@ -65,7 +83,22 @@ async def list_entries(user: CurrentUser = Depends(current_user)):
     entries = style_library.load_library()
     if _is_site_admin(user):
         return [_full(e) for e in entries]
-    return [EntryName(id=e["id"], name=display_name(e)) for e in entries]
+    return [_name(e) for e in entries]
+
+
+@router.get("/{entry_id}/preview")
+async def entry_preview(entry_id: str, user: CurrentUser = Depends(current_user)):
+    """The downscaled preview, for any signed-in customer. The full-resolution file stays admin-only.
+
+    entry_id is matched against the loaded library before any file is touched."""
+    entry = style_library.get_entry(entry_id)
+    if entry is None:
+        raise AppError("not_found", "Unknown style library entry", 404)
+    return Response(
+        content=style_library.preview_webp(entry),
+        media_type="image/webp",
+        headers={"Cache-Control": "private, max-age=3600", "X-Robots-Tag": "noindex, noimageindex"},
+    )
 
 
 @admin_router.get("/{entry_id}/image")

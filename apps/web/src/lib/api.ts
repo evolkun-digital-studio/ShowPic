@@ -38,7 +38,11 @@ export type Apparel = {
   Apparel_json: {
     category?: string;
     colours?: Colour[];
-    confirmed?: { colour_names?: string[]; material?: string; pattern?: string; must_keep?: string[]; notes?: string };
+    confirmed?: {
+      colour_names?: string[]; material?: string; pattern?: string; must_keep?: string[]; notes?: string;
+      sleeve_length?: string; leg_length?: string;
+    };
+    structure?: { version: string; attributes: Record<string, { value: string | null; confidence: number }> };
   };
   input_quality: {
     ok?: boolean;
@@ -214,6 +218,10 @@ export type Job = {
   num_images: number; params: Record<string, unknown>;
 };
 
+/** A library photograph as the signed-in customer sees it: which it is, who is in it, where its preview lives.
+ *  The preview needs the session token, so it is fetched as a blob (styleReferencePreview), never set as a src. */
+export type StyleLibraryEntry = { id: string; name: string; subject_gender: string; preview_url: string };
+
 export const api = {
   tools: () => request<ToolSpec[]>("/v1/tools"),
   toolHistory: (name:string,cursor?:string) => request<{items:Shoot[];next_cursor:string|null}>(
@@ -268,6 +276,12 @@ export const api = {
   },
   /** Saves a zip of the metadata-free copies of every kept image in the shoot. */
   downloadKeptZip: (shootId: string) => downloadFile(`${API_URL}/v1/shoots/${shootId}/download-zip`, "POST", "shoot.zip"),
+  styleLibrary: () => request<StyleLibraryEntry[]>("/v1/style-library"),
+  styleReferencePreview: async (previewUrl: string): Promise<string> => {
+    const res = await authFetch(session, `${API_URL}${previewUrl}`, { method: "GET" });
+    if (!res.ok) throw new ApiError(res.status, "preview_failed", `Preview failed (${res.status})`);
+    return URL.createObjectURL(await res.blob());
+  },
   eventsUrl: (shootId: string) => `${API_URL}/v1/shoots/${shootId}/events?token=${encodeURIComponent(session.getToken() ?? "")}`,
 };
 

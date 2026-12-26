@@ -1,4 +1,30 @@
-# Reference-locked flow: what P1 and P3 need to deliver (2026-12-24)
+# Reference-locked flow: what P1 and P3 need to deliver (2026-12-24, updated 2026-12-26)
+
+## Update 2026-12-26: garment architecture V2 (PROPOSED - needs all three developers)
+
+Implemented on `feat/reference-match`, uncommitted. These parts change shared semantics and are **not agreed yet**:
+
+| Change | Where | Who should review |
+| --- | --- | --- |
+| Quality contract 0.2.0: `QualityCheck.code`, `QualityReport.failures()` (additive) | `app/contracts/quality.py` | all three |
+| The edit area is computed from the garment's sleeve/leg length and the photo's body geometry. An approved P1 bundle's `protected` and `occluder` are still applied on top; its `editable` no longer sets the edit area on its own | `app/locked/regions.py`, `engine.py` | all three |
+| Body geometry per photo: joints, limb widths, head/hands/occluder polygons, clothing label map | `app/library/regions/` | P1 |
+| Garment structure record `Apparel_json.structure` (`gsi-2.0`) | `app/quality/structure.py` | P3 |
+| Thresholds of the measured checks: chosen on a handful of images, **not calibrated** | `app/quality/checks.py` | P3 |
+| Optional vision inspector (paid, off: `GARMENT_VISION_MODEL` is empty) | `app/quality/inspector.py` | P3, and approval of the cost |
+
+**P1 to do.** The outlines of the seven prepared photos were placed by eye by Claude and nobody has signed them off:
+`reviewed_by` is null in `regions.json`, which keeps `identity_pose_unchanged` UNKNOWN and so blocks keep and download.
+Draw the overlays with `python -m app.scripts.build_reference_regions --overlay-only --overlay DIR`, correct them, then
+put the reviewer's name in `reviewed_by`. The four back-view photos have no geometry and are refused. Geometry is tied
+to the image file's hash, so replacing a photo disables it until it is prepared again.
+
+**P3 to do.** Calibrate the thresholds on real accepted and rejected outputs. Texture is the weakest check: a mild blur
+passes. Collar, cuffs, construction, category, external details and occlusion have no local check; they are
+UNKNOWN unless the inspector is enabled.
+
+The sections below are the 2026-12-24 text; where they disagree with this update, the update is right (for example
+`PENDING_P3_CHECKS` no longer exists: see `verify.MANDATORY_GARMENT_CHECKS`).
 
 The customer flow (`/shoot`) is now: upload garment -> analysis -> choose a compatible library photo -> generate ->
 mandatory QA -> review / keep / download. Shoots carry `params.reference_locked = true`; the worker edits the

@@ -19,7 +19,6 @@ from starlette.concurrency import run_in_threadpool
 from app.ai import imaging, prompts, style_library
 from app.ai.tools import ReferenceOut, ShootIn, registry
 from app.ai.tools.base import REFERENCE_MODE_REMOVED
-from app.contracts.quality import gate_for_output
 from app.core import storage
 from app.core.cleaner import CleanerError
 from app.core.config import settings
@@ -31,6 +30,7 @@ from app.db.session import get_db
 from app.locked import preflight
 from app.modules.credits import ledger, output_credits
 from app.modules.shoots import cleaning
+from app.quality import gate as quality_gate
 from app.workers import previews
 
 router = APIRouter(prefix="/v1", tags=["shoots"])
@@ -106,7 +106,7 @@ def shown_key(o: Output) -> tuple[str | None, bool]:
 def output_out(o: Output) -> OutputOut:
     kept = o.kept_at is not None
     key, is_preview = shown_key(o)
-    gate = gate_for_output(o.qa_details)
+    gate, _ = quality_gate.decide(o.qa_details)
     return OutputOut(
         id=o.id,
         position=o.position,
@@ -114,7 +114,8 @@ def output_out(o: Output) -> OutputOut:
         image_url=storage.presign_get(key),
         preview=is_preview,
         qa_score=float(o.qa_score) if o.qa_score is not None else None,
-        qa_details=o.qa_details,
+        # rejected_key: where the refused image is stored, for the team only
+        qa_details={k: v for k, v in (o.qa_details or {}).items() if k != "rejected_key"},
         model=o.model,
         kept=kept,
         redo_count=o.redo_count,
@@ -315,12 +316,17 @@ async def reference_compatibility(
     apparel = await db.get(Apparel, apparel_id)
     if not apparel or apparel.workspace_id != user.workspace_id:
         raise not_found("Apparel")
-    out = []
-    for entry in style_library.load_library():
-        d = preflight.decide(apparel.category, apparel.Apparel_json, entry)
-        out.append(ReferenceCompatibility(style_id=entry["id"], name=display_name(entry), compatible=d.compatible,
-                                          reason=d.reason, message=d.message))  # fmt: skip
-    return out
+    category, meta = apparel.category, apparel.Apparel_json
+
+    def decide_all() -> list[ReferenceCompatibility]:
+        out = []
+        for entry in style_library.load_library():
+            d = preflight.decide(category, meta, entry)
+            out.append(ReferenceCompatibility(style_id=entry["id"], name=display_name(entry), compatible=d.compatible,
+                                              reason=d.reason, message=d.message))  # fmt: skip
+        return out
+
+    return await run_in_threadpool(decide_all)  # reads image files the first time: never on the event loop
 
 
 @router.post("/shoots", response_model=ShootOut, status_code=201)
@@ -347,7 +353,9 @@ async def create_shoot(
     if apparel.status != "ready":
         raise AppError("Apparel_not_ready", "Apparel is not ready (still analysing or rejected)", 409)
     if body.reference_locked:  # refused pairs: no shoot, no credit hold, no provider call
-        decision = preflight.decide(apparel.category, apparel.Apparel_json, style_library.get_entry(body.style_id))
+        decision = await run_in_threadpool(
+            preflight.decide, apparel.category, apparel.Apparel_json, style_library.get_entry(body.style_id)
+        )
         if not decision.compatible:
             raise AppError(
                 "incompatible_reference", decision.message, 422,
@@ -505,9 +513,12 @@ async def keep_output(
         raise AppError("shoot_finalised", "This shoot is finalised; unkept credits were already returned", 409)
     if out.status not in ("ready", "needs_review"):
         raise AppError("output_not_ready", "Only finished images can be kept", 409)
-    _require_accepted(out)  # before any charge: a blocked image is never captured
+    unverified = _require_accepted(out)  # before any charge: a blocked image is never captured
     cost = output_credits.per_image_cost(shoot.preset_snapshot)
-    await db.run_sync(lambda s: output_credits.capture_kept(s, user.workspace_id, shoot.id, out.id, cost))
+    if unverified:  # testing override: kept without a charge
+        await db.run_sync(lambda s: output_credits.release_unverified(s, user.workspace_id, shoot.id, out.id, cost))
+    else:
+        await db.run_sync(lambda s: output_credits.capture_kept(s, user.workspace_id, shoot.id, out.id, cost))
     out.kept_at = datetime.now(UTC)
     await db.commit()
     _enqueue_clean(out.id)  # after the commit, so keeping stays instant; the sweep re-enqueues if this is lost
@@ -520,9 +531,10 @@ async def keep_output(
     return output_out(out)
 
 
-def _require_accepted(out: Output) -> None:
-    """Shared QAVerdict contract (app.contracts.quality): a mandatory FAIL or UNKNOWN blocks keep and download."""
-    decision = gate_for_output(out.qa_details)
+def _require_accepted(out: Output) -> bool:
+    """Shared QAVerdict contract (app.contracts.quality): a mandatory FAIL or UNKNOWN blocks keep and download.
+    True when only the testing override let it through (app.quality.gate)."""
+    decision, unverified = quality_gate.decide(out.qa_details)
     if not decision.accepted:
         raise AppError(
             "qa_blocked",
@@ -530,6 +542,7 @@ def _require_accepted(out: Output) -> None:
             409,
             {"summary": decision.summary, "checks": [c.name for c in decision.blocking]},
         )
+    return unverified
 
 
 def _enqueue_clean(output_id: uuid.UUID) -> None:

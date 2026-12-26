@@ -3,6 +3,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
+from celery.signals import worker_ready
 from sqlalchemy import select, text
 
 from app.ai.providers.base import PermanentProviderError, ProviderError
@@ -18,6 +19,15 @@ from app.workers.celery_app import app
 
 log = logging.getLogger("tasks")
 MAX_RETRIES = 3
+
+
+@worker_ready.connect
+def _preload_models(**_):
+    """In the background: the worker takes jobs at once, and the first job does not wait for a model file or for a
+    library photograph to be re-encoded. One thread, one step at a time (app.workers.warmup)."""
+    from app.workers import warmup
+
+    warmup.start()
 
 
 @app.task(name="Apparels.analyse", bind=True, max_retries=MAX_RETRIES)
