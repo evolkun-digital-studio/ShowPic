@@ -83,6 +83,12 @@ class Settings(BaseSettings):
     input_blur_hard: float = 12.0  # variance of Laplacian
     input_blur_warn: float = 40.0
 
+    # TESTING ONLY, and ignored when ENVIRONMENT is production: let keep and download through for an image that
+    # is blocked ONLY by checks nobody could run (UNKNOWN). A measured FAIL, an unreadable report and a report
+    # with no mandatory check stay blocked. The stored report is never altered, so turning this off blocks the
+    # same images again. Added 2026-12-26 so unverified images can be downloaded while the masks do not exist.
+    qa_allow_unverified: bool = False
+
     qa_pass_threshold: float = 0.80
     qa_review_threshold: float = 0.65
     # A second provider call is made only when the first image scores below this (it still needs review below

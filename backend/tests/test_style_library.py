@@ -5,9 +5,11 @@ nothing about how they are shot. test_style_library_private.py covers the other 
 never copied into apps/web/public, where Next.js would serve them to anyone.
 """
 
+import io
 import uuid
 
 import pytest
+from PIL import Image
 
 from app.ai import prompts
 from app.ai import style_library as sl
@@ -17,7 +19,10 @@ from tests.conftest import signup
 # only the HTTP tests are async; marking the whole module would warn on every sync test
 async_test = pytest.mark.asyncio(loop_scope="session")
 
-PHOTOGRAPHY_ONLY_KEYS = ("photography", "framing", "angle", "setting", "light", "file", "subject_gender")
+PHOTOGRAPHY_ONLY_KEYS = ("photography", "framing", "angle", "setting", "light", "file")
+# Everything a signed-in customer may see of an entry: which look it is, who is in it, and a downscaled preview
+# of the photograph they are choosing. Anything else about how the photo was made stays admin-only.
+CUSTOMER_KEYS = {"id", "name", "subject_gender", "preview_url"}
 
 
 async def admin_headers(client, monkeypatch) -> dict:
@@ -113,7 +118,7 @@ def test_pick_reference_prefers_an_entry_showing_the_chosen_gender():
 
 # ---------------------------------------------------------------- who may see it
 @async_test
-async def test_a_customer_sees_names_only(client, monkeypatch):
+async def test_a_customer_sees_the_name_gender_and_preview_and_nothing_else(client, monkeypatch):
     monkeypatch.setattr(settings, "site_admin_user_ids", "")
     headers = await signup(client, f"cust-{uuid.uuid4().hex[:8]}@example.com")
     r = await client.get("/v1/style-library", headers=headers)
@@ -121,9 +126,48 @@ async def test_a_customer_sees_names_only(client, monkeypatch):
     body = r.json()
     assert body, "no entries returned"
     for item in body:
-        assert set(item) == {"id", "name"}, item
+        assert set(item) == CUSTOMER_KEYS, item
         for leaked in PHOTOGRAPHY_ONLY_KEYS:
             assert leaked not in item
+
+
+@async_test
+async def test_a_customer_can_fetch_a_preview(client, monkeypatch):
+    monkeypatch.setattr(settings, "site_admin_user_ids", "")
+    headers = await signup(client, f"cust-{uuid.uuid4().hex[:8]}@example.com")
+    entry_id = sl.load_library()[0]["id"]
+    r = await client.get(f"/v1/style-library/{entry_id}/preview", headers=headers)
+    assert r.status_code == 200, r.text
+    assert r.headers["content-type"] == "image/webp"
+    assert "noindex" in r.headers.get("x-robots-tag", "")
+
+
+def test_the_preview_is_downscaled_and_smaller_than_the_original():
+    """What the picker serves can never stand in for the editorial asset."""
+    entry = sl.load_library()[0]
+    preview = sl.preview_webp(entry)
+    with Image.open(io.BytesIO(preview)) as img:
+        assert img.format == "WEBP"
+        assert max(img.size) <= sl.PREVIEW_MAX_SIDE
+    with Image.open(sl.IMAGES_DIR / entry["file"]) as original:
+        assert max(img.size) <= max(original.size)
+    assert len(preview) < (sl.IMAGES_DIR / entry["file"]).stat().st_size
+
+
+@async_test
+async def test_a_preview_needs_a_session(client):
+    entry_id = sl.load_library()[0]["id"]
+    r = await client.get(f"/v1/style-library/{entry_id}/preview")
+    assert r.status_code == 401, r.text
+
+
+@async_test
+async def test_an_unknown_entry_has_no_preview(client, monkeypatch):
+    """entry_id is matched against the library, so it can never name a file of the caller's choosing."""
+    monkeypatch.setattr(settings, "site_admin_user_ids", "")
+    headers = await signup(client, f"cust-{uuid.uuid4().hex[:8]}@example.com")
+    r = await client.get("/v1/style-library/..%2F..%2Fetc%2Fpasswd/preview", headers=headers)
+    assert r.status_code in (400, 404), r.text
 
 
 @async_test

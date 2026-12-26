@@ -518,6 +518,147 @@
       },
       "match_strict": false,
       "subject_gender": "woman"
+    },
+    {
+      "id": "cafe_doorway",
+      "file": "12-cafe-doorway-standing.jpg",
+      "framing": "3/4 body, front, standing in a doorway",
+      "angle": "eye level",
+      "setting": "outdoor, stone shop doorway with a painted door frame",
+      "light": "overcast daylight, soft and even, no hard shadow",
+      "tags": [
+        "front",
+        "outdoor",
+        "street",
+        "standing"
+      ],
+      "photography": {
+        "lens_mm": 28,
+        "aperture": "f/2.0",
+        "subject_distance": "thigh-up, ~1.5 m",
+        "shutter_feel": "static",
+        "film_stock": "digital phone camera, slight sharpening",
+        "grain": "fine",
+        "white_balance": "neutral 5600K overcast daylight",
+        "tint": "neutral",
+        "contrast": "medium",
+        "fade": "none",
+        "saturation": "natural",
+        "vignette": "none",
+        "pose": "Standing square in the doorway, weight even, one hand pushed into a front trouser pocket, the other down at the side, chin level and mouth open mid-speech.",
+        "crop": "thigh-up with headroom; the door frame runs down frame left and a dark wall fills frame right",
+        "pose_gendered": false
+      },
+      "subject": {
+        "hair": "short black hair, spiked up and outward at the crown, tapered at the sides",
+        "grooming": "thin moustache and a small tuft under the lower lip",
+        "expression": "animated, mouth open mid-word, brows raised",
+        "gaze": "straight at the camera through tinted lenses",
+        "head": "chin level, square to the lens",
+        "body_orientation": "square to camera, standing upright in the doorway",
+        "hands": "right hand pushed into the front trouser pocket, left arm hanging at the side out of frame",
+        "accessories": "narrow oval sunglasses with rose-tinted lenses and dark frames, two silver hoop earrings in each ear, a thin silver chain at the neck, dark brown over-ear headphones resting around the neck",
+        "footwear": "not in frame",
+        "other_garments": "white printed graphic T-shirt, washed pale-grey wide-leg jeans with a white drawstring and a silver waist chain",
+        "props": "none",
+        "background_detail": "a pale stone wall and a grey-blue painted door frame at frame left, a small framed menu board and a wall lamp behind the shoulder, a black painted wall and a wooden stool at frame right"
+      },
+      "match_strict": true,
+      "subject_gender": "man"
+    },
+    {
+      "id": "lift_mirror",
+      "file": "13-lift-mirror-selfie.jpg",
+      "framing": "3/4 body, front, mirror self-portrait",
+      "angle": "eye level",
+      "setting": "indoor, brushed steel lift interior",
+      "light": "cool overhead lift light, soft and flat",
+      "tags": [
+        "front",
+        "indoor",
+        "mirror",
+        "standing"
+      ],
+      "photography": {
+        "lens_mm": 26,
+        "aperture": "f/1.8",
+        "subject_distance": "thigh-up, ~1.2 m in the mirror",
+        "shutter_feel": "static",
+        "film_stock": "digital phone camera, mild noise reduction",
+        "grain": "fine",
+        "white_balance": "cool 4300K mixed lift lighting",
+        "tint": "neutral",
+        "contrast": "medium",
+        "fade": "slight lifted blacks",
+        "saturation": "muted",
+        "vignette": "soft",
+        "pose": "Standing against the lift wall in a mirror self-portrait, torso angled slightly to frame left, one arm raised holding a phone at chest height, head tipped down toward it.",
+        "crop": "thigh-up, the raised phone near the centre of the frame",
+        "pose_gendered": false
+      },
+      "subject": {
+        "hair": "very short buzzed dark hair with a faded taper at the sides",
+        "grooming": "clean shaven",
+        "expression": "neutral, lips closed, eyes lowered",
+        "gaze": "down toward the phone screen, away from the lens",
+        "head": "tipped down and turned a little toward frame right",
+        "body_orientation": "angled slightly to frame left, leaning back against the lift wall",
+        "hands": "right hand raised holding a phone at chest height, left hand low at the waistband",
+        "accessories": "a single white wireless earbud, a white cable at the collar",
+        "footwear": "not in frame",
+        "other_garments": "brown hooded sweatshirt worn underneath with the hood out over the collar and the cuffs over the wrists, pale beige trousers",
+        "props": "a dark smartphone held up to the mirror",
+        "background_detail": "brushed steel lift wall and doors, a floor indicator panel and round call buttons at frame left, a small blue sticker low at frame left"
+      },
+      "match_strict": true,
+      "subject_gender": "man"
+    },
+    {
+      "id": "lift_mirror_full",
+      "file": "14-lift-mirror-full-body.jpg",
+      "framing": "full body, front, mirror self-portrait",
+      "angle": "eye level",
+      "setting": "indoor, grey steel lift interior with a lit ceiling panel",
+      "light": "cool overhead panel light from directly above",
+      "tags": [
+        "front",
+        "indoor",
+        "mirror",
+        "full-body"
+      ],
+      "photography": {
+        "lens_mm": 24,
+        "aperture": "f/1.8",
+        "subject_distance": "full body, ~2 m in the mirror",
+        "shutter_feel": "static",
+        "film_stock": "digital phone camera, soft detail",
+        "grain": "fine",
+        "white_balance": "cool 4500K fluorescent panel",
+        "tint": "neutral",
+        "contrast": "low, flat",
+        "fade": "slight lifted blacks",
+        "saturation": "muted",
+        "vignette": "soft",
+        "pose": "Standing upright and square in a mirror self-portrait, feet apart, one arm raised holding a phone in front of the chest, the other hanging straight down, head tipped slightly down.",
+        "crop": "full body with the lit ceiling panel filling the upper third of the frame",
+        "pose_gendered": false
+      },
+      "subject": {
+        "hair": "hidden under a knitted hat",
+        "grooming": "clean shaven",
+        "expression": "neutral, lips slightly parted",
+        "gaze": "down toward the phone screen, away from the lens",
+        "head": "tipped slightly down, square to the mirror",
+        "body_orientation": "square to camera, standing upright with feet apart",
+        "hands": "right hand raised holding a phone in front of the chest with a ring on one finger, left arm hanging straight down with the sleeve pulled over the hand",
+        "accessories": "dark knitted beanie with a cream band around the brim, a ring on the raised hand",
+        "footwear": "not in frame, cropped at the ankle",
+        "other_garments": "grey hooded sweatshirt worn underneath with the hood out over the collar, dark grey-brown worn wide-leg trousers",
+        "props": "a smartphone held up to the mirror",
+        "background_detail": "grey steel lift walls with a reflection at frame left, a large rectangular lit ceiling panel of fluorescent strips overhead"
+      },
+      "match_strict": true,
+      "subject_gender": "man"
     }
   ]
 }

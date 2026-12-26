@@ -9,8 +9,8 @@ import { ArrowLeft, ArrowRight, Check, ImagePlus, Loader2, Plus, RotateCcw, X } 
 import { ACCEPTED_TYPES, CATEGORIES, MAX_UPLOAD_MB } from "@/config/studio";
 import { LIBRARY_PHOTOS, PHOTO_COUNTS, SCENE_GROUPS, UPLOAD_EXAMPLES, type SceneGroup } from "@/config/shoot-flow";
 import {
-  confirmApparelDetails, createShoot, getCredits, getReferenceCompatibility, getShoot, recheckApparel, uploadApparel,
-  waitForApparel,
+  confirmApparelDetails, createShoot, getCredits, getReferenceCompatibility, getShoot, getStyleReferences,
+  recheckApparel, revokeStyleReferences, uploadApparel, waitForApparel, type StyleReference,
 } from "@/lib/studio-api";
 import { selectableStyles } from "@/lib/locked-shoot";
 import { modeFromSearch, type StudioMode } from "@/lib/studio-mode";
@@ -72,6 +72,7 @@ function Tile({
             src={image}
             alt=""
             fill
+            unoptimized={image.startsWith("blob:")}  /* an object URL cannot go through the Next optimizer */
             sizes="(max-width: 768px) 45vw, 240px"
             className="object-cover transition-transform duration-500 group-hover:scale-[1.03]"
             style={{ objectPosition: position }}
@@ -203,6 +204,19 @@ export function ShootFlow() {
   const [startError, setStartError] = useState<string | null>(null);
 
   const photo = LIBRARY_PHOTOS.find((s) => s.id === photoId) ?? null;
+
+  // The reference photographs behind the tiles. Object URLs, so they are fetched once and revoked on unmount.
+  const refs = useQuery({
+    queryKey: ["style-references"],
+    queryFn: getStyleReferences,
+    enabled: signedIn && !demo,
+    staleTime: Infinity,
+    gcTime: Infinity,
+  });
+  useEffect(() => () => revokeStyleReferences(refs.data), [refs.data]);
+  const refFor = (styleId: string): StyleReference | undefined => refs.data?.find((r) => r.styleId === styleId);
+  const genderLabel = (g?: string) =>
+    g === "woman" ? "Woman" : g === "man" ? "Man" : g === "androgynous" ? "Androgynous" : "";
   const cost = (photo?.credits ?? 1) * count;
   const credits = useQuery({ queryKey: ["studio-credits"], queryFn: getCredits, enabled: signedIn && !demo, refetchInterval: 20_000 });
   const lowCredits = signedIn && !demo && credits.data !== undefined && credits.data < cost;
@@ -382,12 +396,15 @@ export function ShootFlow() {
               <div className="grid grid-cols-2 gap-x-3 gap-y-5 sm:grid-cols-3 md:gap-x-4 lg:grid-cols-5" aria-busy={compat.isPending}>
                 {LIBRARY_PHOTOS.filter((s) => group === "all" || s.group === group).map((s) => {
                   const ok = selectable.has(s.styleId);
+                  const ref = refFor(s.styleId);
+                  const who = genderLabel(ref?.gender);
                   return (
                     <Tile
                       key={s.id}
-                      image={s.image}
+                      image={ref?.previewUrl || s.image}
+                      position="center"
                       label={s.label}
-                      sub={ok ? `${s.credits} credit${s.credits > 1 ? "s" : ""} / photo` : compat.isPending ? "Checking fit…" : refusal(s.styleId) ?? "Not available for this garment"}
+                      sub={ok ? `${who ? `${who} · ` : ""}${s.credits} credit${s.credits > 1 ? "s" : ""} / photo` : compat.isPending ? "Checking fit…" : refusal(s.styleId) ?? "Not available for this garment"}
                       selected={photoId === s.id}
                       disabled={!ok}
                       onClick={() => setPhotoId(s.id)}

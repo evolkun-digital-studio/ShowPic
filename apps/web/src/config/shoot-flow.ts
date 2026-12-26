@@ -1,6 +1,7 @@
-// Choices for the guided shoot flow (/shoot). Every option is shown as a picker tile: artwork of its own, never
-// a style-library reference photo (those stay on the backend, admin-only - see config/picker-tiles.ts). Tiles come
-// from pickerTile(); one whose artwork does not exist yet is null and renders a plain tone tile with its label.
+// Choices for the guided shoot flow (/shoot). A library photo's tile shows the photograph the customer is actually
+// choosing, fetched for the signed-in session from /v1/style-library/{id}/preview (downscaled; the full-resolution
+// reference stays admin-only and is never copied into /public). `image` below is the fallback artwork used before
+// that preview arrives, for the demo flow, and if the preview cannot be read; null renders a plain tone tile.
 
 import { pickerTile } from "./picker-tiles";
 
@@ -40,6 +41,9 @@ export const LIBRARY_PHOTOS: LibraryPhoto[] = [
   { id: "bar-night", label: "Bar at night", group: "indoor", preset: "urban-night", styleId: "bar_flash", credits: 2, image: pickerTile("scene-bar-night") },
   { id: "living-room", label: "Retro living room", group: "indoor", preset: "studio-grey", styleId: "sofa_flash", credits: 1, image: pickerTile("scene-living-room") },
   { id: "garage", label: "Garage", group: "indoor", preset: "concrete-studio", styleId: "garage", credits: 1, image: pickerTile("scene-garage") },
+  { id: "cafe-doorway", label: "Cafe doorway", group: "street", preset: "street-lifestyle", styleId: "cafe_doorway", credits: 2, image: pickerTile("scene-cafe-doorway") },
+  { id: "lift-mirror", label: "Lift mirror", group: "indoor", preset: "urban-night", styleId: "lift_mirror", credits: 2, image: pickerTile("scene-lift-mirror") },
+  { id: "lift-mirror-full", label: "Lift mirror, full length", group: "indoor", preset: "urban-night", styleId: "lift_mirror_full", credits: 2, image: pickerTile("scene-lift-mirror-full") },
 ];
 
 /** What the guided flow offers. The server still accepts up to settings.max_images_per_shoot, so older

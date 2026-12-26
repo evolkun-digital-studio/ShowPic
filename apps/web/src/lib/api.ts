@@ -214,7 +214,19 @@ export type Job = {
   num_images: number; params: Record<string, unknown>;
 };
 
+/** What a signed-in customer may see of a style-library photograph. The preview is served by the API behind the
+ *  session, never from /public: the full-resolution reference stays admin-only. */
+export type StyleLibraryEntry = { id: string; name: string; subject_gender: string; preview_url: string };
+
 export const api = {
+  styleLibrary: () => request<StyleLibraryEntry[]>("/v1/style-library"),
+  /** The preview needs the bearer token, so it cannot be an <img src>: fetch it and hand back an object URL.
+   *  The caller owns that URL and must revokeObjectURL it. */
+  styleReferencePreview: async (previewUrl: string): Promise<string> => {
+    const res = await authFetch(session, `${API_URL}${previewUrl}`);
+    if (!res.ok) throw new ApiError(res.status, "preview_failed", `Could not load the reference preview (${res.status})`);
+    return URL.createObjectURL(await res.blob());
+  },
   tools: () => request<ToolSpec[]>("/v1/tools"),
   toolHistory: (name:string,cursor?:string) => request<{items:Shoot[];next_cursor:string|null}>(
     "/v1/tools/"+name+"/jobs"+(cursor?"?cursor="+cursor:"")),

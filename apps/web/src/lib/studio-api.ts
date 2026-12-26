@@ -30,6 +30,27 @@ function writeMock(s: MockShoot) {
 }
 const rid = () => Math.random().toString(36).slice(2, 10);
 
+export type StyleReference = { styleId: string; name: string; gender: string; previewUrl: string };
+
+/** The library photographs behind the picker tiles. Live sessions only: the demo flow has no token and the
+ *  previews are not public. One object URL per entry, released by revokeStyleReferences(). */
+export async function getStyleReferences(): Promise<StyleReference[]> {
+  if (!isLive()) return [];
+  const entries = await api.styleLibrary();
+  const out = await Promise.all(entries.map(async (e) => {
+    try {
+      return { styleId: e.id, name: e.name, gender: e.subject_gender, previewUrl: await api.styleReferencePreview(e.preview_url) };
+    } catch {
+      return null;  // one unreadable preview must not cost the customer the whole picker
+    }
+  }));
+  return out.filter((r): r is StyleReference => r !== null);
+}
+
+export function revokeStyleReferences(refs: StyleReference[] | undefined): void {
+  refs?.forEach((r) => URL.revokeObjectURL(r.previewUrl));
+}
+
 export async function getCredits(): Promise<number> {
   if (!isLive()) return 0;
   return (await api.credits()).balance;

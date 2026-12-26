@@ -19,7 +19,7 @@ from starlette.concurrency import run_in_threadpool
 from app.ai import imaging, prompts, style_library
 from app.ai.tools import ReferenceOut, ShootIn, registry
 from app.ai.tools.base import REFERENCE_MODE_REMOVED
-from app.contracts.quality import gate_for_output
+from app.contracts.quality import AcceptanceDecision, QAVerdict, gate_for_output
 from app.core import storage
 from app.core.cleaner import CleanerError
 from app.core.config import settings
@@ -103,10 +103,27 @@ def shown_key(o: Output) -> tuple[str | None, bool]:
     return o.preview_key, True
 
 
+def _override_enabled() -> bool:
+    """settings.qa_allow_unverified, never in production."""
+    return settings.qa_allow_unverified and settings.environment.strip().lower() not in ("production", "prod")
+
+
+def acceptance(out: Output) -> AcceptanceDecision:
+    """The shared gate, plus the testing override: with settings.qa_allow_unverified an image blocked ONLY by
+    UNKNOWN checks is let through, and says so in its summary. A measured FAIL is never unblocked, and nothing
+    about the stored report changes - switching the setting off blocks the same images again."""
+    decision = gate_for_output(out.qa_details)
+    if decision.accepted or not decision.blocking or not _override_enabled():
+        return decision
+    if any(c.effective_verdict() != QAVerdict.UNKNOWN for c in decision.blocking):
+        return decision
+    return AcceptanceDecision(True, decision.blocking, "Testing override: not every quality check could be run")
+
+
 def output_out(o: Output) -> OutputOut:
     kept = o.kept_at is not None
     key, is_preview = shown_key(o)
-    gate = gate_for_output(o.qa_details)
+    gate = acceptance(o)
     return OutputOut(
         id=o.id,
         position=o.position,
@@ -522,7 +539,7 @@ async def keep_output(
 
 def _require_accepted(out: Output) -> None:
     """Shared QAVerdict contract (app.contracts.quality): a mandatory FAIL or UNKNOWN blocks keep and download."""
-    decision = gate_for_output(out.qa_details)
+    decision = acceptance(out)
     if not decision.accepted:
         raise AppError(
             "qa_blocked",
