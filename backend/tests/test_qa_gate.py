@@ -9,6 +9,7 @@ from sqlalchemy import text
 
 from app.contracts.quality import QAVerdict, QualityCheck, QualityReport, gate_for_output
 from app.db.session import sync_session
+from app.core.config import settings
 from tests.conftest import signup
 from tests.test_credit_state import _consistent, _done_shoot, _states
 
@@ -59,7 +60,10 @@ def _set_report(output_id, r: QualityReport) -> None:
         )
 
 
-async def test_blocked_image_is_not_kept_or_charged(client):
+async def test_blocked_image_is_not_kept_or_charged(client, monkeypatch):
+    # The gate's default contract: a mandatory UNKNOWN blocks keep. QA_ALLOW_UNVERIFIED is a local testing
+    # override (app.modules.shoots.router.acceptance) and must not decide what this test sees.
+    monkeypatch.setattr(settings, "qa_allow_unverified", False)
     h = await signup(client, f"qa-block-{uuid.uuid4().hex[:6]}@example.com")
     s = await _done_shoot(client, h, n=2)
     bad, good = s["outputs"][0]["id"], s["outputs"][1]["id"]

@@ -21,7 +21,8 @@ from app.core import storage
 from app.core.errors import AppError
 from app.db.models import Output, Shoot
 from app.db.session import sync_session
-from app.locked import canvas, composite, masks, preflight, verify
+from app.core.config import settings
+from app.locked import canvas, composite, engine as locked_engine, masks, preflight, verify
 from app.locked import prompt as locked_prompt
 from tests.conftest import Apparel_photo, signup, upload
 from tests.test_generation_speed import provider_spy  # noqa: F401 (fixture)
@@ -308,7 +309,10 @@ def _assert_no_customisation(prompt: str):
 
 
 @pytest.mark.asyncio(loop_scope="session")
-async def test_locked_shoot_end_to_end(client, provider_spy):  # noqa: F811
+async def test_locked_shoot_end_to_end(client, provider_spy, monkeypatch):  # noqa: F811
+    # The gate's default contract: an UNKNOWN-only output is blocked. QA_ALLOW_UNVERIFIED is a local testing
+    # override and must not decide what this test sees.
+    monkeypatch.setattr(settings, "qa_allow_unverified", False)
     h = await signup(client, f"locked-{uuid.uuid4().hex[:6]}@example.com")
     g = await _apparel(client, h, "shirt")
     camera = next(k for k in prompts.CAMERA_ANGLES if k != "auto")
@@ -447,3 +451,49 @@ async def test_redo_stays_locked_whatever_is_stored(client, provider_spy):  # no
     with sync_session() as db:
         meta = db.scalar(select(Output.generation_meta).where(Output.id == uuid.UUID(oid)))
     assert meta["reference_locked"] is True and "copy_look" in meta and meta["copy_look"] is False
+
+
+# ---------------------------------------------------------------- the generated face is not the library model's
+
+
+def test_face_variation_changes_the_task_and_adds_the_face_rule():
+    """Without it the prompt says every pixel but the garment is final, which is what returns the same face."""
+    plain = locked_prompt.build("upper")
+    varied = locked_prompt.build("upper", face_variation=True)
+    assert "keep every pixel that is not that garment exactly as it is" in plain
+    assert "THE FACE" not in plain
+    assert "apart from that garment and the face" in varied
+    assert "must not show the same individual as image 1" in varied
+    for kept in ("hairline, every strand", "Nothing below the chin changes"):
+        assert kept in varied
+
+
+def test_the_face_rule_passes_the_forbidden_term_lint():
+    """The locked prompt must never carry look, camera or light vocabulary - the face rule included."""
+    low = locked_prompt.build("upper", face_variation=True).lower()
+    assert [w for w in locked_prompt.forbidden_terms() if w in low] == []
+
+
+def test_face_variation_is_recorded_on_the_plan_and_reaches_the_prompt(monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "locked_face_variation", True)
+    entry = style_library.get_entry(FULL_FRONT)  # a back-view entry is refused before the prompt is built
+    lp = locked_engine.plan(entry, "top", {}, b"garment-bytes")
+    assert lp.meta["face_variation"] is True
+    assert "THE FACE" in lp.prompt
+    monkeypatch.setattr(settings, "locked_face_variation", False)
+    lp_off = locked_engine.plan(entry, "top", {}, b"garment-bytes")
+    assert lp_off.meta["face_variation"] is False
+    assert "THE FACE" not in lp_off.prompt
+
+
+def test_identity_check_says_the_face_was_changed_on_purpose():
+    """It stays mandatory and UNKNOWN: pose, hair and head position are still unmeasured."""
+    comp = _comp(0, checked=False)
+    rep = verify.report(
+        comp=comp, expected_master_sha256="m", sent_master_sha256="m",
+        expected_garment_sha256="g", sent_garment_sha256="g",
+        master_size=comp.size, colour_score=None, face_variation=True,
+    )  # fmt: skip
+    check = next(c for c in rep.checks if c.name == "identity_pose_unchanged")
+    assert check.verdict is QAVerdict.UNKNOWN and check.mandatory
+    assert "repainted on purpose" in check.reason

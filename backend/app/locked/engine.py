@@ -14,6 +14,7 @@ from PIL import Image
 
 from app.ai import style_library
 from app.contracts.quality import QualityReport
+from app.core.config import settings
 from app.locked import canvas, composite, masks, preflight, prompt, verify
 
 
@@ -69,7 +70,7 @@ def plan(entry: dict | None, category: str | None, garment_meta: dict | None, ga
         base_png=base_png,
         mask_png=mask_png,
         bundle=bundle,
-        prompt=prompt.build(decision.slot),
+        prompt=prompt.build(decision.slot, face_variation=settings.locked_face_variation),
         garment_sha256=sha256(garment_png),
         meta={
             "prompt_version": prompt.PROMPT_VERSION,
@@ -80,6 +81,7 @@ def plan(entry: dict | None, category: str | None, garment_meta: dict | None, ga
             "canvas": p.size_str,
             "canvas_box": list(p.box),
             "mask_bundle": bundle is not None,
+            "face_variation": settings.locked_face_variation,
         },
     )
 
@@ -108,6 +110,7 @@ def quality_report(
         sent_garment_sha256=lp.garment_sha256,
         master_size=lp.master_size,
         colour_score=colour_score,
+        face_variation=bool(lp.meta.get("face_variation")),
     )
 
 

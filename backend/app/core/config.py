@@ -43,6 +43,13 @@ class Settings(BaseSettings):
     image_model_final: str = "gpt-image-2.6-sunburst"
     image_model_preview: str = "gpt-image-2.6-flare"
     image_size: str = "1024x1536"
+    # The generated person must not be the library model's likeness: the face is repainted with a different bone
+    # structure while the hair, headwear, pose, light and everything below the chin stay as photographed. Off
+    # restores the old behaviour, where the output carries the reference person's face exactly.
+    # Note: identity_pose_unchanged then reports UNKNOWN by design - nothing measures a face that is meant to
+    # differ - so an output needs QA_ALLOW_UNVERIFIED to be kept or downloaded until a mask bundle exists.
+    locked_face_variation: bool = True
+
     image_quality: str = "high"  # the "final" route (every preset today)
     image_quality_preview: str = "medium"  # the "preview" route (no preset routes there yet: image_model_preview)
     image_quality_batch: str = "high"  # final route, shoots with priority batch / exports

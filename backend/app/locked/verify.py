@@ -16,6 +16,11 @@ from app.locked.composite import CompositeResult
 PRODUCER = "locked.verify@1"
 
 # Mandatory garment checks that need P3's gates. One place to change when they land.
+FACE_VARIATION_REASON = (
+    "The face is repainted on purpose (locked_face_variation), so identity cannot be matched against the library "
+    "photograph; the pose, hair and head position are still unverified without an approved mask bundle"
+)
+
 PENDING_P3_CHECKS = {
     "garment_external_details": "External logos, prints and construction are not verified yet (P3 gate pending)",
     "garment_internal_label_occluded": "Inside labels are not verified as hidden yet (P3 gate pending)",
@@ -42,6 +47,7 @@ def report(
     sent_garment_sha256: str,
     master_size: tuple[int, int],
     colour_score: float | None,
+    face_variation: bool = False,
 ) -> QualityReport:
     checks = [
         _check("library_photo_bound", sent_master_sha256 == expected_master_sha256,
@@ -62,6 +68,10 @@ def report(
         # identity, pose, hair, background and framing are protected pixels: equal by construction and re-checked
         checks.append(_check("identity_pose_unchanged", True, "", metric=0))
     pending = {k: v for k, v in PENDING_P3_CHECKS.items() if not any(c.name == k for c in checks)}
+    if face_variation and "identity_pose_unchanged" in pending:
+        # The face is meant to differ, so this check can never pass as written. It stays mandatory and UNKNOWN
+        # rather than NOT_APPLICABLE: the pose, hair and head position it also covers are still unmeasured.
+        pending["identity_pose_unchanged"] = FACE_VARIATION_REASON
     checks += [QualityCheck(k, QAVerdict.UNKNOWN, True, v, producer=PRODUCER) for k, v in pending.items()]
     if colour_score is not None:
         checks.append(
