@@ -12,7 +12,7 @@ does not show (the back of a garment photographed from the front) or would cut t
 
 from dataclasses import dataclass
 
-RULES_VERSION = "interim-2026-12-24"
+RULES_VERSION = "interim-2026-12-28.2"
 
 # How far down the body the photo reaches, read from photography.crop / framing
 REACH_ORDER = ("hip", "thigh", "knee", "full")
@@ -41,6 +41,19 @@ REASONS = {
     "front_view_unseen": "Your upload shows the garment's back; this photo shows the front.",
     "unknown_reference": "This library photo is not available.",
 }
+
+# Required library metadata describes complementary clothes that remain visible after the target garment is
+# replaced. These phrases mean an upper-body underlayer is visibly exposed at the neck, hood, cuffs or hem. That
+# layer must be removed when replacing an upper/outer garment, otherwise the image model tends to preserve it and
+# draw the customer's product over it (the common double-hoodie failure).
+UPPER_UNDERLAYER_CUES = (
+    "layer under",
+    "layer showing",
+    "worn underneath",
+    "t-shirt under",
+    "shirt under",
+    "sweatshirt under",
+)
 
 
 @dataclass(frozen=True)
@@ -79,6 +92,19 @@ def garment_side(garment_meta: dict | None) -> str:
     """Which side of the garment the upload shows. Only an explicit back marking counts as back."""
     g = garment_meta or {}
     return "back" if g.get("view") == "back" or g.get("side") == "back" else "front"
+
+
+def has_visible_upper_underlayer(entry: dict | None, slot: str) -> bool:
+    """Whether this library photo exposes another upper-body layer that would show through the replacement.
+
+    The subject metadata is mandatory for seed and admin-created library entries, so this works for both. We use
+    explicit layering phrases rather than treating every mentioned shirt/top as a conflict: some descriptions name
+    the target garment itself (for example "shorts hidden under the long top").
+    """
+    if entry is None or slot not in {"upper", "outer"}:
+        return False
+    other = str(entry.get("subject", {}).get("other_garments", "")).lower()
+    return any(cue in other for cue in UPPER_UNDERLAYER_CUES)
 
 
 def decide(category: str | None, garment_meta: dict | None, entry: dict | None) -> Decision:

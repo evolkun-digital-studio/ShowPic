@@ -269,7 +269,11 @@ function ToolHistory({ name, select }: { name: string; select: (id: string) => v
         {history.data?.pages
           .flatMap((p) => p.items)
           .map((s) => (
-            <button key={s.id} type="button" className="w-16 shrink-0 text-left text-xs" onClick={() => select(s.id)}>
+            // A <div> with the select button on top: ProtectedImage can render its own retry button, and a button
+            // inside a button is invalid HTML
+            <div key={s.id} className="relative w-16 shrink-0 text-left text-xs">
+              <button type="button" aria-label={`Open job from ${new Date(s.created_at).toLocaleString()}`}
+                className="absolute inset-0 z-10" onClick={() => select(s.id)} />
               {s.outputs[0]?.image_url ? (
                 <ProtectedImage
                   src={s.outputs[0].image_url}
@@ -282,7 +286,7 @@ function ToolHistory({ name, select }: { name: string; select: (id: string) => v
                 s.source_url && <Img src={s.source_url} alt={s.status} ratio="1" />
               )}
               {new Date(s.created_at).toLocaleString()}
-            </button>
+            </div>
           ))}
         {!history.data?.pages[0].items.length && "No recent jobs"}
         {history.hasNextPage && <button onClick={() => history.fetchNextPage()}>More</button>}

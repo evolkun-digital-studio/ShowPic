@@ -72,6 +72,7 @@ def plan(
     except masks.MaskError as exc:
         raise LockedRefused(f"mask_bundle_invalid: {exc}") from exc
     face = (settings.locked_face_refresh if face_refresh is None else face_refresh) and preflight.view(entry) != "back"
+    reference_upper_layer = preflight.has_visible_upper_underlayer(entry, decision.slot)
     p = canvas.place(master.size)
     base_png = _png(canvas.to_canvas(master, p))
     mask_png = masks.provider_mask_png(bundle, p.canvas_size, p.box, face) if bundle is not None else None
@@ -86,8 +87,12 @@ def plan(
         bundle=bundle,
         garment_sha256=sha256(garment_png),
         face_refresh=face,
-        prompt=prompt.build(decision.slot, face_refresh=face,
-                            face_variation=settings.locked_face_variation and preflight.view(entry) != "back"),
+        prompt=prompt.build(
+            decision.slot,
+            face_refresh=face,
+            face_variation=settings.locked_face_variation and preflight.view(entry) != "back",
+            remove_reference_upper_layers=reference_upper_layer,
+        ),
         meta={
             "prompt_version": prompt.PROMPT_VERSION,
             "rules_version": decision.rules_version,
@@ -99,6 +104,7 @@ def plan(
             "mask_bundle": bundle is not None,
             "face_refresh": face,
             "face_variation": settings.locked_face_variation and preflight.view(entry) != "back",
+            "reference_upper_layer_detected": reference_upper_layer,
         },
     )
 
@@ -121,8 +127,13 @@ def finish(lp: LockedPlan, provider_png: bytes) -> composite.CompositeResult:
                 face_mask=b.face if (b is not None and face_editable) else None,
                 face_editable=face_editable,  # back views and face refresh off: the face is not colour-matched
                 seed=lp.seed, skin=settings.locked_skin_match, grain=settings.locked_grain_match,
-                restore_reference=settings.locked_restore_reference,
+                # With a bundle every pixel outside the editable area is the master's already, and inside it is the
+                # new garment (and face): restoring there gives the library garment back where the customer's is a
+                # similar colour. The restore is for the no-bundle case only.
+                restore_reference=settings.locked_restore_reference and b is None,
             )  # fmt: skip
+            if b is not None and settings.locked_restore_reference:
+                report["restore"] = {"applied": False, "reason": "mask_bundle"}
         except Exception as exc:  # finishing is an improvement, never a reason to lose the image
             log.exception("locked finishing skipped")
             report = {"error": type(exc).__name__}

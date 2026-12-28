@@ -299,10 +299,14 @@ function Look() {
         <h2 className="mb-4 text-xl font-bold">All shots from this shoot</h2>
         <div className="grid grid-cols-3 gap-2 sm:gap-3 sm:[grid-template-columns:repeat(auto-fill,minmax(150px,1fr))]">
           {data.images.map((im, i) => (
-            <button key={im.id} type="button" aria-pressed={im.id === current.id} aria-label={`Shot ${i + 1}: ${im.pose}, ${im.angle}`} onClick={() => setSelected(im.id)}
-              className={cx("rounded-[14px]", im.id === current.id && "outline outline-2 outline-white")}>
-              <ProtectedImage src={im.url} alt="" preview={!!im.preview} ratio="3/4" className="rounded-[14px] bg-sp-inset" />
-            </button>
+            // Not a <button> around the image: ProtectedImage renders its own "retry" button when a link fails, and
+            // a button inside a button is invalid HTML (React error + hydration mismatch). The select button sits on top.
+            <div key={im.id} className={cx("relative rounded-[14px]", im.id === current.id && "outline outline-2 outline-white")}>
+              <ProtectedImage src={im.url} alt="" preview={!!im.preview} ratio="3/4" className="rounded-[14px] bg-sp-inset"
+                onRefresh={() => shoot.refetch()} />
+              <button type="button" aria-pressed={im.id === current.id} aria-label={`Shot ${i + 1}: ${im.pose}, ${im.angle}`}
+                onClick={() => setSelected(im.id)} className="absolute inset-0 rounded-[14px]" />
+            </div>
           ))}
         </div>
       </section>

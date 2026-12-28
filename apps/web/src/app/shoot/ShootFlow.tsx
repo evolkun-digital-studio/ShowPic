@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, ImagePlus, Loader2, Plus, RotateCcw, X } from "lucide-react";
-import { ACCEPTED_TYPES, CATEGORIES, MAX_UPLOAD_MB } from "@/config/studio";
+import { ACCEPTED_TYPES, CATEGORIES, frontUploadAction, MAX_UPLOAD_MB } from "@/config/studio";
 import { LIBRARY_PHOTOS, PHOTO_COUNTS, SCENE_GROUPS, UPLOAD_EXAMPLES, type SceneGroup, type LibraryPhoto } from "@/config/shoot-flow";
 import {
   confirmApparelDetails, createShoot, getCredits, getReferenceCompatibility, getShoot, getStyleReferences,
@@ -179,6 +179,7 @@ export function ShootFlow() {
 
   // 1 · upload
   const [category, setCategory] = useState<ApparelCategory>("Top");
+  const [includeBackPhoto, setIncludeBackPhoto] = useState(false);
   const [frontFile, setFrontFile] = useState<File | null>(null);
   const [backFile, setBackFile] = useState<File | null>(null);
   const [backPreview, setBackPreview] = useState<string | null>(null);
@@ -261,7 +262,7 @@ export function ShootFlow() {
     else { setFrontFile(file); setPreview(URL.createObjectURL(file)); }
   }
 
-  async function handleFile(file: File) {
+  async function handleFile(file: File, selectedBackFile: File | null = backFile) {
     setUploadError(null);
     if (!ACCEPTED_TYPES.includes(file.type)) return setUploadError("Use a JPG, PNG or WebP photo.");
     if (file.size > MAX_UPLOAD_MB * 1024 * 1024) return setUploadError(`Photos must be under ${MAX_UPLOAD_MB} MB.`);
@@ -274,7 +275,7 @@ export function ShootFlow() {
     setDetailsError(null);
     setStep(1); // the details screen shows as a skeleton while the garment uploads and is read
     try {
-      const a = await uploadApparel(file, category, mode, backFile); // live without a session: StudioAuthError
+      const a = await uploadApparel(file, category, mode, selectedBackFile); // live without a session: StudioAuthError
       if (run !== uploadRun.current) return;
       setApparel(a);
       const c = await waitForApparel(a.id);
@@ -344,6 +345,7 @@ export function ShootFlow() {
 
   function restart() {
     uploadRun.current++;
+    setIncludeBackPhoto(false);
     setFrontFile(null); setBackFile(null); setBackPreview(null); setUploadError(null);
     setStep(0); setPreview(null); setApparel(null); setCheck(null); setShootId(null); setStartError(null);
     setDetails(EMPTY_DETAILS); setConfirmed(false); setDetailsError(null);
@@ -383,18 +385,36 @@ export function ShootFlow() {
             dragging={dragging}
             setDragging={setDragging}
             onPick={() => fileRef.current?.click()}
-            onFile={(file) => chooseUpload(file, false)}
+            onFile={(file) => {
+              if (frontUploadAction(includeBackPhoto) === "submit") void handleFile(file, null);
+              else chooseUpload(file, false);
+            }}
             error={uploadError}
           />
-          {frontFile && <p className="text-sm">Front: {frontFile.name}</p>}
-          <label className="block text-sm font-medium">Back of the garment (optional)
-            <input type="file" accept={ACCEPTED_TYPES.join(",")} className="mt-2 block w-full"
-              onChange={(e) => { const f = e.target.files?.[0]; if (f) chooseUpload(f, true); e.target.value = ""; }} />
-          </label>
-          <p className="text-sm text-neutral-600">Add the back to unlock photos taken from behind. Use the same file types and size limit as the front.</p>
-          {backPreview && <div className="space-y-2"><Image src={backPreview} alt="Back of your garment" width={160} height={200} className="object-contain" />
-            <button type="button" className={ghostBtn} onClick={() => { setBackFile(null); setBackPreview(null); }}>Remove back photo</button></div>}
-          <button type="button" className={solidBtn} disabled={!frontFile} onClick={() => { if (frontFile) void handleFile(frontFile); }}>Continue with garment</button>
+          {!includeBackPhoto ? (
+            <button type="button" className={ghostBtn} onClick={() => setIncludeBackPhoto(true)}>
+              <Plus size={16} aria-hidden /> Add a back photo too
+            </button>
+          ) : (
+            <div className="space-y-4 rounded-[22px] bg-[#F5F5F3] p-5">
+              <div>
+                <p className="text-sm font-semibold">Front + back upload</p>
+                <p className="mt-1 text-sm text-neutral-600">Choose the front above, then add the back to unlock photos taken from behind.</p>
+              </div>
+              {frontFile && <p className="text-sm">Front: {frontFile.name}</p>}
+              <label className="block text-sm font-medium">Back of the garment (optional)
+                <input type="file" accept={ACCEPTED_TYPES.join(",")} className="mt-2 block w-full"
+                  onChange={(e) => { const f = e.target.files?.[0]; if (f) chooseUpload(f, true); e.target.value = ""; }} />
+              </label>
+              <p className="text-sm text-neutral-600">JPG, PNG or WebP · up to {MAX_UPLOAD_MB} MB.</p>
+              {backPreview && <div className="space-y-2"><Image src={backPreview} alt="Back of your garment" width={160} height={200} className="object-contain" />
+                <button type="button" className={ghostBtn} onClick={() => { setBackFile(null); setBackPreview(null); }}>Remove back photo</button></div>}
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className={ghostBtn} disabled={!!frontFile} onClick={() => setIncludeBackPhoto(false)}>Use front only</button>
+                <button type="button" className={solidBtn} disabled={!frontFile} onClick={() => { if (frontFile) void handleFile(frontFile); }}>Continue with garment</button>
+              </div>
+            </div>
+          )}
           </div>
         )}
 
@@ -465,7 +485,14 @@ export function ShootFlow() {
       </main>
 
       <input ref={fileRef} type="file" accept={ACCEPTED_TYPES.join(",")} className="hidden"
-        onChange={(e) => { const f = e.target.files?.[0]; if (f) chooseUpload(f, false); e.target.value = ""; }} />
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) {
+            if (frontUploadAction(includeBackPhoto) === "submit") void handleFile(f, null);
+            else chooseUpload(f, false);
+          }
+          e.target.value = "";
+        }} />
 
       {step > 0 && (
         <BottomBar>

@@ -18,11 +18,12 @@ from app.ai import colour, prompts, style_library
 from app.ai.tools.base import TryParams
 from app.contracts.quality import QAVerdict, QualityReport
 from app.core import storage
+from app.core.config import settings
 from app.core.errors import AppError
 from app.db.models import Output, Shoot
 from app.db.session import sync_session
-from app.core.config import settings
-from app.locked import canvas, composite, engine as locked_engine, masks, preflight, verify
+from app.locked import canvas, composite, masks, preflight, verify
+from app.locked import engine as locked_engine
 from app.locked import prompt as locked_prompt
 from tests.conftest import Apparel_photo, signup, upload
 from tests.test_generation_speed import provider_spy  # noqa: F401 (fixture)
@@ -176,6 +177,28 @@ def test_locked_prompt_never_describes_the_person_or_photography(slot, face_refr
     assert ("FACE:" in full) is face_refresh and ("SKIN MATCH:" in full) is face_refresh
     for rule in ("inside neck label", "back print never appears on the front", "do not invent pockets"):
         assert rule in text
+
+
+@pytest.mark.parametrize("entry_id", ["lift_mirror", "lift_mirror_full"])
+def test_plan_detects_and_removes_a_visible_upper_body_underlayer(entry_id):
+    """Regression: lift_mirror has a hoodie under its jacket. Replacing the upper garment must not preserve that
+    hoodie behind/inside the customer's product and create a double garment."""
+    lp = locked_engine.plan(style_library.get_entry(entry_id), "top", {}, b"hoodie-product")
+
+    assert lp.meta["reference_upper_layer_detected"] is True
+    assert "ONE UPPER-BODY GARMENT ONLY" in lp.prompt
+    for visible_old_piece in ("hood", "collar", "cuffs", "hem"):
+        assert visible_old_piece in lp.prompt.lower()
+    assert "Every other garment" not in lp.prompt
+    assert "any hat or hood stay exactly as photographed" not in lp.prompt
+
+
+def test_plan_keeps_the_normal_complementary_rule_without_an_upper_underlayer():
+    lp = locked_engine.plan(style_library.get_entry("ledge_seated"), "top", {}, b"top-product")
+
+    assert lp.meta["reference_upper_layer_detected"] is False
+    assert "ONE UPPER-BODY GARMENT ONLY" not in lp.prompt
+    assert "Every other garment" in lp.prompt
 
 
 # ---------------------------------------------------------------- verification and the gate

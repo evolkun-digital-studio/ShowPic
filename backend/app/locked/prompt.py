@@ -13,7 +13,7 @@ skin and real photographic texture. They still describe no look: no age, ethnici
 
 from app.ai import prompts
 
-PROMPT_VERSION = "locked-2026-12-26.2"
+PROMPT_VERSION = "locked-2026-12-28.3"
 
 LIBRARY = "LIBRARY PHOTOGRAPH"
 PRODUCT = "PRODUCT"
@@ -50,8 +50,10 @@ FACE_RULE = (
     "better looking than the one it replaces. Fit it to the photograph already there: the head the same size, at "
     "the same angle and in the same place, the eyes on the same line and looking the same way, the mouth as open "
     "or closed as it was, the brows set as they were, the light from the same direction, the same grain and the "
-    "same skin texture. The hair, the hairline, every strand and any hat or hood stay exactly as photographed, "
-    "covering exactly what they covered. Nothing below the chin changes."
+    "same skin texture. The hair, the hairline, every strand and any hat stay exactly as photographed, covering "
+    "exactly what they covered. A hood belongs to the garment, not the face: reproduce or remove it according to "
+    "the garment replacement rules, and never preserve the original garment's hood as a second layer. Nothing "
+    "below the chin changes except the garment being replaced."
 )
 
 GARMENT_RULES = (
@@ -70,6 +72,15 @@ HALLUCINATION_RULES = (
 )
 
 COMPLEMENTARY_RULE = "Every other garment, shoe and accessory already in image 1 stays exactly as it is."
+
+SINGLE_UPPER_GARMENT_RULE = (
+    "ONE UPPER-BODY GARMENT ONLY: image 1 contains a visible upper-body layer underneath the garment being "
+    "replaced. Remove every visible part of all original upper-body garments before dressing the person in the "
+    "PRODUCT. No original hood, collar, neckline, sleeve, cuffs, waistband or hem may remain visible inside, "
+    "behind or around the PRODUCT, and do not stack the PRODUCT over an old garment. The PRODUCT is the only "
+    "visible upper-body garment in the finished image. Keep the lower-body garment, shoes and accessories from "
+    "image 1 exactly as they are."
+)
 
 FACE_TASK = (
     "The face is the one other area that changes: see FACE. Everything else that is not that garment stays exactly "
@@ -106,14 +117,21 @@ PHOTO_REAL_RULES = (
 )
 
 
-def build(slot: str, *, face_refresh: bool = False, face_variation: bool = False) -> str:
+def build(
+    slot: str,
+    *,
+    face_refresh: bool = False,
+    face_variation: bool = False,
+    remove_reference_upper_layers: bool = False,
+) -> str:
     fmt = {"library": LIBRARY, "product": PRODUCT, "slot": SLOT_TEXT[slot]}
     lines = [(TASK_FACE_VARIATION if face_variation else TASK).format(**fmt)]
     if face_variation:
         lines += [FACE_RULE]
     if face_refresh:
         lines += [FACE_TASK]
-    lines += [GARMENT_RULES.format(**fmt), HALLUCINATION_RULES.format(**fmt), COMPLEMENTARY_RULE]
+    complementary = SINGLE_UPPER_GARMENT_RULE if remove_reference_upper_layers else COMPLEMENTARY_RULE
+    lines += [GARMENT_RULES.format(**fmt), HALLUCINATION_RULES.format(**fmt), complementary]
     if face_refresh:
         lines += [FACE_RULES, SKIN_MATCH_RULES, PHOTO_REAL_RULES]
     lines += [prompts.ADULT_RULE]

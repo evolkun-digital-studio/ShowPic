@@ -106,6 +106,7 @@ class Settings(BaseSettings):
     locked_grain_match: bool = True
     # Give the library photo back its own colour grade and camera detail wherever the edit did not change it
     # (app.locked.restore); the new garment and the refreshed face are only sharpened to the photo's detail level.
+    # Only without an approved mask bundle: with one, the compositor already gives back every protected pixel.
     locked_restore_reference: bool = True
 
     qa_pass_threshold: float = 0.80

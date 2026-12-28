@@ -342,3 +342,38 @@ def test_restore_never_brings_back_an_excluded_face_and_gives_up_on_a_different_
     other = _textured(seed=5)
     same, w, rep = restore.restore(master, other, np.ones(master.shape[:2], bool))
     assert w.mean() < 0.1
+
+
+def test_finish_with_a_mask_bundle_keeps_the_customer_garment_colour_close_to_the_old_one():
+    """Regression (audit 2026-12-28): with an approved bundle the restore ran only inside the editable area, i.e. on
+    the new garment, and gave the library garment back wherever the customer's garment was a similar colour (a
+    cream tee replaced by an ivory one came back cream). Everything outside the bundle is the master's already."""
+    import hashlib
+
+    from app.locked import canvas
+    from app.locked import engine as locked_engine
+
+    master = _textured()
+    old_tee, new_tee = (205, 196, 170), (205, 196, 152)  # about 7 CIE76 apart: a visibly different garment
+    master[60:180, 50:150] = old_tee
+    cand = master.copy()
+    cand[60:180, 50:150] = new_tee
+    editable = np.zeros(master.shape[:2], bool)
+    editable[50:190, 40:160] = True
+    bundle = masks.from_arrays(editable)
+    m_img = Image.fromarray(master.astype(np.uint8), "RGB")
+    p = canvas.place(m_img.size)
+    buf = io.BytesIO()
+    m_img.save(buf, "PNG")
+    lp = locked_engine.LockedPlan(
+        entry_id="t", slot="upper", master_png=buf.getvalue(), master_size=m_img.size, placement=p, base_png=b"",
+        mask_png=None, bundle=bundle, prompt="", garment_sha256=hashlib.sha256(b"g").hexdigest(),
+    )  # fmt: skip
+    out = io.BytesIO()
+    canvas.to_canvas(Image.fromarray(cand.astype(np.uint8), "RGB"), p).save(out, "PNG")
+    comp = locked_engine.finish(lp, out.getvalue())
+    with Image.open(io.BytesIO(comp.png)) as im:
+        got = np.asarray(im.convert("RGB"), np.float32)[80:160, 70:130].reshape(-1, 3).mean(axis=0)
+    assert np.abs(got - np.array(new_tee)).max() < 3, got  # the customer's colour, not the library garment's
+    assert comp.protected_changed == 0
+    assert comp.refine["restore"]["reason"] == "mask_bundle"

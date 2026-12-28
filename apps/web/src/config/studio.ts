@@ -14,6 +14,10 @@ export const CREDITS_PER_SHOT = 1;
 export const MAX_UPLOAD_MB = Number(process.env.NEXT_PUBLIC_MAX_UPLOAD_MB || 20);
 export const ACCEPTED_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
+/** Front-only is the fast path. File collection is deferred only when the user asks to include a back photo. */
+export const frontUploadAction = (includeBackPhoto: boolean): "submit" | "collect" =>
+  includeBackPhoto ? "collect" : "submit";
+
 /** Maps UI categories to the back end's garment categories. */
 export const BACKEND_CATEGORY: Record<ApparelCategory, string> = {
   Dress: "dress", Top: "top", Bottom: "trousers", Set: "other", Outerwear: "jacket",
