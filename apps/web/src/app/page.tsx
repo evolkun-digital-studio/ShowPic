@@ -14,14 +14,12 @@ const STEPS = [
 
 function FeatureCard() {
   return (
-    <div
-      className="flex flex-col gap-4 card-glow card-light rounded-[24px] p-5 max-md:items-center max-md:text-center sm:p-[30px] md:min-h-[300px]"
-    >
-      <h1 className="text-[28px] font-normal leading-[1.15] md:text-[32px] md:leading-tight lg:text-[38px]">
+    <div className="home-hero-card home-hero-intro card-glow card-light">
+      <h1 className="home-hero-title font-normal leading-[1.15]">
         <span className="block text-white">Turn Apparel Into</span>
-        <span className="block text-sp-text3">Studio-Ready Shoots</span>
+        <span className="block text-sp-text3">Social-media ready Shoots</span>
       </h1>
-      <p className="text-[15px] text-sp-text2">Upload your clothes, pick an AI model, and see exactly how every piece looks when worn.</p>
+      <p className="home-hero-description text-sp-text2">Upload your clothes, pick an AI model, and see exactly how every piece looks when worn.</p>
     </div>
   );
 }
@@ -77,19 +75,6 @@ function ExampleRow({ panel }: { panel: ExamplePanel }) {
   );
 }
 
-/** Mobile (<768px): compact Quick Shoot / Studio Canvas card. */
-function CompactCard({ slot, title, text, href, cta }: { slot: "home-quick-result"; title: string; text: string; href: string; cta: string }) {
-  return (
-    <div className="flex flex-col gap-2 card-glow card-light rounded-[20px] p-3">
-      <SiteImg slot={slot} alt="" ratio="4/5" sizes="45vw" />
-      <h2 className="mt-1 text-[16px] font-semibold text-[#0F1113]">{title}</h2>
-      <p className="line-clamp-2 text-[13px] text-[#5B6470]">{text}</p>
-      {/* 40px pill; the ::after extends the tap target to 44px. */}
-      <Link href={href} className={cx(lightCardBtn, "relative !min-h-0 h-10 !py-0 after:absolute after:-inset-y-0.5 after:inset-x-0 after:content-['']")}>{cta}</Link>
-    </div>
-  );
-}
-
 /** Mobile tool tiles: 2 columns, first 8 visible, the rest behind More/Less with a height transition. */
 function MobileToolGrid({ tools }: { tools: typeof RECOMMENDED_TOOLS }) {
   const [more, setMore] = useState(false);
@@ -122,10 +107,8 @@ function MobileToolGrid({ tools }: { tools: typeof RECOMMENDED_TOOLS }) {
   );
 }
 
-// Light feature cards (Quick Shoot / Studio Canvas): same radius, padding and layout as <Card>, with a soft hover tone.
-const lightCard = "flex flex-col gap-4 card-glow card-light rounded-[24px] p-5 sm:p-[30px]";
 const lightCardBtn =
-  "mt-auto inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-[#2C2C2C] px-6 py-3.5 text-sm font-semibold !text-[#FFFFFF] transition hover:bg-[#3A3A3A] active:bg-[#1F1F1F] focus-visible:!outline focus-visible:!outline-2 focus-visible:!outline-offset-2 focus-visible:!outline-[#2C2C2C]";
+  "inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-[#2C2C2C] px-6 py-3.5 text-sm font-semibold !text-[#FFFFFF] transition hover:bg-[#3A3A3A] active:bg-[#1F1F1F] focus-visible:!outline focus-visible:!outline-2 focus-visible:!outline-offset-2 focus-visible:!outline-[#2C2C2C]";
 
 export default function HomePage() {
   const imageTools = RECOMMENDED_TOOLS.filter((t) => t.image);
@@ -133,22 +116,19 @@ export default function HomePage() {
   return (
     <StudioShell sidebar>
       <div className="home-page mx-auto flex max-w-[1120px] flex-col gap-7 px-4 py-4 md:gap-11 md:px-8 md:py-6">
-        {/* Mobile hero: feature card, then Quick Shoot. */}
-        <div className="flex flex-col gap-3 md:hidden">
+        <div className="home-hero">
           <FeatureCard />
-          <CompactCard slot="home-quick-result" title="Quick Shoot" text="Upload one garment, pick a model, get a full on-model shoot." href="/shoot" cta="Start" />
-        </div>
-        <div className="hidden gap-[18px] md:grid [grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr))]">
-          <FeatureCard />
-          <div className={lightCard}>
-            <div className="flex items-center gap-3">
-              <SiteImg slot="home-quick-garment" alt="Garment packshot" fit="contain" className="w-[90px] shrink-0 !bg-sp-apparel" sizes="90px" />
-              <ArrowRight size={18} className="shrink-0 text-[#8A929C]" aria-hidden />
-              <SiteImg slot="home-quick-result" alt="On-model result" className="w-[120px] shrink-0" sizes="120px" />
+          <div className="home-hero-card home-quick-card card-glow card-light">
+            <div className="home-quick-visuals">
+              <SiteImg slot="home-quick-garment" alt="Garment packshot" fit="contain" loading="eager" className="home-quick-garment !bg-sp-apparel" sizes="(max-width: 767px) 62px, 80px" />
+              <ArrowRight size={16} className="home-quick-arrow text-[#8A929C]" aria-hidden />
+              <SiteImg slot="home-quick-result" alt="On-model result" loading="eager" className="home-quick-result" sizes="(max-width: 767px) 78px, 100px" />
             </div>
-            <h2 className="text-[20px] font-semibold text-[#0F1113]">Quick Shoot</h2>
-            <p className="text-[14px] text-[#5B6470]">Upload one garment, pick a model, get a full on-model shoot.</p>
-            <Link href="/shoot" className={lightCardBtn}>Start shooting</Link>
+            <div className="home-quick-copy">
+              <h2 className="text-[20px] font-semibold text-[#0F1113]">Quick Shoot</h2>
+              <p className="home-quick-description text-[#5B6470]">Upload one garment, pick a model, get a full on-model shoot.</p>
+              <Link href="/shoot" className={cx(lightCardBtn, "home-quick-button")}>Start shooting</Link>
+            </div>
           </div>
         </div>
 

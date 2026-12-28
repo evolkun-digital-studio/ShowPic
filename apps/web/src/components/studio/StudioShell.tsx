@@ -17,12 +17,12 @@ export function cx(...c: (string | false | null | undefined)[]) {
 }
 
 /** Fixed aspect-ratio image box so nothing jumps while loading. */
-export function Img({ src, alt, ratio = "3/4", className, fit = "cover", sizes = "300px" }: {
-  src: string; alt: string; ratio?: string; className?: string; fit?: "cover" | "contain"; sizes?: string;
+export function Img({ src, alt, ratio = "3/4", className, fit = "cover", sizes = "300px", loading }: {
+  src: string; alt: string; ratio?: string; className?: string; fit?: "cover" | "contain"; sizes?: string; loading?: "eager" | "lazy";
 }) {
   return (
     <div className={cx("relative overflow-hidden rounded-[14px] bg-sp-inset", className)} style={{ aspectRatio: ratio }}>
-      <Image src={src} alt={alt} fill sizes={sizes} className={fit === "cover" ? "object-cover" : "object-contain"} />
+      <Image src={src} alt={alt} fill sizes={sizes} loading={loading} className={fit === "cover" ? "object-cover" : "object-contain"} />
     </div>
   );
 }
@@ -32,7 +32,7 @@ export function useSiteImages() {
   return useQuery({ queryKey: ["site-images"], queryFn: getSiteImages, staleTime: 5 * 60_000 });
 }
 
-export function SiteImg({ slot, alt, ratio, ...rest }: { slot: SiteImageId; alt: string; ratio?: string; className?: string; fit?: "cover" | "contain"; sizes?: string }) {
+export function SiteImg({ slot, alt, ratio, ...rest }: { slot: SiteImageId; alt: string; ratio?: string; className?: string; fit?: "cover" | "contain"; sizes?: string; loading?: "eager" | "lazy" }) {
   const versions = useSiteImages().data;
   const def = SITE_IMAGES[slot];
   const v = versions?.[slot];

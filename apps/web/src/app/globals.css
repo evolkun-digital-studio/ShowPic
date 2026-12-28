@@ -104,6 +104,45 @@ body { overscroll-behavior-y: none; }
 .card-light .border-white { border-color: #0F1113; }
 .card-light .text-sp-text3 { color: #8A929C; }
 @media (prefers-reduced-motion: reduce) { .card-glow::before { transition: none; } }
+
+/* Home hero follows the space left after the sidebar, not the viewport width. */
+.home-page { container: home-page / inline-size; }
+.home-hero { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.home-hero-card { min-width: 0; border-radius: 20px; padding: 20px; }
+.home-hero-intro { display: flex; flex-direction: column; justify-content: center; gap: 12px; text-align: left; }
+.home-hero-title { font-size: 28px; }
+.home-hero-description { font-size: 15px; }
+.home-quick-card { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: 12px; }
+.home-quick-visuals { display: flex; min-width: 0; align-items: center; gap: 8px; }
+.home-quick-garment { width: 62px; flex: none; }
+.home-quick-result { width: 78px; flex: none; }
+.home-quick-arrow { flex: none; }
+.home-quick-copy { display: flex; min-width: 0; width: 100%; flex-direction: column; justify-content: center; gap: 10px; }
+.home-quick-description { font-size: 14px; line-height: 1.4; }
+.home-quick-button { min-height: 44px; padding: 10px 12px; }
+
+@container home-page (min-width: 620px) {
+  .home-hero { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
+  .home-hero-card { min-height: 270px; padding: 24px; }
+  .home-hero-title { font-size: 27px; }
+  .home-hero-description { font-size: 14px; }
+  .home-quick-card { grid-template-columns: minmax(0, 45fr) minmax(0, 55fr); gap: 12px; }
+  .home-quick-visuals { gap: clamp(4px, 0.5vw, 8px); }
+  .home-quick-garment { width: 34%; }
+  .home-quick-result { width: 44%; }
+  .home-quick-copy { gap: 8px; }
+  .home-quick-description { font-size: 13px; }
+}
+
+@container home-page (min-width: 900px) {
+  .home-hero-card { height: 270px; padding: 28px; }
+  .home-hero-title { font-size: 34px; }
+  .home-hero-description { font-size: 15px; }
+  .home-quick-card { gap: 16px; }
+  .home-quick-copy { gap: 12px; }
+  .home-quick-description { font-size: 14px; }
+}
+
 /* Dark-on-white surfaces (white header button, white icon circles) keep dark text in every state. */
 .sp .on-white, .sp .on-white:hover, .sp .on-white:visited, .sp .on-white:focus-visible { color: #0B0B0D; }
 
@@ -120,6 +159,23 @@ body { overscroll-behavior-y: none; }
 .tool-body > label:has(> select) { grid-column: span 1; }
 .tool-form details label { @apply my-2 block; }
 .tool-form input[type="checkbox"] { accent-color: var(--text-primary); }
+
+.blog-rich-editor:empty::before { content: attr(data-placeholder); color: #B7B7B2; pointer-events: none; }
+.blog-rich-editor :is(p, ul, ol, blockquote, pre, figure, table) { margin: 0 0 1.15em; }
+.blog-rich-editor h1, .blog-rich-content h1 { margin: 1.6em 0 .55em; font-size: 1.9em; line-height: 1.2; font-weight: 650; letter-spacing: -.035em; }
+.blog-rich-editor h2, .blog-rich-content h2 { margin: 1.5em 0 .55em; font-size: 1.5em; line-height: 1.25; font-weight: 650; letter-spacing: -.025em; }
+.blog-rich-editor h3, .blog-rich-content h3 { margin: 1.3em 0 .5em; font-size: 1.2em; line-height: 1.3; font-weight: 600; }
+.blog-rich-editor :is(ul, ol), .blog-rich-content :is(ul, ol) { padding-left: 1.5em; }
+.blog-rich-editor ul, .blog-rich-content ul { list-style: disc; }
+.blog-rich-editor ol, .blog-rich-content ol { list-style: decimal; }
+.blog-rich-editor blockquote, .blog-rich-content blockquote { border-left: 3px solid #D7D7D2; padding-left: 1em; color: #686861; }
+.blog-rich-editor a, .blog-rich-content a { color: #315D9C; text-decoration: underline; text-underline-offset: 2px; }
+.blog-rich-editor img, .blog-rich-content img { max-width: 100%; height: auto; border-radius: 12px; }
+.blog-rich-editor pre, .blog-rich-content pre { overflow-x: auto; border-radius: 10px; background: #F5F5F3; padding: 1em; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9em; }
+.blog-rich-content table { width: 100%; border-collapse: collapse; }
+.blog-rich-content :is(th, td) { border: 1px solid #E7E7E3; padding: .5em .7em; text-align: left; }
+.blog-editor-focus header:first-child { opacity: .35; transition: opacity .2s ease; }
+.blog-editor-focus header:first-child:hover, .blog-editor-focus header:first-child:focus-within { opacity: 1; }
 
 /* Skeleton shimmer + garment scan line (guided shoot flow). */
 .sk { position: relative; overflow: hidden; background: #F3F3F1; }

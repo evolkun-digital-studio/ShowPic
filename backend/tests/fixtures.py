@@ -3,6 +3,7 @@ keep importing these names from tests.conftest."""
 
 import io
 import os
+import uuid
 
 import httpx
 import pytest
@@ -77,6 +78,24 @@ async def signup(client, email: str, brand: str = "Test Brand") -> dict:
     r = await client.post("/v1/auth/signup", json={"email": email, "password": "password123", "brand_name": brand})
     assert r.status_code == 201, r.text
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+async def admin_from_user(client, website_headers: dict) -> dict:
+    """Grant the site role in the test database, then use the separate admin login."""
+    from app.db.models import User
+    from app.db.session import sync_session
+
+    me = (await client.get("/v1/auth/me", headers=website_headers)).json()
+    with sync_session() as db:
+        db.get(User, uuid.UUID(me["user_id"])).site_role = "admin"
+    response = await client.post("/v1/admin/auth/login", json={"email": me["email"], "password": "password123"})
+    assert response.status_code == 200, response.text
+    return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+
+async def admin_headers(client) -> dict:
+    website_headers = await signup(client, f"site-admin-{uuid.uuid4().hex[:8]}@example.com")
+    return await admin_from_user(client, website_headers)
 
 
 async def upload(client, headers, data: bytes, content_type="image/jpeg") -> str:

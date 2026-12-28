@@ -24,6 +24,7 @@ app.conf.update(
         "dispatch-outbox": {"task": "maintenance.dispatch_outbox", "schedule": 5.0},
         "auto-finalize-shoots": {"task": "maintenance.auto_finalize", "schedule": crontab(minute=15)},
         "cleanup-raw-uploads": {"task": "maintenance.cleanup_uploads", "schedule": crontab(hour=3, minute=7)},
+        "publish-due-blog-posts": {"task": "maintenance.publish_due_blogs", "schedule": 60.0},
     },
     timezone="UTC",
 )

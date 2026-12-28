@@ -40,4 +40,6 @@ else:
         put_url,
         signup,
         upload,
+        admin_headers,
+        admin_from_user,
     )

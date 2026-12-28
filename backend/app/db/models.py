@@ -45,11 +45,70 @@ def created_at_col() -> Mapped[datetime]:
     return mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
+class BlogPost(Base):
+    __tablename__ = "blog_posts"
+    __table_args__ = (UniqueConstraint("slug", name="uq_blog_posts_slug"),)
+    id: Mapped[uuid.UUID] = uuid_pk()
+    title: Mapped[str] = mapped_column(String(240), nullable=False, default="")
+    slug: Mapped[str] = mapped_column(String(240), nullable=False)
+    excerpt: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    content: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    cover_image: Mapped[str | None] = mapped_column(String(1000))
+    category: Mapped[str | None] = mapped_column(String(120))
+    tags: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    seo_title: Mapped[str | None] = mapped_column(String(240))
+    seo_description: Mapped[str | None] = mapped_column(String(320))
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft", server_default="draft")
+    author_name: Mapped[str] = mapped_column(String(100), nullable=False, default="ShowPic", server_default="ShowPic")
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cover_image_alt: Mapped[str] = mapped_column(String(300), nullable=False, default="", server_default="")
+    cover_image_title: Mapped[str | None] = mapped_column(String(240))
+    cover_image_caption: Mapped[str | None] = mapped_column(Text)
+    cover_image_description: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = created_at_col()
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+    ai_summary: Mapped[str | None] = mapped_column(Text)
+    key_takeaways: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    faq: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    callouts: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    focus_keyword: Mapped[str | None] = mapped_column(String(120))
+    secondary_keywords: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    canonical_url: Mapped[str | None] = mapped_column(String(1000))
+    robots_index: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    og_title: Mapped[str | None] = mapped_column(String(240))
+    og_description: Mapped[str | None] = mapped_column(String(320))
+    og_image: Mapped[str | None] = mapped_column(String(1000))
+    twitter_card: Mapped[str | None] = mapped_column(String(40))
+    breadcrumb_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+
+
+class BlogPostRevision(Base):
+    __tablename__ = "blog_post_revisions"
+    id: Mapped[uuid.UUID] = uuid_pk()
+    blog_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("blog_posts.id", ondelete="CASCADE"), nullable=False, index=True)
+    author_name: Mapped[str] = mapped_column(String(100), nullable=False, default="ShowPic", server_default="ShowPic")
+    snapshot: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = created_at_col()
+
+
+class BlogMediaAsset(Base):
+    __tablename__ = "blog_media_assets"
+    id: Mapped[uuid.UUID] = uuid_pk()
+    file_key: Mapped[str] = mapped_column(String(500), nullable=False, unique=True)
+    file_name: Mapped[str] = mapped_column(String(300), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    created_at: Mapped[datetime] = created_at_col()
+
+
 class User(Base):
     __tablename__ = "users"
     id: Mapped[uuid.UUID] = uuid_pk()
     email: Mapped[str] = mapped_column(String(320), unique=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(String(200), nullable=False)
+    site_role: Mapped[str] = mapped_column(String(20), default="user", server_default="user", nullable=False)
     name: Mapped[str | None] = mapped_column(String(200))
     locale: Mapped[str] = mapped_column(String(10), default="en", nullable=False)
     country: Mapped[str | None] = mapped_column(String(2))

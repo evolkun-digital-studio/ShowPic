@@ -13,7 +13,7 @@ from app.core.redis import sync_redis
 from app.ml import tracking
 from app.scripts import export_dataset as ex
 from app.workers import exports
-from tests.conftest import signup
+from tests.conftest import signup, admin_headers
 
 TODAY = date.today().isoformat()
 
@@ -49,10 +49,7 @@ def fake_export(root, version="0.9.0", unit="output", **extra) -> dict:
 
 
 async def admin(client, monkeypatch) -> dict:
-    headers = await signup(client, f"dsadmin-{uuid.uuid4().hex[:8]}@example.com")
-    me = (await client.get("/v1/auth/me", headers=headers)).json()
-    monkeypatch.setattr(settings, "site_admin_user_ids", me["user_id"])
-    return headers
+    return await admin_headers(client)
 
 
 def body(version="0.9.1", **kw) -> dict:
