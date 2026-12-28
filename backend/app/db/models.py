@@ -29,6 +29,14 @@ class Base(DeclarativeBase):
     pass
 
 
+class StyleLibraryEntry(Base):
+    __tablename__ = "style_library_entries"
+    id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    metadata_json: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    photo_key: Mapped[str | None] = mapped_column(String(500))
+    retired: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
+
+
 def uuid_pk() -> Mapped[uuid.UUID]:
     return mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 

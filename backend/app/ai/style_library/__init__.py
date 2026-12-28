@@ -11,7 +11,8 @@ A `subject` block (hair, grooming, expression, gaze, head, body, hands, accessor
 props, background) describes how the subject is presented; prompts.subject_lines turns it into SUBJECT / STYLING /
 BACKGROUND directives under style_strength match. It was read by eye from each photo, in frame-left / frame-right
 terms, and describes a look, never the person.
-The library is validated at import: a bad entry stops the API and the worker from starting, not one image.
+The committed seed is validated at import. Admin entries are validated on write and stored in Postgres;
+runtime reads merge them with the seed without caching, in both API and worker processes.
 """
 
 import io
@@ -56,7 +57,9 @@ SUBJECT_KEYS = ("hair", "grooming", "expression", "gaze", "head", "body_orientat
 
 
 class LibraryError(ValueError):
-    pass
+    def __init__(self, message: str, field: str = "metadata"):
+        super().__init__(message)
+        self.field = field
 
 
 def validate_entry(e: dict) -> None:
@@ -64,15 +67,27 @@ def validate_entry(e: dict) -> None:
     name = e.get("id", "?")
 
     def fail(msg: str):
-        raise LibraryError(f"style library entry {name!r}: {msg}")
+        field = msg.split()[0]
+        if "keys [" in msg:
+            key = msg.split("keys [", 1)[1].split("'", 2)[1]
+            prefix = "photography." if "photography keys" in msg else "subject." if "subject keys" in msg else ""
+            field = prefix + key
+        raise LibraryError(f"style library entry {name!r}: {msg}", field)
 
     if unknown := set(e) - ENTRY_KEYS:
         fail(f"unknown keys {sorted(unknown)}")
     if missing := ENTRY_KEYS - set(e):
         fail(f"missing keys {sorted(missing)}")
+    if not isinstance(e["id"], str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,99}", e["id"]):
+        fail("id must use lowercase letters, numbers, underscores or hyphens (1-100 characters)")
+    for key in ("file", "framing", "angle", "setting", "light"):
+        if not isinstance(e[key], str) or not e[key].strip():
+            fail(f"{key} must be non-empty text")
+    if not isinstance(e["tags"], list) or any(not isinstance(tag, str) or not tag.strip() for tag in e["tags"]):
+        fail("tags must be a list of non-empty text")
     if not isinstance(e["match_strict"], bool):
         fail("match_strict must be true or false")
-    if e["subject_gender"] not in SUBJECT_GENDERS:
+    if not isinstance(e["subject_gender"], str) or e["subject_gender"] not in SUBJECT_GENDERS:
         fail(f"subject_gender {e['subject_gender']!r} is not one of {sorted(SUBJECT_GENDERS)}")
     ph = e["photography"]
     if not isinstance(ph, dict):
@@ -86,7 +101,7 @@ def validate_entry(e: dict) -> None:
     if not re.fullmatch(r"f/\d+(\.\d)?", str(ph["aperture"])):
         fail("photography.aperture must look like f/2.8")
     for key, allowed in PHOTOGRAPHY_CHOICES.items():
-        if ph[key] not in allowed:
+        if not isinstance(ph[key], str) or ph[key] not in allowed:
             fail(f"photography.{key} {ph[key]!r} is not one of {sorted(allowed)}")
     for key in PHOTOGRAPHY_TEXT:
         if not (isinstance(ph[key], str) and ph[key].strip()):
@@ -120,8 +135,32 @@ def _data() -> dict:
     return validate(json.loads((LIBRARY_DIR / "library.json").read_text(encoding="utf-8")))
 
 
-def load_library() -> list[dict]:
-    return _data()["entries"]
+def _rows():
+    # Never cache DB reads: API and Celery processes must observe committed edits immediately.
+    from sqlalchemy import select
+    from app.db.models import StyleLibraryEntry
+    from app.db.session import sync_session
+    with sync_session() as db:
+        return db.scalars(select(StyleLibraryEntry).order_by(StyleLibraryEntry.id)).all()
+
+
+def load_library(include_retired: bool = False) -> list[dict]:
+    entries = {e["id"]: e for e in _data()["entries"]}
+    for row in _rows():
+        if row.retired and not include_retired:
+            entries.pop(row.id, None)
+        else:
+            entries[row.id] = row.metadata_json
+    return list(entries.values())
+
+
+def original_photo(entry: dict) -> bytes:
+    from app.core import storage
+    # Object keys are server-generated and immutable. Seed filenames never come from admin input.
+    if entry["file"].startswith("style-library/"):
+        return storage.get_bytes(entry["file"])
+    seed = next(e for e in _data()["entries"] if e["id"] == entry["id"])
+    return (IMAGES_DIR / seed["file"]).read_bytes()
 
 
 def style_guide() -> str:
@@ -129,7 +168,7 @@ def style_guide() -> str:
 
 
 def get_entry(entry_id: str | None) -> dict | None:
-    return next((e for e in load_library() if e["id"] == entry_id), None)
+    return next((e for e in load_library(include_retired=True) if e["id"] == entry_id), None)
 
 
 def _is_back(preset: dict, garment_meta: dict | None) -> bool:
@@ -174,16 +213,15 @@ def describe(entry: dict) -> str:
 
 
 def library_png(entry: dict | str) -> bytes:
-    """The entry's photo re-encoded (metadata stripped, max 2048 px). Cached in memory per process."""
+    """The current photo re-encoded (metadata stripped, max 2048 px), without a process-local image cache."""
     return _png(entry if isinstance(entry, str) else entry["id"])
 
 
-@cache
 def _png(entry_id: str) -> bytes:
     entry = get_entry(entry_id)
     if entry is None:
         raise KeyError(entry_id)
-    png, _ = imaging.reencode((IMAGES_DIR / entry["file"]).read_bytes())
+    png, _ = imaging.reencode(original_photo(entry))
     return png
 
 
@@ -196,7 +234,6 @@ def preview_webp(entry: dict | str) -> bytes:
     return _preview_webp(entry if isinstance(entry, str) else entry["id"])
 
 
-@cache
 def _preview_webp(entry_id: str) -> bytes:
     img = imaging.load(library_png(entry_id)).convert("RGB")
     img.thumbnail((PREVIEW_MAX_SIDE, PREVIEW_MAX_SIDE), imaging.Image.Resampling.LANCZOS)

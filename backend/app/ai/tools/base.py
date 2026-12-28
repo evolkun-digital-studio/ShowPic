@@ -54,7 +54,7 @@ class TryParams(Params):
     consent_confirmed: bool = False
     # Guided flow: a library photo id sets the scene ("none" = use the preset's own scene, no library photo;
     # unset = the worker picks one). camera / light override the angle and light; "auto" leaves them as they are.
-    style_id: str | None = Field(default=None, max_length=40)
+    style_id: str | None = Field(default=None, max_length=100)
     camera: Literal[tuple(prompts.CAMERA_ANGLES)] = "auto"  # type: ignore[valid-type]
     light: Literal[tuple(prompts.LIGHTS)] = "auto"  # type: ignore[valid-type]
     # How closely the library photo is followed (prompts module docstring). match: its photography is copied and

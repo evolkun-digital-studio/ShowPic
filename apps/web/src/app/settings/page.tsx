@@ -44,7 +44,7 @@ export default function SettingsPage() {
             </Card>
             <div className="card-glow grid grid-cols-3 gap-2 rounded-[24px] !border-0 p-5 sm:grid-cols-5">
               <ActionTile icon={CreditCard} label="Credits" href="/credits" />
-              {siteAdmin.data && <ActionTile icon={ImageUp} label="Site images" href="/admin/homepage" />}
+              {siteAdmin.data && <><ActionTile icon={ImageUp} label="Site images" href="/admin/homepage" /><ActionTile icon={ImageUp} label="Style library" href="/admin/style-library" /></>}
               <ActionTile icon={LogOut} label="Sign out" onClick={logout} />
             </div>
             <MlConsentCard isOwner={me.data.role === "owner"} />

@@ -84,10 +84,10 @@ def plan(
         base_png=base_png,
         mask_png=mask_png,
         bundle=bundle,
-<<<<<<< HEAD
-        prompt=prompt.build(decision.slot, face_variation=settings.locked_face_variation),
-=======
-        prompt=prompt.build(decision.slot, face_refresh=face),
+        garment_sha256=sha256(garment_png),
+        face_refresh=face,
+        prompt=prompt.build(decision.slot, face_refresh=face,
+                            face_variation=settings.locked_face_variation and preflight.view(entry) != "back"),
         meta={
             "prompt_version": prompt.PROMPT_VERSION,
             "rules_version": decision.rules_version,
@@ -97,7 +97,8 @@ def plan(
             "canvas": p.size_str,
             "canvas_box": list(p.box),
             "mask_bundle": bundle is not None,
-            "face_variation": settings.locked_face_variation,
+            "face_refresh": face,
+            "face_variation": settings.locked_face_variation and preflight.view(entry) != "back",
         },
     )
 
@@ -145,11 +146,8 @@ def quality_report(
         sent_garment_sha256=lp.garment_sha256,
         master_size=lp.master_size,
         colour_score=colour_score,
-<<<<<<< HEAD
-        face_variation=bool(lp.meta.get("face_variation")),
-=======
         face_refresh=lp.face_refresh,
->>>>>>> 98156795a1337378ef7ce6c785cec267a75bb2cb
+        face_variation=bool(lp.meta.get("face_variation")),
     )
 
 

@@ -91,7 +91,7 @@ def decide(category: str | None, garment_meta: dict | None, entry: dict | None) 
     side = garment_side(garment_meta)
     if view(entry) == "back" and side != "back":
         return Decision(False, "back_view_unseen")
-    if view(entry) == "front" and side == "back":
+    if view(entry) == "front" and side == "back" and not (garment_meta or {}).get("back_source_key"):
         return Decision(False, "front_view_unseen")
     if REACH_ORDER.index(reach(entry)) < REACH_ORDER.index(needs):
         return Decision(False, "garment_cut_off")

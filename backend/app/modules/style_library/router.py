@@ -1,22 +1,29 @@
 """The style library over HTTP, in two tiers.
 
 The reference photos are ShowPic's own editorial material. Site admins (SITE_ADMIN_USER_IDS) see and manage every
-entry; everyone else sees a name and nothing else - no photo, no photography data, no pose text, no file name.
+entry; customers see only its name, gender and a downscaled preview, with no photography data or file name.
 That is enforced by returning two different response models, so a field cannot leak by being forgotten in one of
 them, and by serving the bytes only from an admin-only endpoint. The files are never copied into apps/web/public
 (backend/tests/test_style_library_private.py keeps them out).
 """
 
+import json
 import mimetypes
+import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Body, Depends, File, Form, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai import style_library
+from app.core import storage
 from app.core.errors import AppError
 from app.core.security import CurrentUser, current_user
-from app.modules.admin.router import _is_site_admin, site_admin
+from app.db.models import StyleLibraryEntry
+from app.db.session import get_db
+from app.modules.admin.router import _is_site_admin, site_admin, validated_image
 
 router = APIRouter(prefix="/v1/style-library", tags=["style-library"])
 admin_router = APIRouter(prefix="/v1/admin/style-library", tags=["style-library"])
@@ -50,6 +57,8 @@ class EntryFull(EntryName):
     photography: dict
     match_strict: bool
     image_url: str
+    subject: dict
+    retired: bool = False
 
 
 def preview_url(entry: dict) -> str:
@@ -69,7 +78,7 @@ def _full(entry: dict) -> EntryFull:
         preview_url=preview_url(entry),
         image_url=f"/v1/admin/style-library/{entry['id']}/image",
         **{k: entry[k] for k in ("file", "framing", "angle", "setting", "light", "tags", "photography",
-                                 "match_strict")},  # fmt: skip
+                                 "match_strict", "subject")},  # fmt: skip
     )
 
 
@@ -92,7 +101,7 @@ async def entry_preview(entry_id: str, user: CurrentUser = Depends(current_user)
     return Response(
         content=style_library.preview_webp(entry),
         media_type="image/webp",
-        headers={"Cache-Control": "private, max-age=3600", "X-Robots-Tag": "noindex, noimageindex"},
+        headers={"Cache-Control": "private, no-cache", "X-Robots-Tag": "noindex, noimageindex"},
     )
 
 
@@ -105,15 +114,108 @@ async def entry_image(entry_id: str, user: CurrentUser = Depends(site_admin)):
     entry = style_library.get_entry(entry_id)
     if entry is None:
         raise AppError("not_found", "Unknown style library entry", 404)
-    data = (style_library.IMAGES_DIR / entry["file"]).read_bytes()
+    data = style_library.original_photo(entry)
     media_type = mimetypes.guess_type(entry["file"])[0] or "application/octet-stream"
     return Response(
         content=data,
         media_type=media_type,
-        headers={"Cache-Control": "private, max-age=300", "X-Robots-Tag": "noindex, noimageindex"},
+        headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex, noimageindex"},
     )
 
 
 @admin_router.get("", response_model=list[EntryFull])
 async def admin_list_entries(user: CurrentUser = Depends(site_admin)):
-    return [_full(e) for e in style_library.load_library()]
+    retired = {r.id: r.retired for r in style_library._rows()}
+    return [_full(e).model_copy(update={"retired": retired.get(e["id"], False)})
+            for e in style_library.load_library(include_retired=True)]
+
+
+@admin_router.get("/schema")
+async def entry_schema(user: CurrentUser = Depends(site_admin)):
+    """UI controls derive from the validator's vocabulary, never a second schema."""
+    return {"keys": sorted(style_library.ENTRY_KEYS),
+            "choices": {"subject_gender": sorted(style_library.SUBJECT_GENDERS),
+                        **{f"photography.{k}": sorted(v) for k, v in style_library.PHOTOGRAPHY_CHOICES.items()}},
+            "text": [*style_library.PHOTOGRAPHY_TEXT], "subject": style_library.SUBJECT_KEYS,
+            "template": style_library._data()["entries"][0]}
+
+
+def checked(entry: dict):
+    try:
+        style_library.validate_entry(entry)
+    except style_library.LibraryError as exc:
+        raise AppError("validation_error", str(exc), 422,
+                       {"errors": [{"loc": ["body", *exc.field.split(".")], "msg": str(exc)}]}) from exc
+
+
+async def existing_row(entry_id: str, db: AsyncSession) -> StyleLibraryEntry:
+    entry = style_library.get_entry(entry_id)
+    if entry is None:
+        raise AppError("not_found", "Unknown style library entry", 404)
+    row = await db.get(StyleLibraryEntry, entry_id)
+    if row is None:
+        row = StyleLibraryEntry(id=entry_id, metadata_json=entry, retired=False)
+        db.add(row)
+    return row
+
+
+async def commit_row(db: AsyncSession):
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise AppError("conflict", "Entry already exists; reload and try again", 409) from exc
+
+
+@admin_router.post("", response_model=EntryFull, status_code=201)
+async def create_entry(metadata: str = Form(...), file: UploadFile = File(...),
+                       user: CurrentUser = Depends(site_admin), db: AsyncSession = Depends(get_db)):
+    try:
+        entry = json.loads(metadata)
+    except ValueError as exc:
+        raise AppError("validation_error", "metadata must be a JSON object", 422) from exc
+    if not isinstance(entry, dict):
+        raise AppError("validation_error", "metadata must be a JSON object", 422)
+    checked(entry)
+    if style_library.get_entry(entry["id"]):
+        raise AppError("conflict", "Entry id already exists", 409)
+    data = await validated_image(file)
+    key = f"style-library/{uuid.uuid4()}.{storage.ALLOWED_TYPES[file.content_type]}"
+    storage.put_bytes(key, data, file.content_type)
+    entry["file"] = key
+    db.add(StyleLibraryEntry(id=entry["id"], metadata_json=entry, photo_key=key, retired=False))
+    await commit_row(db)
+    return _full(entry)
+
+
+@admin_router.put("/{entry_id}", response_model=EntryFull)
+async def update_entry(entry_id: str, entry: dict = Body(...), user: CurrentUser = Depends(site_admin),
+                       db: AsyncSession = Depends(get_db)):
+    checked(entry)
+    row = await existing_row(entry_id, db)
+    if entry["id"] != entry_id or entry["file"] != row.metadata_json["file"]:
+        raise AppError("validation_error", "id and file cannot be edited; use replace photo", 422)
+    row.metadata_json = entry
+    await commit_row(db)
+    return _full(entry).model_copy(update={"retired": row.retired})
+
+
+@admin_router.put("/{entry_id}/image", response_model=EntryFull)
+async def replace_photo(entry_id: str, file: UploadFile = File(...), user: CurrentUser = Depends(site_admin),
+                        db: AsyncSession = Depends(get_db)):
+    row = await existing_row(entry_id, db)
+    data = await validated_image(file)
+    key = f"style-library/{uuid.uuid4()}.{storage.ALLOWED_TYPES[file.content_type]}"
+    storage.put_bytes(key, data, file.content_type)
+    row.photo_key = key
+    row.metadata_json = {**row.metadata_json, "file": key}
+    await commit_row(db)
+    return _full(row.metadata_json).model_copy(update={"retired": row.retired})
+
+
+@admin_router.delete("/{entry_id}")
+async def retire_entry(entry_id: str, user: CurrentUser = Depends(site_admin), db: AsyncSession = Depends(get_db)):
+    row = await existing_row(entry_id, db)
+    row.retired = True
+    await commit_row(db)
+    return {"ok": True}

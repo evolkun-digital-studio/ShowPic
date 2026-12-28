@@ -9,6 +9,7 @@ if that copy comes back, or if the front end starts pointing at it again.
 from pathlib import Path
 
 import pytest
+import uuid
 
 
 def _repo_root() -> Path | None:
@@ -28,6 +29,20 @@ PUBLIC_LIBRARY = WEB_PUBLIC / "images" / "style-library"
 PRIVATE_LIBRARY = REPO / "backend" / "app" / "ai" / "style_library" / "images"
 FORBIDDEN_PATH = "/images/style-library"
 SOURCE_SUFFIXES = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".css", ".json"}
+
+
+@pytest.mark.asyncio(loop_scope="session")
+@pytest.mark.parametrize("method,path", [
+    ("GET", ""), ("GET", "/schema"), ("POST", ""),
+    ("PUT", "/garage"), ("PUT", "/garage/image"), ("DELETE", "/garage"), ("GET", "/garage/image"),
+])
+async def test_every_admin_library_route_rejects_customers(client, monkeypatch, method, path):
+    from app.core.config import settings
+    from tests.conftest import signup
+    monkeypatch.setattr(settings, "site_admin_user_ids", "")
+    headers = await signup(client, f"private-lib-{uuid.uuid4().hex[:8]}@example.com")
+    r = await client.request(method, f"/v1/admin/style-library{path}", headers=headers)
+    assert r.status_code == 403, r.text
 
 web_only = pytest.mark.skipif(
     not WEB_SRC.is_dir(), reason=f"web app not in this checkout (looked under {REPO})"

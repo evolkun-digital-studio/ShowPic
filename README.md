@@ -237,3 +237,24 @@ MinIO Inc. removed `minio/minio` and `minio/mc` from Docker Hub in October 2025.
 Homepage image slots are configured in `apps/web/src/config/homepage-images.ts`. Each slot has its own ID, source, alt text, fallback, aspect ratio, fit and position. Sources may be local paths, public HTTP(S) URLs, or object keys. The default keys follow `homepage/<slot-id>.webp`; the bundled illustrative AI-generated photographs are used until each replacement photograph is available. When a primary image fails to load, the local fallback is shown.
 
 For public R2 assets, set `NEXT_PUBLIC_ASSET_BASE_URL` to the public asset domain or path (without credentials) and upload the configured object keys. For Docker Compose, set it in the root `.env` and rebuild the web service with `docker compose up -d --build --no-deps web`. For a local Next.js build, set it in `apps/web/.env.local` before building. Next.js embeds public environment variables at build time, so changing the base URL requires a rebuild. This public homepage asset configuration is independent of the backend's existing private S3-compatible storage and signed URLs for user uploads and generated outputs.
+
+### Style reference administration
+
+Site administrators (`SITE_ADMIN_USER_IDS`) can manage references at `/admin/style-library`, linked from Settings.
+The API supports `GET /v1/admin/style-library` and `/schema`, multipart `POST` with `metadata` (a JSON entry)
+and `file`, JSON `PUT /{id}` for metadata, multipart `PUT /{id}/image` for replacement, and `DELETE /{id}` to retire.
+The form obtains its closed vocabularies and subject fields from the backend schema endpoint; `validate_entry()`
+remains the validator. Subject descriptions describe a look, never a person's ethnicity, skin tone, age or body.
+
+Migration `0017` adds Postgres `style_library_entries`. The committed `library.json` and private image files remain
+the seed; rows override seeds when edited or retired. New photos are stored through `app.core.storage` in private
+object storage, never on a container disk or in the web public directory. DB metadata and library image reads
+are uncached, so running API and Celery processes observe changes on their next read. Retired entries disappear
+from the picker and compatibility list, while existing shoots and redos still resolve their IDs and photographs.
+Apply `alembic upgrade head` as part of deployment before starting the updated API and workers.
+
+The shoot upload accepts an optional back photograph. `source_keys[0]` stays the front; `[1]` is the back.
+Analysis cleans both, records `view: "back"` and `back_source_key` in garment JSON, and keeps the front clean key.
+A back-view library photo receives only the cleaned back as its product input; a front-view photo receives only
+the cleaned front. Both views remain compatible when both uploads exist. Existing single-photo garments retain
+their previous behavior. Uploading a second photo changes neither credits nor shoot limits.

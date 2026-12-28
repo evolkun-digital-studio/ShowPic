@@ -10,6 +10,7 @@ const LABELS: [prefix: string, label: string][] = [
   ["/shoots", "Shoots"],
   ["/credits", "Credits"],
   ["/admin/homepage", "Site images"],
+  ["/admin/style-library", "Style library"],
 ];
 
 export function AppShell({ children }: { me: Me; children: React.ReactNode }) {

@@ -106,9 +106,11 @@ PHOTO_REAL_RULES = (
 )
 
 
-def build(slot: str, *, face_refresh: bool = False) -> str:
+def build(slot: str, *, face_refresh: bool = False, face_variation: bool = False) -> str:
     fmt = {"library": LIBRARY, "product": PRODUCT, "slot": SLOT_TEXT[slot]}
-    lines = [TASK.format(**fmt)]
+    lines = [(TASK_FACE_VARIATION if face_variation else TASK).format(**fmt)]
+    if face_variation:
+        lines += [FACE_RULE]
     if face_refresh:
         lines += [FACE_TASK]
     lines += [GARMENT_RULES.format(**fmt), HALLUCINATION_RULES.format(**fmt), COMPLEMENTARY_RULE]

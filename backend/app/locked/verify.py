@@ -55,6 +55,7 @@ def report(
     master_size: tuple[int, int],
     colour_score: float | None,
     face_refresh: bool = False,
+    face_variation: bool = False,
 ) -> QualityReport:
     checks = [
         _check("library_photo_bound", sent_master_sha256 == expected_master_sha256,
@@ -72,21 +73,22 @@ def report(
         ),
     ]  # fmt: skip
     pending_all = dict(PENDING_P3_CHECKS)
+    if face_variation:
+        pending_all["identity_pose_unchanged"] = FACE_VARIATION_REASON
     identity = "identity_pose_unchanged"
     if face_refresh:
         identity = FACE_REFRESH_IDENTITY[0]
         if "identity_pose_unchanged" in pending_all:
             del pending_all["identity_pose_unchanged"]
             pending_all[identity] = FACE_REFRESH_IDENTITY[1]
-    if comp.protected_checked and comp.protected_changed == 0:
-<<<<<<< HEAD
+    if comp.protected_checked and comp.protected_changed == 0 and (face_refresh or not face_variation):
         # identity, pose, hair, background and framing are protected pixels: equal by construction and re-checked
-        checks.append(_check("identity_pose_unchanged", True, "", metric=0))
-    pending = {k: v for k, v in PENDING_P3_CHECKS.items() if not any(c.name == k for c in checks)}
->>>>>>> 98156795a1337378ef7ce6c785cec267a75bb2cb
+        checks.append(_check(identity, True, "", metric=0))
+    pending = {k: v for k, v in pending_all.items() if not any(c.name == k for c in checks)}
     checks += [QualityCheck(k, QAVerdict.UNKNOWN, True, v, producer=PRODUCER) for k, v in pending.items()]
     if face_refresh:
         skin = (comp.refine or {}).get("skin") or {}
+        gap = skin.get("delta_ab_after")
         note = "Face replaced on purpose (same expression asked for); metric: face-to-body skin colour gap, CIE76 a*b*"
         if not comp.face_refresh:
             note = "Face refresh asked for, but the approved mask bundle has no face mask: the original face was kept"

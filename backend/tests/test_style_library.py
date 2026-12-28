@@ -6,6 +6,8 @@ never copied into apps/web/public, where Next.js would serve them to anyone.
 """
 
 import io
+import copy
+import json
 import uuid
 
 import pytest
@@ -23,6 +25,112 @@ PHOTOGRAPHY_ONLY_KEYS = ("photography", "framing", "angle", "setting", "light", 
 # Everything a signed-in customer may see of an entry: which look it is, who is in it, and a downscaled preview
 # of the photograph they are choosing. Anything else about how the photo was made stays admin-only.
 CUSTOMER_KEYS = {"id", "name", "subject_gender", "preview_url"}
+
+
+def test_a_running_worker_observes_metadata_photo_and_retirement():
+    import subprocess
+    import sys
+    from app.core import storage
+    from app.db.models import StyleLibraryEntry
+    from app.db.session import sync_session
+    from tests.conftest import Apparel_photo
+    entry = copy.deepcopy(sl._data()["entries"][0])
+    entry["id"] = f"worker_{uuid.uuid4().hex[:10]}"
+    key = f"style-library/{uuid.uuid4()}.jpg"
+    new_key = f"style-library/{uuid.uuid4()}.jpg"
+    storage.put_bytes(key, Apparel_photo(), "image/jpeg")
+    storage.put_bytes(new_key, Apparel_photo(colour=(200, 0, 0)), "image/jpeg")
+    entry["file"] = key
+    with sync_session() as db:
+        db.add(StyleLibraryEntry(id=entry["id"], metadata_json=entry, photo_key=key))
+    script = """
+import hashlib, json, sys
+from app.ai import style_library as sl
+key = sys.argv[1]
+before = hashlib.sha256(sl.library_png(key)).hexdigest()
+sl.preview_webp(key)
+print('ready', flush=True)
+input()
+print(json.dumps({'entry': sl.get_entry(key), 'changed': before != hashlib.sha256(sl.library_png(key)).hexdigest(),
+                  'offered': key in {e['id'] for e in sl.load_library()}}), flush=True)
+"""
+    worker = subprocess.Popen([sys.executable, "-c", script, entry["id"]], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        assert worker.stdout.readline().strip() == "ready"
+        entry["photography"]["lens_mm"] = 51
+        entry["file"] = new_key
+        with sync_session() as db:
+            row = db.get(StyleLibraryEntry, entry["id"])
+            row.metadata_json, row.photo_key, row.retired = entry, new_key, True
+        stdout, stderr = worker.communicate("read\n", timeout=30)
+        assert worker.returncode == 0, stderr
+        seen = json.loads(stdout)
+        assert seen["entry"]["photography"]["lens_mm"] == 51
+        assert seen["changed"] and not seen["offered"]
+    finally:
+        if worker.poll() is None:
+            worker.kill()
+            worker.communicate()
+
+
+@async_test
+async def test_runtime_entry_lifecycle(client, monkeypatch):
+    from app.core import storage
+    from app.locked import preflight
+    from tests.conftest import Apparel_photo
+    headers = await admin_headers(client, monkeypatch)
+    customer = await signup(client, f"library-customer-{uuid.uuid4().hex[:8]}@example.com")
+    entry = copy.deepcopy(sl._data()["entries"][0])
+    entry["id"] = f"runtime_{uuid.uuid4().hex[:10]}"
+    assert sl.get_entry(entry["id"]) is None  # prime the already-running process before creation
+    entry["subject"]["hair"] = ""
+    bad = await client.post("/v1/admin/style-library", headers=headers,
+                            data={"metadata": json.dumps(entry)}, files={"file": ("photo.jpg", Apparel_photo(), "image/jpeg")})
+    assert bad.status_code == 422, bad.text
+    assert bad.json()["error"]["details"]["errors"][0]["loc"] == ["body", "subject", "hair"]
+    entry["subject"]["hair"] = "short hair"
+    r = await client.post("/v1/admin/style-library", headers=headers,
+                          data={"metadata": json.dumps(entry)}, files={"file": ("photo.jpg", Apparel_photo(), "image/jpeg")})
+    assert r.status_code == 201, r.text
+    created = r.json()
+    assert created["subject"] == entry["subject"]
+    assert created["file"].startswith("style-library/")
+    assert storage.head(created["file"])
+    live = sl.get_entry(entry["id"])
+    assert live and preflight.decide("shirt", {"view": "back"}, live).compatible
+    listing = (await client.get("/v1/style-library", headers=customer)).json()
+    public = next(e for e in listing if e["id"] == entry["id"])
+    assert set(public) == CUSTOMER_KEYS
+    preview = await client.get(public["preview_url"], headers=customer)
+    assert preview.status_code == 200
+    with Image.open(io.BytesIO(preview.content)) as img:
+        assert max(img.size) <= sl.PREVIEW_MAX_SIDE
+    photo = await client.get(created["image_url"], headers=customer)
+    assert photo.status_code == 403
+    photo = await client.get(created["image_url"], headers=headers)
+    with Image.open(io.BytesIO(photo.content)) as img:
+        assert max(img.size) == 1600
+    metadata = {k: created[k] for k in sl.ENTRY_KEYS}
+    metadata["photography"]["lens_mm"] = 301
+    bad = await client.put(f"/v1/admin/style-library/{entry['id']}", headers=headers, json=metadata)
+    assert bad.status_code == 422 and "photography.lens_mm" in bad.text
+    metadata["photography"]["lens_mm"] = 50
+    saved = await client.put(f"/v1/admin/style-library/{entry['id']}", headers=headers, json=metadata)
+    assert saved.status_code == 200, saved.text
+    assert sl.get_entry(entry["id"])["photography"]["lens_mm"] == 50
+    old_preview = preview.content
+    replaced = await client.put(f"/v1/admin/style-library/{entry['id']}/image", headers=headers,
+                                files={"file": ("new.jpg", Apparel_photo(colour=(200, 20, 20)), "image/jpeg")})
+    assert replaced.status_code == 200, replaced.text
+    assert sl.preview_webp(entry["id"]) != old_preview  # no stale image cache
+    retired = await client.delete(f"/v1/admin/style-library/{entry['id']}", headers=headers)
+    assert retired.status_code == 200
+    assert entry["id"] not in {e["id"] for e in sl.load_library()}
+    assert sl.get_entry(entry["id"])  # queued shoots and redos can still resolve it
+    assert sl.library_png(entry["id"])
+    full = (await client.get("/v1/admin/style-library", headers=headers)).json()
+    assert next(e for e in full if e["id"] == entry["id"])["retired"] is True
 
 
 async def admin_headers(client, monkeypatch) -> dict:

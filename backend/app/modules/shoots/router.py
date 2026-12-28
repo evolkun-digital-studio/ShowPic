@@ -364,6 +364,9 @@ async def create_shoot(
     if apparel.status != "ready":
         raise AppError("Apparel_not_ready", "Apparel is not ready (still analysing or rejected)", 409)
     if body.reference_locked:  # refused pairs: no shoot, no credit hold, no provider call
+        if body.style_id not in {e["id"] for e in style_library.load_library()}:
+            raise AppError("incompatible_reference", "This library photo is not available", 422,
+                           {"reason": "unknown_reference"})
         decision = preflight.decide(apparel.category, apparel.Apparel_json, style_library.get_entry(body.style_id))
         if not decision.compatible:
             raise AppError(
@@ -389,7 +392,8 @@ async def create_shoot(
         workspace_id=user.workspace_id,
         Apparel_id=apparel.id,
         preset_id=preset.id,
-        source_keys=[apparel.clean_key],
+        source_keys=[(apparel.Apparel_json or {}).get("back_source_key", apparel.clean_key)
+                     if preflight.view(style_library.get_entry(body.style_id) or {}) == "back" else apparel.clean_key],
         params=body.model_dump(mode="json", exclude={"Apparel_id", "num_images"}),
         brand_model_id=body.brand_model_id,
         preset_snapshot={

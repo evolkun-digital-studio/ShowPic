@@ -41,7 +41,7 @@ export async function getStyleReferences(): Promise<StyleReference[]> {
     try {
       return { styleId: e.id, name: e.name, gender: e.subject_gender, previewUrl: await api.styleReferencePreview(e.preview_url) };
     } catch {
-      return null;  // one unreadable preview must not cost the customer the whole picker
+      return { styleId: e.id, name: e.name, gender: e.subject_gender, previewUrl: "" };
     }
   }));
   return out.filter((r): r is StyleReference => r !== null);
@@ -69,13 +69,13 @@ export async function getModels(): Promise<AiModel[]> {
   }
 }
 
-export async function uploadApparel(file: File, category: ApparelCategory, mode: StudioMode): Promise<UploadedApparel> {
+export async function uploadApparel(file: File, category: ApparelCategory, mode: StudioMode, back?: File | null): Promise<UploadedApparel> {
   const name = file.name.replace(/\.[^.]+$/, "") || "Apparel";
   const path = uploadPath(mode, session.getStatus()); // throws StudioAuthError when live without a session
   const localUrl = URL.createObjectURL(file);
   if (path === "demo") return { id: `mock-apparel-${rid()}`, url: localUrl, category, name };
-  const [key] = await uploadFiles([file]);
-  const g = await api.createApparel({ name, category: BACKEND_CATEGORY[category], source_keys: [key] });
+  const keys = await uploadFiles(back ? [file, back] : [file]);
+  const g = await api.createApparel({ name, category: BACKEND_CATEGORY[category], source_keys: keys });
   return { id: g.id, url: g.image_url ?? localUrl, category, name: g.name };
 }
 

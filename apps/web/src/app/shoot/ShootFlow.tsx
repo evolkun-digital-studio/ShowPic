@@ -7,7 +7,7 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, ImagePlus, Loader2, Plus, RotateCcw, X } from "lucide-react";
 import { ACCEPTED_TYPES, CATEGORIES, MAX_UPLOAD_MB } from "@/config/studio";
-import { LIBRARY_PHOTOS, PHOTO_COUNTS, SCENE_GROUPS, UPLOAD_EXAMPLES, type SceneGroup } from "@/config/shoot-flow";
+import { LIBRARY_PHOTOS, PHOTO_COUNTS, SCENE_GROUPS, UPLOAD_EXAMPLES, type SceneGroup, type LibraryPhoto } from "@/config/shoot-flow";
 import {
   confirmApparelDetails, createShoot, getCredits, getReferenceCompatibility, getShoot, getStyleReferences,
   recheckApparel, revokeStyleReferences, uploadApparel, waitForApparel, type StyleReference,
@@ -179,6 +179,9 @@ export function ShootFlow() {
 
   // 1 · upload
   const [category, setCategory] = useState<ApparelCategory>("Top");
+  const [frontFile, setFrontFile] = useState<File | null>(null);
+  const [backFile, setBackFile] = useState<File | null>(null);
+  const [backPreview, setBackPreview] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [apparel, setApparel] = useState<UploadedApparel | null>(null);
   const [check, setCheck] = useState<ApparelCheck | null>(null);
@@ -203,17 +206,22 @@ export function ShootFlow() {
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
 
-  const photo = LIBRARY_PHOTOS.find((s) => s.id === photoId) ?? null;
+
 
   // The reference photographs behind the tiles. Object URLs, so they are fetched once and revoked on unmount.
   const refs = useQuery({
     queryKey: ["style-references"],
     queryFn: getStyleReferences,
     enabled: signedIn && !demo,
-    staleTime: Infinity,
-    gcTime: Infinity,
+    staleTime: 0,
   });
   useEffect(() => () => revokeStyleReferences(refs.data), [refs.data]);
+  const libraryPhotos: LibraryPhoto[] = demo ? LIBRARY_PHOTOS : (refs.data ?? []).map((ref) =>
+    LIBRARY_PHOTOS.find((p) => p.styleId === ref.styleId) ?? {
+      id: ref.styleId, styleId: ref.styleId, label: ref.name, group: "studio",
+      preset: "studio-grey", credits: 1, image: null,
+    });
+  const photo = libraryPhotos.find((s) => s.id === photoId) ?? null;
   const refFor = (styleId: string): StyleReference | undefined => refs.data?.find((r) => r.styleId === styleId);
   const genderLabel = (g?: string) =>
     g === "woman" ? "Woman" : g === "man" ? "Man" : g === "androgynous" ? "Androgynous" : "";
@@ -223,12 +231,12 @@ export function ShootFlow() {
 
   // Which library photos this garment can be generated on (refused pairs never cost a credit or a provider call)
   const compat = useQuery({
-    queryKey: ["reference-compatibility", apparel?.id],
-    queryFn: () => getReferenceCompatibility(apparel!.id, LIBRARY_PHOTOS.map((p) => p.styleId)),
+    queryKey: ["reference-compatibility", apparel?.id, libraryPhotos.map((p) => p.styleId).join(",")],
+    queryFn: () => getReferenceCompatibility(apparel!.id, libraryPhotos.map((p) => p.styleId)),
     enabled: !!apparel && check?.status === "ready",
     staleTime: Infinity,
   });
-  const selectable = selectableStyles(LIBRARY_PHOTOS.map((p) => p.styleId), compat.data);
+  const selectable = selectableStyles(libraryPhotos.map((p) => p.styleId), compat.data);
   const refusal = (styleId: string) => compat.data?.find((v) => v.style_id === styleId)?.message ?? undefined;
 
   const shoot = useQuery({
@@ -243,6 +251,16 @@ export function ShootFlow() {
   }, [step]);
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
 
+  useEffect(() => () => { if (backPreview) URL.revokeObjectURL(backPreview); }, [backPreview]);
+
+  function chooseUpload(file: File, back: boolean) {
+    setUploadError(null);
+    if (!ACCEPTED_TYPES.includes(file.type)) return setUploadError("Use a JPG, PNG or WebP photo.");
+    if (file.size > MAX_UPLOAD_MB * 1024 * 1024) return setUploadError(`Photos must be under ${MAX_UPLOAD_MB} MB.`);
+    if (back) { setBackFile(file); setBackPreview(URL.createObjectURL(file)); }
+    else { setFrontFile(file); setPreview(URL.createObjectURL(file)); }
+  }
+
   async function handleFile(file: File) {
     setUploadError(null);
     if (!ACCEPTED_TYPES.includes(file.type)) return setUploadError("Use a JPG, PNG or WebP photo.");
@@ -256,7 +274,7 @@ export function ShootFlow() {
     setDetailsError(null);
     setStep(1); // the details screen shows as a skeleton while the garment uploads and is read
     try {
-      const a = await uploadApparel(file, category, mode); // live without a session: StudioAuthError
+      const a = await uploadApparel(file, category, mode, backFile); // live without a session: StudioAuthError
       if (run !== uploadRun.current) return;
       setApparel(a);
       const c = await waitForApparel(a.id);
@@ -326,6 +344,7 @@ export function ShootFlow() {
 
   function restart() {
     uploadRun.current++;
+    setFrontFile(null); setBackFile(null); setBackPreview(null); setUploadError(null);
     setStep(0); setPreview(null); setApparel(null); setCheck(null); setShootId(null); setStartError(null);
     setDetails(EMPTY_DETAILS); setConfirmed(false); setDetailsError(null);
     setPhotoId(null);
@@ -357,15 +376,26 @@ export function ShootFlow() {
 
       <main className="mx-auto w-full max-w-[1120px] flex-1 px-5 pb-40 pt-8 md:px-8 md:pt-12">
         {step === 0 && (
+          <div className="space-y-6">
           <UploadStep
             category={category}
             setCategory={setCategory}
             dragging={dragging}
             setDragging={setDragging}
             onPick={() => fileRef.current?.click()}
-            onFile={handleFile}
+            onFile={(file) => chooseUpload(file, false)}
             error={uploadError}
           />
+          {frontFile && <p className="text-sm">Front: {frontFile.name}</p>}
+          <label className="block text-sm font-medium">Back of the garment (optional)
+            <input type="file" accept={ACCEPTED_TYPES.join(",")} className="mt-2 block w-full"
+              onChange={(e) => { const f = e.target.files?.[0]; if (f) chooseUpload(f, true); e.target.value = ""; }} />
+          </label>
+          <p className="text-sm text-neutral-600">Add the back to unlock photos taken from behind. Use the same file types and size limit as the front.</p>
+          {backPreview && <div className="space-y-2"><Image src={backPreview} alt="Back of your garment" width={160} height={200} className="object-contain" />
+            <button type="button" className={ghostBtn} onClick={() => { setBackFile(null); setBackPreview(null); }}>Remove back photo</button></div>}
+          <button type="button" className={solidBtn} disabled={!frontFile} onClick={() => { if (frontFile) void handleFile(frontFile); }}>Continue with garment</button>
+          </div>
         )}
 
         {step === 1 && (
@@ -390,11 +420,13 @@ export function ShootFlow() {
               text="Pick a photo from the library. We change only the clothing: the model, pose, background, camera and light stay exactly as they are."
             />
             <Section title="Library photos" action={<Segmented label="Photo type" options={SCENE_GROUPS} value={group} onChange={setGroup} />}>
+              {!demo && refs.isPending && <p role="status" className="text-sm">Loading reference photos…</p>}
+              {refs.isError && <Problem text="Could not load the reference library." action={<button type="button" onClick={() => refs.refetch()} className={ghostBtn}>Try again</button>} />}
               {compat.isError && (
                 <Problem text="Could not check which photos fit this garment." action={<button type="button" onClick={() => compat.refetch()} className={ghostBtn}>Try again</button>} />
               )}
               <div className="grid grid-cols-2 gap-x-3 gap-y-5 sm:grid-cols-3 md:gap-x-4 lg:grid-cols-5" aria-busy={compat.isPending}>
-                {LIBRARY_PHOTOS.filter((s) => group === "all" || s.group === group).map((s) => {
+                {libraryPhotos.filter((s) => group === "all" || s.group === group).map((s) => {
                   const ok = selectable.has(s.styleId);
                   const ref = refFor(s.styleId);
                   const who = genderLabel(ref?.gender);
@@ -433,7 +465,7 @@ export function ShootFlow() {
       </main>
 
       <input ref={fileRef} type="file" accept={ACCEPTED_TYPES.join(",")} className="hidden"
-        onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f); e.target.value = ""; }} />
+        onChange={(e) => { const f = e.target.files?.[0]; if (f) chooseUpload(f, false); e.target.value = ""; }} />
 
       {step > 0 && (
         <BottomBar>

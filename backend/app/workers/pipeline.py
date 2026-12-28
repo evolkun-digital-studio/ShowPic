@@ -176,6 +176,18 @@ def analyse_Apparel(Apparel_id: uuid.UUID) -> None:
             "colours": imaging.dominant_colours(img, k=3),
             "analysed_at": datetime.now(UTC).isoformat(),
         }
+        if len(g.source_keys) > 1:
+            try:
+                back_png, _ = imaging.reencode(storage.get_bytes(g.source_keys[1]))
+            except Exception:
+                g.status, g.input_quality = "rejected", {"ok": False, "issues": ["unreadable_image"]}
+                return
+            if not settings.use_mock_ai and moderate_image(back_png)["flagged"]:
+                g.status, g.input_quality = "rejected", {"ok": False, "issues": ["moderation"]}
+                return
+            back_key = g.source_keys[1].rsplit(".", 1)[0] + "-clean.png"
+            storage.put_bytes(back_key, back_png)
+            g.Apparel_json = {**g.Apparel_json, "view": "back", "back_source_key": back_key}
         g.signature = imaging.signature(img)
         # Only hard issues reject; warnings are stored in input_quality and shown to the user
         g.status = "rejected" if quality["issues"] else "ready"
@@ -292,6 +304,13 @@ def apparel_inputs(clean_key: str) -> tuple[bytes, list[float]]:
 
 MAX_INPUT_IMAGES = 8  # product + brand model photos + style reference sent to the provider
 MAX_BRAND_MODEL_REFS = 3  # upper bound; settings.max_brand_model_refs picks how many are sent
+
+
+def garment_input_key(apparel, entry: dict | None) -> str:
+    """Only a back-view generation receives the back image; fronts keep the original product input."""
+    from app.locked.preflight import view
+    meta = apparel.Apparel_json or {}
+    return meta.get("back_source_key", apparel.clean_key) if entry and view(entry) == "back" else apparel.clean_key
 
 
 @lru_cache(maxsize=64)
@@ -437,13 +456,13 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
             if _spend_today(db) >= settings.daily_ai_spend_cap_usd:
                 raise PermanentProviderError("daily AI spend cap reached")
             prep_started = time.perf_counter()
-            Apparel_png, g_sig = apparel_inputs(apparel.clean_key)
             output = db.get(Output, output_id)
             previous_preview = output.preview_key
             chosen_id = (shoot.params or {}).get("style_id")
             # a redo keeps the photo stored with the output; a new image uses the customer's choice, never a pick
             style_entry = style_library.get_entry((output.generation_meta or {}).get("style_reference"))
             style_entry = style_entry or style_library.get_entry(chosen_id)
+            Apparel_png, g_sig = apparel_inputs(garment_input_key(apparel, style_entry))
             try:
                 locked_plan = locked_engine.plan(style_entry, apparel.category, apparel.Apparel_json, Apparel_png)
             except locked_engine.LockedRefused as exc:
@@ -470,7 +489,6 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
             if _spend_today(db) >= settings.daily_ai_spend_cap_usd:
                 raise PermanentProviderError("daily AI spend cap reached")
             prep_started = time.perf_counter()
-            Apparel_png, g_sig = apparel_inputs(apparel.clean_key)
             bm_pngs = [
                 brand_model_ref(k)
                 for k in (bm.reference_keys if bm else [])[: min(settings.max_brand_model_refs, MAX_BRAND_MODEL_REFS)]
@@ -486,6 +504,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
                 )
                 if style_entry:
                     style_pose_mode = prompts.pose_mode(style_entry, look_gender)
+            Apparel_png, g_sig = apparel_inputs(garment_input_key(apparel, style_entry))
             refs, image_labels = provider_inputs(bm_pngs, style_entry)
             style_png = refs[image_labels.index(prompts.STYLE_REFERENCE) - 1] if style_entry else None  # for QA
             # What is actually sent: product PNG and references at the configured sizes / format
