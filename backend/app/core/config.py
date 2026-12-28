@@ -106,8 +106,16 @@ class Settings(BaseSettings):
     locked_grain_match: bool = True
     # Give the library photo back its own colour grade and camera detail wherever the edit did not change it
     # (app.locked.restore); the new garment and the refreshed face are only sharpened to the photo's detail level.
-    # Only without an approved mask bundle: with one, the compositor already gives back every protected pixel.
-    locked_restore_reference: bool = True
+    # Never with an approved mask bundle (the compositor gives back every protected pixel itself). OFF without one
+    # since 2026-12-28: with no mask nothing tells the garment from the scene, and the audit showed the grade fit
+    # and restore turning a customer garment close to the library garment's colour back into the library colour
+    # (tests/test_colour_face_refresh.py). True = evaluation only; it can change the customer's garment colour.
+    locked_restore_reference: bool = False
+    # Provider canvas for reference-locked shoots (app.locked.canvas). "standard": 1024x1024 / 1024x1536 / 1536x1024
+    # (renders above 1024 px wide are scaled back up from 1024). "native": the library photo's own size padded to a
+    # multiple of 16 - no resize either way, but more pixels cost more and take longer, and support by the configured
+    # image model is unverified: turn on only after one authorised test call.
+    locked_canvas: Literal["standard", "native"] = "standard"
 
     qa_pass_threshold: float = 0.80
     qa_review_threshold: float = 0.65

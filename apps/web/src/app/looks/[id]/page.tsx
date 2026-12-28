@@ -129,7 +129,7 @@ function Look() {
 
   /** Real shoots download the metadata-free copy. An image not kept yet is kept first (it uses the credit
    *  already reserved for it when the shoot started), then downloaded. Demo images are plain files. */
-  async function download() {
+  async function download(format: "png" | "jpeg" = "png") {
     const img = current!;
     if (img.position === undefined) {
       const a = document.createElement("a");
@@ -149,7 +149,7 @@ function Look() {
       }
       if (!url) throw new Error("This image can't be downloaded yet - try again in a moment.");
       setNotice("Preparing download...");
-      await api.downloadOutput({ download_url: url, position: img.position });
+      await api.downloadOutput({ download_url: url, position: img.position }, format);
       setNotice("Download started.");
     } catch (e) {
       setNotice(e instanceof Error ? e.message : "Download failed - try again.");
@@ -197,7 +197,7 @@ function Look() {
             <div className="grid grid-cols-2 gap-3 sm:gap-4">
               <figure><ApparelStage /><figcaption className="mt-2 text-[12px] text-sp-text2">Apparel</figcaption></figure>
               <figure>
-                <ProtectedImage src={current.url} alt={`On model, ${current.pose}, ${current.angle}`} preview={!!current.preview} ratio="3/4" className="rounded-[14px] bg-sp-inset outline outline-2 outline-white" />
+                <ProtectedImage src={current.url} alt={`On model, ${current.pose}, ${current.angle}`} preview={!!current.preview} ratio="3/4" fit="contain" className="rounded-[14px] bg-sp-inset outline outline-2 outline-white" />
                 <figcaption className="mt-2 text-[12px] text-sp-text2">On model · {current.pose} · {current.angle}</figcaption>
               </figure>
             </div>
@@ -205,7 +205,8 @@ function Look() {
             <div className="mx-auto max-h-[760px] max-w-[608px]">
               {view === "Apparel" ? <ApparelStage big /> : (
                 <>
-                  <ProtectedImage src={current.url} alt="On model" preview={!!current.preview} ratio="4/5" className="rounded-[14px] bg-sp-inset" />
+                  {/* contain, not cover: the whole frame of the library photo, never cropped by the box */}
+                  <ProtectedImage src={current.url} alt="On model" preview={!!current.preview} ratio="4/5" fit="contain" className="rounded-[14px] bg-sp-inset" />
                 </>
               )}
             </div>
@@ -262,7 +263,7 @@ function Look() {
           <div className="grid grid-cols-4 gap-1 card-glow rounded-[24px] p-2 sm:p-4 [&>*]:min-w-0">
             <button
               type="button"
-              onClick={download}
+              onClick={() => download()}
               disabled={downloading || current.accepted === false}
               aria-describedby={current.accepted === false ? "qa-blocked" : undefined}
               className="flex min-h-[44px] flex-col items-center gap-2 rounded-2xl p-2 hover:bg-sp-inset disabled:opacity-60"
@@ -284,6 +285,16 @@ function Look() {
             />
             <ActionTile icon={UserRoundPlus} label="New shoot" href="/shoot" />
           </div>
+          {current.position !== undefined && current.accepted !== false && (
+            <p className="text-[13px] text-sp-text2">
+              Downloads are full-size PNG, lossless.{" "}
+              <button type="button" onClick={() => download("jpeg")} disabled={downloading}
+                className="font-semibold text-sp-text underline underline-offset-4 disabled:opacity-60">
+                Download JPEG instead
+              </button>{" "}
+              (smaller file, same size).
+            </p>
+          )}
           {current.accepted === false && (
             // Mandatory quality checks (shared QA gate): FAIL or UNKNOWN can't be kept or downloaded
             <p id="qa-blocked" role="status" className="text-[13px] text-sp-text2">

@@ -16,7 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
-from app.ai import imaging, prompts, style_library
+from app.ai import export, imaging, prompts, style_library
 from app.ai.tools import ReferenceOut, ShootIn, registry
 from app.ai.tools.base import REFERENCE_MODE_REMOVED
 from app.contracts.quality import AcceptanceDecision, QAVerdict, gate_for_output
@@ -583,6 +583,30 @@ async def _clean_key(out: Output) -> str:
         raise AppError("cleaning_failed", "Could not remove the image's metadata; try again in a moment", 503) from exc
 
 
+def _jpeg_export_key(png_clean_key: str) -> str:
+    return os.path.splitext(png_clean_key)[0] + ".jpg"
+
+
+async def _clean_jpeg_key(out: Output) -> str:
+    """The clean JPEG export's key, built once and stored next to the clean PNG: one q95 4:4:4 encode of the lossless
+    master (app.ai.export), then through the cleaner like every download (metadata stripped, AI label added)."""
+    key = _jpeg_export_key(await _clean_key(out))
+    if await run_in_threadpool(storage.head, key) is not None:
+        return key
+
+    def build() -> None:
+        jpeg = export.jpeg_export(storage.get_bytes(out.image_key))
+        storage.put_bytes(key, cleaning.clean_image(jpeg, "output.jpg"), "image/jpeg")  # same cleaner as the PNG
+
+    try:
+        await run_in_threadpool(build)
+    except export.NotLossless as exc:  # never a JPEG of a JPEG: the PNG download is the faithful copy
+        raise AppError("jpeg_unavailable", "This image can only be downloaded as PNG", 409) from exc
+    except CleanerError as exc:
+        raise AppError("cleaning_failed", "Could not remove the image's metadata; try again in a moment", 503) from exc
+    return key
+
+
 def _attachment(filename: str) -> dict:
     return {"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "private, no-store"}
 
@@ -593,8 +617,10 @@ async def download_output(
     output_id: uuid.UUID,
     user: CurrentUser = Depends(current_user),
     db: AsyncSession = Depends(get_db),
+    format: Literal["png", "jpeg"] = Query("png"),
 ):
-    """Stream the metadata-free copy of a kept image. Never serves the raw generated file."""
+    """Stream the metadata-free copy of a kept image. Never serves the raw generated file.
+    png (default): the lossless master at full size. jpeg: one q95 4:4:4 encode of it, same size (app.ai.export)."""
     shoot = await get_shoot(db, user, shoot_id)  # 404 for other workspaces
     out = await db.scalar(select(Output).where(Output.id == output_id, Output.shoot_id == shoot.id))
     if not out:
@@ -603,7 +629,7 @@ async def download_output(
         raise AppError("not_kept", "Keep this image to download it", 403)
     _require_accepted(out)  # a later re-check can block an image that was kept earlier
     await rate_limit(f"download:{user.workspace_id}", 120)
-    key = await _clean_key(out)
+    key = await (_clean_jpeg_key(out) if format == "jpeg" else _clean_key(out))
     obj = await run_in_threadpool(storage.internal.get_object, Bucket=settings.s3_bucket, Key=key)
     ext = os.path.splitext(key)[1] or ".png"
     headers = _attachment(f"{await _download_base(db, shoot)}_{out.position + 1}{ext}")

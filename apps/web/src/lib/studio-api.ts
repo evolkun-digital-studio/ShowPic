@@ -5,7 +5,7 @@
 import { API_URL, api, newIdempotencyKey, uploadFiles, type RedoReason, type Shoot } from "@/lib/api";
 import { session } from "@/lib/session";
 import { isDemoId, readPath, shootPath, uploadPath, type StudioMode } from "@/lib/studio-mode";
-import { ANGLES, BACKEND_CATEGORY, MOCK_MODELS, MOCK_RESULTS, POSES } from "@/config/studio";
+import { ANGLES, MOCK_MODELS, MOCK_RESULTS, POSES, toBackendCategory } from "@/config/studio";
 import { lockedShootBody, type ReferenceCompatibility } from "@/lib/locked-shoot";
 import type {
   AiModel, ApparelCategory, ApparelCheck, Scene, ShootRequest, ShootResult, ShotImage, UploadedApparel,
@@ -69,14 +69,16 @@ export async function getModels(): Promise<AiModel[]> {
   }
 }
 
-export async function uploadApparel(file: File, category: ApparelCategory, mode: StudioMode, back?: File | null): Promise<UploadedApparel> {
+export async function uploadApparel(file: File, category: ApparelCategory | null, mode: StudioMode, back?: File | null): Promise<UploadedApparel> {
+  const backendCategory = toBackendCategory(category); // no choice, no upload: never a silent "top"
+  const chosen = category as ApparelCategory;
   const name = file.name.replace(/\.[^.]+$/, "") || "Apparel";
   const path = uploadPath(mode, session.getStatus()); // throws StudioAuthError when live without a session
   const localUrl = URL.createObjectURL(file);
-  if (path === "demo") return { id: `mock-apparel-${rid()}`, url: localUrl, category, name };
+  if (path === "demo") return { id: `mock-apparel-${rid()}`, url: localUrl, category: chosen, name };
   const keys = await uploadFiles(back ? [file, back] : [file]);
-  const g = await api.createApparel({ name, category: BACKEND_CATEGORY[category], source_keys: keys });
-  return { id: g.id, url: g.image_url ?? localUrl, category, name: g.name };
+  const g = await api.createApparel({ name, category: backendCategory, source_keys: keys });
+  return { id: g.id, url: g.image_url ?? localUrl, category: chosen, name: g.name };
 }
 
 /** Longest we wait for the garment check before giving up (the server also ends stuck checks after 10 min). */

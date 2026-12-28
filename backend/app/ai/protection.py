@@ -40,9 +40,14 @@ FONT_PATH = ASSETS / "fonts" / "DejaVuSans-Bold.ttf"  # bundled (Bitstream Vera 
 LOGO_PATH = ASSETS / "showpic-logo.png"  # optional transparent PNG: tiled instead of WATERMARK_TEXT when present
 # Bump when the look of previews changes: older previews are rebuilt lazily (on the next request) or by
 # maintenance.build_previews. 1 = first release, 2 = SHOWPIC brand watermark, 1024 px, q80.
-PREVIEW_VERSION = 2
+PREVIEW_VERSION = 3  # 3: the display copy keeps full chroma (4:4:4); older renditions are rebuilt on request
 PREVIEW_QUALITY = 80
 DISPLAY_QUALITY = 90
+# JPEG chroma subsampling (Pillow: 2 = 4:2:0, 0 = 4:4:4). The display copy of a kept image is what the customer judges
+# logos and prints by on screen, so it keeps full colour resolution; the watermarked preview stays 4:2:0 (small, and
+# deliberately not the editorial asset).
+PREVIEW_SUBSAMPLING = 2
+DISPLAY_SUBSAMPLING = 0
 GRID = (3, 4)  # watermark copies across x down
 WATERMARK_ALPHA = round(255 * 0.28)
 SHADOW_ALPHA = round(255 * 0.12)
@@ -134,10 +139,10 @@ def visible_watermark(img: Image.Image) -> Image.Image:
     return out.convert("RGB")
 
 
-def _jpeg(img: Image.Image, quality: int) -> bytes:
+def _jpeg(img: Image.Image, quality: int, subsampling: int) -> bytes:
     buf = io.BytesIO()
     # Pillow writes no EXIF/XMP unless asked; the sRGB tag is colour data, not personal metadata
-    img.save(buf, "JPEG", quality=quality, optimize=True, icc_profile=colour.srgb_icc())
+    img.save(buf, "JPEG", quality=quality, subsampling=subsampling, optimize=True, icc_profile=colour.srgb_icc())
     return buf.getvalue()
 
 
@@ -157,11 +162,12 @@ def render_preview(raw: bytes, *, mark: bytes | None) -> bytes:
             img = embed(img, mark)
         else:
             log.warning("preview %sx%s too small for a forensic watermark", img.width, img.height)
-    return _jpeg(img, PREVIEW_QUALITY)
+    return _jpeg(img, PREVIEW_QUALITY, PREVIEW_SUBSAMPLING)
 
 
 def render_display(raw: bytes) -> tuple[bytes, str, str]:
-    """Clean on-screen copy of a kept image: <= DISPLAY_MAX_SIDE, metadata-free. PNG when it has transparency."""
+    """Clean on-screen copy of a kept image: <= DISPLAY_MAX_SIDE (downscaled only, never enlarged), metadata-free,
+    JPEG q90 4:4:4. PNG when it has transparency."""
     with Image.open(io.BytesIO(raw)) as src:
         img = colour.to_srgb(ImageOps.exif_transpose(src))
     img.thumbnail((settings.display_max_side, settings.display_max_side), Image.LANCZOS)
@@ -169,7 +175,7 @@ def render_display(raw: bytes) -> tuple[bytes, str, str]:
         buf = io.BytesIO()
         img.convert("RGBA").save(buf, "PNG", optimize=True, icc_profile=colour.srgb_icc())
         return buf.getvalue(), "image/png", ".png"
-    return _jpeg(img.convert("RGB"), DISPLAY_QUALITY), "image/jpeg", ".jpg"
+    return _jpeg(img.convert("RGB"), DISPLAY_QUALITY, DISPLAY_SUBSAMPLING), "image/jpeg", ".jpg"
 
 
 # ---------------------------------------------------------------- forensic watermark (invisible-watermark dwtDct)

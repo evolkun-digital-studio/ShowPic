@@ -4,9 +4,12 @@ import { useQuery } from "@tanstack/react-query";
 import Image from "next/image";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, ImagePlus, Loader2, Plus, RotateCcw, X } from "lucide-react";
-import { ACCEPTED_TYPES, CATEGORIES, frontUploadAction, MAX_UPLOAD_MB } from "@/config/studio";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, ArrowLeftRight, ArrowRight, Check, Loader2, Plus, RotateCcw, X } from "lucide-react";
+import {
+  ACCEPTED_TYPES, canContinueUpload, CATEGORIES, CATEGORY_REQUIRED, MAX_UPLOAD_MB, placeUploadPhotos,
+  removeUploadPhoto, swapUploadPhotos, type UploadPhotos,
+} from "@/config/studio";
 import { LIBRARY_PHOTOS, PHOTO_COUNTS, SCENE_GROUPS, UPLOAD_EXAMPLES, type SceneGroup, type LibraryPhoto } from "@/config/shoot-flow";
 import {
   confirmApparelDetails, createShoot, getCredits, getReferenceCompatibility, getShoot, getStyleReferences,
@@ -104,7 +107,7 @@ function Tile({
 }
 
 function Segmented<T extends string | number>({ options, value, onChange, label }: {
-  options: { id: T; label: string }[]; value: T; onChange: (v: T) => void; label: string;
+  options: { id: T; label: string }[]; value: T | null; onChange: (v: T) => void; label: string;
 }) {
   return (
     <div role="group" aria-label={label} className="inline-flex flex-wrap gap-1 rounded-full bg-[#F3F3F1] p-1">
@@ -178,17 +181,16 @@ export function ShootFlow() {
   const [step, setStep] = useState<Step>(params.get("shoot") ? RESULT_STEP : 0);
 
   // 1 · upload
-  const [category, setCategory] = useState<ApparelCategory>("Top");
-  const [includeBackPhoto, setIncludeBackPhoto] = useState(false);
-  const [frontFile, setFrontFile] = useState<File | null>(null);
-  const [backFile, setBackFile] = useState<File | null>(null);
-  const [backPreview, setBackPreview] = useState<string | null>(null);
+  // No default: the user must say what the garment is (a wrong type is dressed as that type)
+  const [category, setCategory] = useState<ApparelCategory | null>(null);
+  // Chosen photos, uploaded only on Continue (a back photo may follow the front)
+  const [photos, setPhotos] = useState<UploadPhotos<File>>({ front: null, back: null });
+  const frontUrl = useObjectUrl(photos.front);
+  const backUrl = useObjectUrl(photos.back);
   const [preview, setPreview] = useState<string | null>(null);
   const [apparel, setApparel] = useState<UploadedApparel | null>(null);
   const [check, setCheck] = useState<ApparelCheck | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
-  const [dragging, setDragging] = useState(false);
-  const fileRef = useRef<HTMLInputElement>(null);
   const uploadRun = useRef(0);
 
   // 2 · details (optional: confirmed colours, pattern, material, must-keep items and notes)
@@ -252,18 +254,22 @@ export function ShootFlow() {
   }, [step]);
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
 
-  useEffect(() => () => { if (backPreview) URL.revokeObjectURL(backPreview); }, [backPreview]);
 
-  function chooseUpload(file: File, back: boolean) {
+  /** Photos picked or dropped on a slot: checked and placed. Nothing is uploaded until Continue. */
+  function placePhotos(side: "front" | "back", files: File[]) {
     setUploadError(null);
-    if (!ACCEPTED_TYPES.includes(file.type)) return setUploadError("Use a JPG, PNG or WebP photo.");
-    if (file.size > MAX_UPLOAD_MB * 1024 * 1024) return setUploadError(`Photos must be under ${MAX_UPLOAD_MB} MB.`);
-    if (back) { setBackFile(file); setBackPreview(URL.createObjectURL(file)); }
-    else { setFrontFile(file); setPreview(URL.createObjectURL(file)); }
+    if (!category) return setUploadError(CATEGORY_REQUIRED);
+    const chosen = files.slice(0, 2);
+    for (const file of chosen) {
+      if (!ACCEPTED_TYPES.includes(file.type)) return setUploadError("Use a JPG, PNG or WebP photo.");
+      if (file.size > MAX_UPLOAD_MB * 1024 * 1024) return setUploadError(`Photos must be under ${MAX_UPLOAD_MB} MB.`);
+    }
+    setPhotos(placeUploadPhotos(photos, side, chosen));
   }
 
-  async function handleFile(file: File, selectedBackFile: File | null = backFile) {
+  async function handleFile(file: File, selectedBackFile: File | null) {
     setUploadError(null);
+    if (!category) return setUploadError(CATEGORY_REQUIRED);
     if (!ACCEPTED_TYPES.includes(file.type)) return setUploadError("Use a JPG, PNG or WebP photo.");
     if (file.size > MAX_UPLOAD_MB * 1024 * 1024) return setUploadError(`Photos must be under ${MAX_UPLOAD_MB} MB.`);
     const run = ++uploadRun.current;
@@ -324,7 +330,7 @@ export function ShootFlow() {
   }
 
   async function generate() {
-    if (!apparel || !photo || !selectable.has(photo.styleId)) return;
+    if (!apparel || !category || !photo || !selectable.has(photo.styleId)) return;
     setStartError(null);
     setStarting(true);
     setShootId(null);
@@ -345,8 +351,7 @@ export function ShootFlow() {
 
   function restart() {
     uploadRun.current++;
-    setIncludeBackPhoto(false);
-    setFrontFile(null); setBackFile(null); setBackPreview(null); setUploadError(null);
+    setPhotos({ front: null, back: null }); setUploadError(null);
     setStep(0); setPreview(null); setApparel(null); setCheck(null); setShootId(null); setStartError(null);
     setDetails(EMPTY_DETAILS); setConfirmed(false); setDetailsError(null);
     setPhotoId(null);
@@ -382,39 +387,15 @@ export function ShootFlow() {
           <UploadStep
             category={category}
             setCategory={setCategory}
-            dragging={dragging}
-            setDragging={setDragging}
-            onPick={() => fileRef.current?.click()}
-            onFile={(file) => {
-              if (frontUploadAction(includeBackPhoto) === "submit") void handleFile(file, null);
-              else chooseUpload(file, false);
-            }}
+            photos={photos}
+            frontUrl={frontUrl}
+            backUrl={backUrl}
+            onPlace={placePhotos}
+            onRemove={(side) => setPhotos(removeUploadPhoto(photos, side))}
+            onSwap={() => setPhotos(swapUploadPhotos(photos))}
+            onContinue={() => { if (photos.front) void handleFile(photos.front, photos.back); }}
             error={uploadError}
           />
-          {!includeBackPhoto ? (
-            <button type="button" className={ghostBtn} onClick={() => setIncludeBackPhoto(true)}>
-              <Plus size={16} aria-hidden /> Add a back photo too
-            </button>
-          ) : (
-            <div className="space-y-4 rounded-[22px] bg-[#F5F5F3] p-5">
-              <div>
-                <p className="text-sm font-semibold">Front + back upload</p>
-                <p className="mt-1 text-sm text-neutral-600">Choose the front above, then add the back to unlock photos taken from behind.</p>
-              </div>
-              {frontFile && <p className="text-sm">Front: {frontFile.name}</p>}
-              <label className="block text-sm font-medium">Back of the garment (optional)
-                <input type="file" accept={ACCEPTED_TYPES.join(",")} className="mt-2 block w-full"
-                  onChange={(e) => { const f = e.target.files?.[0]; if (f) chooseUpload(f, true); e.target.value = ""; }} />
-              </label>
-              <p className="text-sm text-neutral-600">JPG, PNG or WebP · up to {MAX_UPLOAD_MB} MB.</p>
-              {backPreview && <div className="space-y-2"><Image src={backPreview} alt="Back of your garment" width={160} height={200} className="object-contain" />
-                <button type="button" className={ghostBtn} onClick={() => { setBackFile(null); setBackPreview(null); }}>Remove back photo</button></div>}
-              <div className="flex flex-wrap gap-2">
-                <button type="button" className={ghostBtn} disabled={!!frontFile} onClick={() => setIncludeBackPhoto(false)}>Use front only</button>
-                <button type="button" className={solidBtn} disabled={!frontFile} onClick={() => { if (frontFile) void handleFile(frontFile); }}>Continue with garment</button>
-              </div>
-            </div>
-          )}
           </div>
         )}
 
@@ -484,15 +465,6 @@ export function ShootFlow() {
         )}
       </main>
 
-      <input ref={fileRef} type="file" accept={ACCEPTED_TYPES.join(",")} className="hidden"
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) {
-            if (frontUploadAction(includeBackPhoto) === "submit") void handleFile(f, null);
-            else chooseUpload(f, false);
-          }
-          e.target.value = "";
-        }} />
 
       {step > 0 && (
         <BottomBar>
@@ -636,56 +608,207 @@ function BottomBar({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** A background that continues a contained photo's own edges, so it does not sit in the slot as a box (garments are
+ *  shot on a plain floor, bed or wall). The photo meets the slot on two sides: top and bottom when it is wider than
+ *  the slot, left and right when it is narrower; the fill is a gradient between those two edges. null until read. */
+const SLOT_ASPECT = 4 / 5;
+
+function useEdgeFill(src: string | null): string | null {
+  const [fill, setFill] = useState<{ src: string; css: string } | null>(null);
+  useEffect(() => {
+    if (!src) return;
+    let live = true;
+    const img = new window.Image();
+    img.onload = () => {
+      const n = 32;
+      const c = document.createElement("canvas");
+      c.width = c.height = n;
+      const ctx = c.getContext("2d", { willReadFrequently: true });
+      if (!ctx || !live || !img.naturalWidth) return;
+      ctx.drawImage(img, 0, 0, n, n);
+      const px = ctx.getImageData(0, 0, n, n).data;
+      const wide = img.naturalWidth / img.naturalHeight >= SLOT_ASPECT;
+      const avg = (first: boolean) => {
+        let r = 0, g = 0, b = 0, k = 0;
+        for (let t = n / 4; t < (3 * n) / 4; t++) { // the middle of the edge: corners are often vignetted
+          const at = wide ? (first ? 0 : n - 1) * n + t : t * n + (first ? 0 : n - 1);
+          r += px[at * 4]; g += px[at * 4 + 1]; b += px[at * 4 + 2]; k++;
+        }
+        return `rgb(${Math.round(r / k)} ${Math.round(g / k)} ${Math.round(b / k)})`;
+      };
+      setFill({ src, css: `linear-gradient(${wide ? "180deg" : "90deg"}, ${avg(true)}, ${avg(false)})` });
+    };
+    img.src = src;
+    return () => { live = false; };
+  }, [src]);
+  return fill && fill.src === src ? fill.css : null;
+}
+
+/** A browser URL for a chosen file, revoked when the file changes or the component goes away. */
+function useObjectUrl(file: File | null): string | null {
+  const url = useMemo(() => (file ? URL.createObjectURL(file) : null), [file]);
+  useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
+  return url;
+}
+
 /* ------------------------------------------------------------------ steps */
 
-function UploadStep({ category, setCategory, dragging, setDragging, onPick, onFile, error }: {
-  category: ApparelCategory; setCategory: (c: ApparelCategory) => void; dragging: boolean; setDragging: (d: boolean) => void;
-  onPick: () => void; onFile: (f: File) => void; error: string | null;
+type Side = "front" | "back";
+
+function UploadStep({ category, setCategory, photos, frontUrl, backUrl, onPlace, onRemove, onSwap, onContinue, error }: {
+  category: ApparelCategory | null; setCategory: (c: ApparelCategory) => void;
+  photos: UploadPhotos<File>; frontUrl: string | null; backUrl: string | null;
+  onPlace: (side: Side, files: File[]) => void; onRemove: (side: Side) => void; onSwap: () => void;
+  onContinue: () => void; error: string | null;
 }) {
+  const both = !!photos.front && !!photos.back;
+  const status = !category
+    ? "Choose what it is to start."
+    : !photos.front
+      ? "Add a photo of the front."
+      : both
+        ? "Front and back added. Swap them if they're the wrong way round."
+        : "Front added. Add the back for shots from behind, or continue.";
   return (
     <>
       <Heading title="Upload your garment" text="Snap it lying on the floor, on a bed or on a hanger. We'll put it on a model in the next steps." />
-      <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_300px] lg:gap-14">
+      <div className="grid gap-12 lg:grid-cols-[minmax(0,640px)_minmax(0,280px)] lg:justify-between">
         <div>
           <p className="mb-3 text-[13px] font-semibold text-[#6B6B6B]">What is it?</p>
-          <Segmented label="Garment type" options={CATEGORIES.map((c) => ({ id: c, label: c }))} value={category} onChange={setCategory} />
-          <button
-            type="button"
-            onClick={onPick}
-            onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={(e) => { e.preventDefault(); setDragging(false); const f = e.dataTransfer.files[0]; if (f) onFile(f); }}
-            className={cx(
-              "mt-5 flex aspect-[4/3] w-full flex-col items-center justify-center gap-4 rounded-[28px] px-6 text-center transition-colors sm:aspect-[16/9]",
-              dragging ? "bg-[#ECECE8]" : "bg-[#F5F5F3] hover:bg-[#F0F0ED]",
+          <div role="group" aria-label="Garment type" className="flex flex-wrap gap-2">
+            {CATEGORIES.map((c) => (
+              <button key={c} type="button" aria-pressed={c === category} onClick={() => setCategory(c)}
+                className={cx(
+                  "min-h-[40px] rounded-full px-[18px] text-[14px] font-medium transition-colors",
+                  c === category ? "bg-[#0A0A0A] text-white" : "bg-[#F3F3F1] text-[#3A3A3A] hover:bg-[#EAEAE6] hover:text-[#0A0A0A]",
+                )}>
+                {c}
+              </button>
+            ))}
+          </div>
+
+          <p className="mb-3 mt-9 text-[13px] font-semibold text-[#6B6B6B]">Photos</p>
+          <div className="relative grid grid-cols-2 gap-3 sm:gap-4">
+            <UploadSlot side="front" src={frontUrl} disabled={!category} onFiles={(f) => onPlace("front", f)} onRemove={() => onRemove("front")} />
+            <UploadSlot side="back" src={backUrl} disabled={!category || !photos.front} onFiles={(f) => onPlace("back", f)} onRemove={() => onRemove("back")} />
+            {both && (
+              <button type="button" onClick={onSwap} aria-label="Swap front and back" title="Swap front and back"
+                className="absolute left-1/2 top-[calc(50%+14px)] z-10 flex h-11 w-11 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white text-[#0A0A0A] shadow-[0_0_0_4px_#FFFFFF,0_6px_18px_rgba(10,10,10,0.12)] transition-transform hover:rotate-180 motion-reduce:transition-none">
+                <ArrowLeftRight size={17} aria-hidden />
+              </button>
             )}
-          >
-            <span className="flex h-16 w-16 items-center justify-center rounded-full bg-[#0A0A0A] text-white">
-              <ImagePlus size={26} aria-hidden />
-            </span>
-            <span>
-              <span className="block text-[18px] font-semibold">{dragging ? "Drop to upload" : "Drop a photo or browse"}</span>
-              <span className="mt-1 block text-[13px] text-[#8A8A86]">JPG, PNG or WebP · up to {MAX_UPLOAD_MB} MB</span>
-            </span>
-          </button>
-          {error && <div className="mt-4"><Problem text={error} /></div>}
+          </div>
+
+          {error && <div className="mt-5"><Problem text={error} /></div>}
+
+          <div className="mt-7 flex flex-col gap-4 border-t border-[#EDEDEA] pt-6 sm:flex-row sm:items-center sm:justify-between">
+            <p role="status" className="flex items-start gap-2.5 text-[14px] leading-snug text-[#4A4A4A]">
+              {photos.front && category ? (
+                <span aria-hidden className="mt-px flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-[#0A0A0A] text-white">
+                  <Check size={11} strokeWidth={3} />
+                </span>
+              ) : (
+                <span aria-hidden className="mt-px h-[18px] w-[18px] shrink-0 rounded-full border-[1.5px] border-[#D6D6D2]" />
+              )}
+              {status}
+            </p>
+            <button type="button" className={cx(solidBtn, "shrink-0")} disabled={!canContinueUpload(category, photos)} onClick={onContinue}>
+              Continue <ArrowRight size={16} aria-hidden />
+            </button>
+          </div>
         </div>
+
         <aside>
-          <p className="mb-3 text-[13px] font-semibold text-[#6B6B6B]">Photos that work well</p>
-          <ul className="grid grid-cols-3 gap-3 lg:grid-cols-1">
+          <p className="mb-4 text-[13px] font-semibold text-[#6B6B6B]">Photos that work well</p>
+          <ul className="grid grid-cols-3 gap-3 lg:grid-cols-1 lg:gap-4">
             {UPLOAD_EXAMPLES.map((ex) => (
               <li key={ex.label} className="flex flex-col gap-2 lg:flex-row lg:items-center lg:gap-4">
-                <span className="relative block aspect-square w-full overflow-hidden rounded-[16px] bg-[#F3F3F1] lg:w-20 lg:shrink-0">
+                <span className="relative block aspect-square w-full overflow-hidden rounded-[16px] bg-[#F3F3F1] lg:w-[72px] lg:shrink-0">
                   <Image src={ex.image} alt="" fill sizes="120px" className="object-cover" />
                 </span>
                 <span className="text-[13px] font-medium text-[#3A3A3A]">{ex.label}</span>
               </li>
             ))}
           </ul>
-          <p className="mt-5 text-[13px] leading-relaxed text-[#8A8A86]">Lay it flat, show the whole piece and keep prints facing the camera.</p>
+          <div className="mt-6 space-y-2 text-[13px] leading-relaxed text-[#8A8A86]">
+            <p>Lay it flat, show the whole piece and keep prints facing the camera.</p>
+            <p>For the back, turn it over in the same spot and the same light.</p>
+          </div>
         </aside>
       </div>
     </>
+  );
+}
+
+/** One photo slot. Empty: a drop target that opens the file picker. Filled: the photo, with Replace and Remove. */
+function UploadSlot({ side, src, disabled, onFiles, onRemove }: {
+  side: Side; src: string | null; disabled: boolean; onFiles: (files: File[]) => void; onRemove: () => void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const [over, setOver] = useState(false);
+  const edge = useEdgeFill(src);
+  const name = side === "front" ? "Front" : "Back";
+  const hint = disabled
+    ? side === "back" && src === null ? "Add the front first" : "Choose the type first"
+    : side === "front" ? "Drop a photo or browse" : "For shots from behind";
+  const drop = {
+    onDragOver: (e: React.DragEvent) => { e.preventDefault(); if (!disabled) setOver(true); },
+    onDragLeave: () => setOver(false),
+    onDrop: (e: React.DragEvent) => { e.preventDefault(); setOver(false); if (!disabled) onFiles(Array.from(e.dataTransfer.files)); },
+  };
+  return (
+    <div className="flex min-w-0 flex-col gap-2.5">
+      <div className="flex items-baseline justify-between px-1">
+        <span className="text-[14px] font-semibold text-[#0A0A0A]">{name}</span>
+        <span className="text-[12px] text-[#8A8A86]">{side === "front" ? "Required" : "Optional"}</span>
+      </div>
+      <div
+        {...drop}
+        className={cx(
+          "relative aspect-[4/5] overflow-hidden rounded-[22px] transition-[background-color,box-shadow] duration-200",
+          over ? "bg-[#ECECE8] shadow-[inset_0_0_0_2px_#0A0A0A]" : src ? "bg-[#F3F3F1]" : "bg-[#F7F7F5]",
+        )}
+        style={src && edge && !over ? { backgroundImage: edge } : undefined}
+      >
+        {src ? (
+          <>
+            <Image src={src} alt={`${name} of your garment`} fill unoptimized sizes="(max-width: 1024px) 45vw, 320px"
+              className="object-contain" />
+            <div className="absolute inset-x-3 bottom-3 flex items-center justify-between gap-2">
+              <button type="button" onClick={() => input.current?.click()}
+                className="inline-flex min-h-[36px] items-center rounded-full bg-white/95 px-4 text-[13px] font-semibold text-[#0A0A0A] shadow-[0_1px_3px_rgba(10,10,10,0.12)] backdrop-blur hover:bg-white">
+                Replace
+              </button>
+              <button type="button" onClick={onRemove} aria-label={`Remove the ${side} photo`}
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-white/95 text-[#0A0A0A] shadow-[0_1px_3px_rgba(10,10,10,0.12)] backdrop-blur hover:bg-white">
+                <X size={15} aria-hidden />
+              </button>
+            </div>
+          </>
+        ) : (
+          <button type="button" disabled={disabled} onClick={() => input.current?.click()}
+            aria-label={`Add the ${side} photo${side === "back" ? " (optional)" : ""}`}
+            className="group absolute inset-0 flex flex-col items-center justify-center gap-3.5 px-4 text-center disabled:cursor-not-allowed">
+            <span className={cx(
+              "flex h-12 w-12 items-center justify-center rounded-full transition-transform duration-200",
+              disabled ? "bg-[#E6E6E2] text-[#A8A8A4]"
+                : side === "front" ? "bg-[#0A0A0A] text-white group-hover:scale-105"
+                  : "bg-white text-[#0A0A0A] shadow-[0_1px_3px_rgba(10,10,10,0.12)] group-hover:scale-105",
+            )}>
+              <Plus size={20} aria-hidden />
+            </span>
+            <span>
+              <span className={cx("block text-[15px] font-semibold", disabled ? "text-[#A8A8A4]" : "text-[#0A0A0A]")}>
+                {over ? "Drop to add" : `Add the ${side}`}
+              </span>
+              <span className="mt-1 block text-[12px] text-[#8A8A86]">{hint}</span>
+            </span>
+          </button>
+        )}
+        <input ref={input} type="file" accept={ACCEPTED_TYPES.join(",")} multiple={side === "front"} className="hidden" tabIndex={-1}
+          onChange={(e) => { onFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
+      </div>
+    </div>
   );
 }
 

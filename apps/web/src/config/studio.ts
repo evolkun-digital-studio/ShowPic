@@ -14,14 +14,50 @@ export const CREDITS_PER_SHOT = 1;
 export const MAX_UPLOAD_MB = Number(process.env.NEXT_PUBLIC_MAX_UPLOAD_MB || 20);
 export const ACCEPTED_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
-/** Front-only is the fast path. File collection is deferred only when the user asks to include a back photo. */
-export const frontUploadAction = (includeBackPhoto: boolean): "submit" | "collect" =>
-  includeBackPhoto ? "collect" : "submit";
+/** The upload step's photos. Nothing is uploaded until the user presses Continue, so a back photo can be added
+ *  after the front without the flow jumping ahead. */
+export type UploadPhotos<F> = { front: F | null; back: F | null };
+
+/** A photo put in one slot (added or replaced). A back with no front becomes the front: never a back alone. */
+export function placeUploadPhoto<F>(photos: UploadPhotos<F>, side: "front" | "back", file: F): UploadPhotos<F> {
+  if (side === "back" && photos.front === null) return { front: file, back: null };
+  return { ...photos, [side]: file };
+}
+
+/** Several photos dropped on one slot: the first goes there, the next fills the back. Extra photos are ignored. */
+export function placeUploadPhotos<F>(photos: UploadPhotos<F>, side: "front" | "back", files: F[]): UploadPhotos<F> {
+  let next = files[0] === undefined ? photos : placeUploadPhoto(photos, side, files[0]);
+  if (files[1] !== undefined) next = placeUploadPhoto(next, side === "front" ? "back" : "front", files[1]);
+  return next;
+}
+
+/** Front and back exchanged (the user put them in the other order). Needs both. */
+export function swapUploadPhotos<F>(photos: UploadPhotos<F>): UploadPhotos<F> {
+  return photos.front !== null && photos.back !== null ? { front: photos.back, back: photos.front } : photos;
+}
+
+/** One photo removed; removing the front promotes the back, so there is never a back without a front. */
+export function removeUploadPhoto<F>(photos: UploadPhotos<F>, side: "front" | "back"): UploadPhotos<F> {
+  return side === "back" ? { ...photos, back: null } : { front: photos.back, back: null };
+}
+
+export const canContinueUpload = (category: ApparelCategory | null, photos: UploadPhotos<unknown>): boolean =>
+  category !== null && photos.front !== null;
 
 /** Maps UI categories to the back end's garment categories. */
 export const BACKEND_CATEGORY: Record<ApparelCategory, string> = {
   Dress: "dress", Top: "top", Bottom: "trousers", Set: "other", Outerwear: "jacket",
 };
+
+export const CATEGORY_REQUIRED = "Choose what kind of garment this is before uploading.";
+
+/** The back end's category for the user's choice. There is no default: a garment sent as the wrong type is
+ *  dressed as that type (audit 2026-12-28: jeans uploaded as the old "Top" default came back as a jacket), so a
+ *  missing choice is refused here, before any file is uploaded. */
+export function toBackendCategory(category: ApparelCategory | null | undefined): string {
+  if (!category || !(category in BACKEND_CATEGORY)) throw new Error(CATEGORY_REQUIRED);
+  return BACKEND_CATEGORY[category];
+}
 
 export const TOOLS: { id: ToolId; label: string; icon: LucideIcon }[] = [
   { id: "try-on", label: "AI model try-on", icon: User },
