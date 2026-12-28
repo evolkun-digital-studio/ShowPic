@@ -44,6 +44,8 @@ export const LIBRARY_PHOTOS: LibraryPhoto[] = [
   { id: "cafe-doorway", label: "Cafe doorway", group: "street", preset: "street-lifestyle", styleId: "cafe_doorway", credits: 2, image: pickerTile("scene-cafe-doorway") },
   { id: "lift-mirror", label: "Lift mirror", group: "indoor", preset: "urban-night", styleId: "lift_mirror", credits: 2, image: pickerTile("scene-lift-mirror") },
   { id: "lift-mirror-full", label: "Lift mirror, full length", group: "indoor", preset: "urban-night", styleId: "lift_mirror_full", credits: 2, image: pickerTile("scene-lift-mirror-full") },
+  { id: "green-seamless", label: "Green seamless studio", group: "studio", preset: "studio-grey", styleId: "green_seamless", credits: 1, image: pickerTile("scene-green-seamless") },
+  { id: "white-studio", label: "White studio", group: "studio", preset: "studio-white", styleId: "white_studio", credits: 1, image: pickerTile("scene-white-studio") },
 ];
 
 /** What the guided flow offers. The server still accepts up to settings.max_images_per_shoot, so older

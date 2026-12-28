@@ -12,6 +12,7 @@ import threading
 import numpy as np
 from PIL import Image, ImageOps
 
+from app.ai import colour
 from app.core.config import settings
 
 log = logging.getLogger("imaging")
@@ -23,17 +24,20 @@ AB_CENTRE_MAX = 56.0  # bin centres at -56, -40, ..., 56; colours beyond are cli
 
 
 def load(data: bytes) -> Image.Image:
+    """Decoded, upright and in sRGB: an embedded ICC profile (Display P3, Adobe RGB, CMYK...) is applied, not
+    dropped (app.ai.colour)."""
     img = Image.open(io.BytesIO(data))
     img = ImageOps.exif_transpose(img)
-    return img.convert("RGB")
+    return colour.to_srgb(img).convert("RGB")
 
 
 def reencode(data: bytes) -> tuple[bytes, Image.Image]:
-    """Re-encode every upload (strips metadata and anything hiding in the file) and cap its size."""
+    """Re-encode every upload (strips metadata and anything hiding in the file) and cap its size. The pixels are
+    converted to sRGB first and the PNG is tagged sRGB, so colour survives the metadata strip."""
     img = load(data)
-    img.thumbnail((MAX_SIDE, MAX_SIDE))
+    img.thumbnail((MAX_SIDE, MAX_SIDE), Image.Resampling.LANCZOS)
     buf = io.BytesIO()
-    img.save(buf, format="PNG", optimize=True)
+    img.save(buf, format="PNG", optimize=True, icc_profile=colour.srgb_icc())
     return buf.getvalue(), img
 
 
@@ -44,23 +48,27 @@ def provider_image(data: bytes, max_side: int, fmt: str = "png") -> tuple[bytes,
     """An input image as sent to the image provider: at most max_side px on its long side, encoded as fmt.
     A PNG already within max_side is returned unchanged (byte-identical to what was sent before)."""
     img = Image.open(io.BytesIO(data))
-    if fmt == "png" and img.format == "PNG" and max(img.size) <= max_side:
+    icc = img.info.get("icc_profile")
+    tagged_srgb = not icc or icc == colour.srgb_icc()
+    if fmt == "png" and img.format == "PNG" and max(img.size) <= max_side and tagged_srgb:
         return data, PROVIDER_MIME["png"]
     img = load(data)
     img.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
     buf = io.BytesIO()
+    icc = colour.srgb_icc()
     if fmt == "jpeg":
-        img.save(buf, format="JPEG", quality=85, optimize=True)
+        img.save(buf, format="JPEG", quality=85, optimize=True, icc_profile=icc)
     elif fmt == "webp":
-        img.save(buf, format="WEBP", quality=85, method=4)
+        img.save(buf, format="WEBP", quality=85, method=4, icc_profile=icc)
     else:
-        img.save(buf, format="PNG")
+        img.save(buf, format="PNG", icc_profile=icc)
     return buf.getvalue(), PROVIDER_MIME[fmt]
 
 
 def to_png(img: Image.Image) -> bytes:
+    """img (already sRGB: decoded through load()) as a PNG tagged sRGB."""
     buf = io.BytesIO()
-    img.save(buf, format="PNG")
+    img.save(buf, format="PNG", icc_profile=colour.srgb_icc())
     return buf.getvalue()
 
 
