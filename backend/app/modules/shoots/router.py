@@ -334,7 +334,7 @@ async def reference_compatibility(
         raise not_found("Apparel")
     out = []
     for entry in style_library.load_library():
-        d = preflight.decide(apparel.category, apparel.Apparel_json, entry)
+        d = preflight.decide(apparel.category, apparel.Apparel_json, entry, len(apparel.source_keys))
         out.append(ReferenceCompatibility(style_id=entry["id"], name=display_name(entry), compatible=d.compatible,
                                           reason=d.reason, message=d.message))  # fmt: skip
     return out
@@ -367,7 +367,8 @@ async def create_shoot(
         if body.style_id not in {e["id"] for e in style_library.load_library()}:
             raise AppError("incompatible_reference", "This library photo is not available", 422,
                            {"reason": "unknown_reference"})
-        decision = preflight.decide(apparel.category, apparel.Apparel_json, style_library.get_entry(body.style_id))
+        decision = preflight.decide(apparel.category, apparel.Apparel_json, style_library.get_entry(body.style_id),
+                                    len(apparel.source_keys))  # fmt: skip
         if not decision.compatible:
             raise AppError(
                 "incompatible_reference", decision.message, 422,

@@ -145,6 +145,28 @@ def emit(shoot_id, **event) -> None:
 
 
 # ---------------------------------------------------------------- Apparel analysis
+class BackPhotoRejected(Exception):
+    """The back photo cannot be used; the message is the input_quality issue."""
+
+
+def back_view_fields(source_key: str) -> dict:
+    """Clean and moderate a garment's back photo, store the clean copy, and return the garment_json fields that
+    unlock back-view references. Shared by the analysis and app.scripts.backfill_back_views."""
+    raw = storage.get_bytes(source_key)
+    try:
+        back_png, _ = imaging.reencode(raw)
+    except Exception as exc:  # not a decodable image
+        raise BackPhotoRejected("unreadable_image") from exc
+    if not settings.use_mock_ai:
+        from app.ai.providers.openai_provider import moderate_image
+
+        if moderate_image(back_png)["flagged"]:
+            raise BackPhotoRejected("moderation")
+    back_key = source_key.rsplit(".", 1)[0] + "-clean.png"
+    storage.put_bytes(back_key, back_png)
+    return {"view": "back", "back_source_key": back_key}
+
+
 def analyse_Apparel(Apparel_id: uuid.UUID) -> None:
     with sync_session() as db:
         g = db.get(Apparel, Apparel_id)
@@ -178,16 +200,10 @@ def analyse_Apparel(Apparel_id: uuid.UUID) -> None:
         }
         if len(g.source_keys) > 1:
             try:
-                back_png, _ = imaging.reencode(storage.get_bytes(g.source_keys[1]))
-            except Exception:
-                g.status, g.input_quality = "rejected", {"ok": False, "issues": ["unreadable_image"]}
+                g.Apparel_json = {**g.Apparel_json, **back_view_fields(g.source_keys[1])}
+            except BackPhotoRejected as exc:
+                g.status, g.input_quality = "rejected", {"ok": False, "issues": [str(exc)]}
                 return
-            if not settings.use_mock_ai and moderate_image(back_png)["flagged"]:
-                g.status, g.input_quality = "rejected", {"ok": False, "issues": ["moderation"]}
-                return
-            back_key = g.source_keys[1].rsplit(".", 1)[0] + "-clean.png"
-            storage.put_bytes(back_key, back_png)
-            g.Apparel_json = {**g.Apparel_json, "view": "back", "back_source_key": back_key}
         g.signature = imaging.signature(img)
         # Only hard issues reject; warnings are stored in input_quality and shown to the user
         g.status = "rejected" if quality["issues"] else "ready"

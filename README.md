@@ -54,8 +54,9 @@ Model names, size and quality are set in `.env`; verify prices in `backend/app/a
 
 ### Optional: run the frontend locally with hot reload
 
-The `api`/`worker`/`beat` containers already mount `backend/app`, so **backend** code changes reload
-automatically (uvicorn `--reload`). To iterate on the **frontend** with Next.js hot reload instead of
+The `api` and `worker` containers mount `backend/app` and reload **backend** code changes automatically (uvicorn
+`--reload`; `app.scripts.dev_worker` for Celery, set in `docker-compose.override.yml`). `beat` does not mount the
+code: after changing the schedule, run `docker compose up -d --build beat`. To iterate on the **frontend** with Next.js hot reload instead of
 rebuilding the `web` image, run it on your host against the dockerized backend:
 
 ```bash
