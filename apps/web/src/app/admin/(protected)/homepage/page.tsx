@@ -2,7 +2,8 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { API_URL, tokenStore } from "@/lib/api";
+import { API_URL } from "@/lib/api";
+import { adminFetch } from "@/lib/admin-client";
 import { SITE_IMAGES, type SiteImageId } from "@/config/site-images";
 import { getSiteImages, siteImageUrl } from "@/lib/studio-api";
 
@@ -11,8 +12,6 @@ const heroSlots = [
   ["model", "AI model"],
   ["result", "Final on-model photo"],
 ] as const;
-
-const auth = () => ({ Authorization: `Bearer ${tokenStore.get() ?? ""}` });
 
 async function errorMessage(response: Response, fallback: string) {
   const result = await response.json().catch(() => null);
@@ -38,7 +37,7 @@ export default function HomepageAdmin() {
   const [version, setVersion] = useState(0);
 
   useEffect(() => {
-    fetch(`${API_URL}/v1/admin/homepage/hero`, { headers: auth() })
+    adminFetch("/homepage/hero")
       .then(async (response) => {
         if (!response.ok) throw new Error(response.status === 403 ? "Your account is not configured as a site administrator." : "Could not load homepage images.");
         setHero(await response.json());
@@ -55,7 +54,7 @@ export default function HomepageAdmin() {
   const uploadHero = (slot: string, file: File) => run(`hero-${slot}`, async () => {
     const body = new FormData();
     body.append("file", file);
-    const response = await fetch(`${API_URL}/v1/admin/homepage/hero/${slot}`, { method: "PUT", headers: auth(), body });
+    const response = await adminFetch(`/homepage/hero/${slot}`, { method: "PUT", body });
     if (!response.ok) throw new Error(await errorMessage(response, "Upload failed. Please try again."));
     setHero((previous) => ({ ...previous, [slot]: true }));
     setVersion(Date.now());
@@ -69,13 +68,13 @@ export default function HomepageAdmin() {
   const uploadStudio = (slot: SiteImageId, file: File) => run(slot, async () => {
     const body = new FormData();
     body.append("file", file);
-    const response = await fetch(`${API_URL}/v1/admin/homepage/images/${slot}`, { method: "PUT", headers: auth(), body });
+    const response = await adminFetch(`/homepage/images/${slot}`, { method: "PUT", body });
     if (!response.ok) throw new Error(await errorMessage(response, "Upload failed. Please try again."));
     await refreshStudio();
   });
 
   const resetStudio = (slot: SiteImageId) => run(slot, async () => {
-    const response = await fetch(`${API_URL}/v1/admin/homepage/images/${slot}`, { method: "DELETE", headers: auth() });
+    const response = await adminFetch(`/homepage/images/${slot}`, { method: "DELETE" });
     if (!response.ok) throw new Error(await errorMessage(response, "Could not reset the image."));
     await refreshStudio();
   });

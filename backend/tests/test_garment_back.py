@@ -71,15 +71,14 @@ async def test_created_reference_reaches_the_locked_provider(client, provider_sp
     from tests.test_reference_locked import _apparel
     h = await signup(client, f"runtime-lock-{uuid.uuid4().hex[:8]}@example.com")
     g = await _apparel(client, h, "shirt")
-    me = (await client.get("/v1/auth/me", headers=h)).json()
-    monkeypatch.setattr(settings, "site_admin_user_ids", me["user_id"])
+    from tests.conftest import admin_from_user
+    admin_h = await admin_from_user(client, h)
     entry = copy.deepcopy(style_library._data()["entries"][0])
     entry["id"], entry["tags"] = f"new_reference_{uuid.uuid4().hex[:8]}", ["front", "studio"]
     photo = Apparel_photo(colour=(100, 150, 30))
-    r = await client.post("/v1/admin/style-library", headers=h,
+    r = await client.post("/v1/admin/style-library", headers=admin_h,
                           data={"metadata": json.dumps(entry)}, files={"file": ("reference.jpg", photo, "image/jpeg")})
     assert r.status_code == 201, r.text
-    monkeypatch.setattr(settings, "site_admin_user_ids", "")
     response = await _locked_shoot(client, h, g, entry["id"])
     assert response.status_code == 201 and provider_spy, response.text
     assert provider_spy[0].base_png
@@ -88,8 +87,7 @@ async def test_created_reference_reaches_the_locked_provider(client, provider_sp
         meta = out.generation_meta
     assert meta["style_reference"] == entry["id"]
     assert meta["locked"]["master_sha256"] == hashlib.sha256(style_library.library_png(entry["id"])).hexdigest()
-    monkeypatch.setattr(settings, "site_admin_user_ids", me["user_id"])
-    retired = await client.delete(f"/v1/admin/style-library/{entry['id']}", headers=h)
+    retired = await client.delete(f"/v1/admin/style-library/{entry['id']}", headers=admin_h)
     assert retired.status_code == 200
 
 

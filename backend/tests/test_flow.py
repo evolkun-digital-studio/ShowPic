@@ -71,7 +71,7 @@ async def test_full_shoot_flow(client):
     credits = (await client.get("/v1/credits", headers=h)).json()
     assert credits["balance"] == 19  # charged exactly one kept image
 
-    metrics = (await client.get("/v1/admin/metrics", headers=h)).json()
+    metrics = (await client.get("/v1/workspace/metrics", headers=h)).json()
     assert metrics["images_kept"] == 1 and metrics["redo_reasons"] == {"colour": 1}
 
 

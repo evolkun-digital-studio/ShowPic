@@ -9,7 +9,7 @@ from app.ai.providers.base import PermanentProviderError, ProviderError
 from app.core import storage
 from app.core.cleaner import CleanerError
 from app.core.config import settings
-from app.db.models import Apparel, Output, Shoot
+from app.db.models import Apparel, BlogPost, Output, Shoot
 from app.db.session import sync_session
 from app.modules.credits import output_credits
 from app.modules.shoots import cleaning
@@ -18,6 +18,23 @@ from app.workers.celery_app import app
 
 log = logging.getLogger("tasks")
 MAX_RETRIES = 3
+
+
+@app.task(name="maintenance.publish_due_blogs")
+def publish_due_blogs():
+    """Publish due CMS articles atomically; Celery beat checks once a minute."""
+    now = datetime.now(UTC)
+    with sync_session() as db:
+        posts = db.scalars(
+            select(BlogPost)
+            .where(BlogPost.scheduled_at <= now, BlogPost.deleted_at.is_(None), BlogPost.status != "published")
+            .with_for_update(skip_locked=True)
+        ).all()
+        for post in posts:
+            post.status = "published"
+            post.published_at = post.scheduled_at or now
+            post.scheduled_at = None
+        return len(posts)
 
 
 @app.task(name="Apparels.analyse", bind=True, max_retries=MAX_RETRIES)

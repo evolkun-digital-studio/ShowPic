@@ -43,9 +43,34 @@ frontend and backend share one origin. Ports 8000/9000/9001/5433/6380 are publis
 Sign up, upload a Apparel photo, confirm its details, start a shoot, then keep or redo images.
 New accounts get 20 credits; the Credits page has an "Add 50 test credits" button in development.
 
-### Homepage hero images
+### Admin CMS: homepage images and blog
 
-Sign in and find your user ID in the authenticated `GET /api/v1/auth/me` response (or the `/v1/auth/me` API endpoint). Add it to `SITE_ADMIN_USER_IDS` in `.env` (comma-separated for multiple administrators) and restart the API. Visit `/admin/homepage` while signed in to upload or replace the apparel, AI model and final result photos. Only the configured account IDs can make changes; workspace admin roles do not grant site-wide access. JPEG, PNG and WebP images are supported, up to `MAX_UPLOAD_BYTES` (20 MB by default). Until you upload an image, the bundled example remains visible.
+Apply migrations through the latest version (currently `0020`) and start the updated services:
+
+```powershell
+docker compose build migrate api web
+docker compose run --rm --no-deps migrate alembic upgrade head
+docker compose up -d --no-deps api web
+```
+
+Then create a site administrator with the one-time script. In PowerShell, run:
+
+```powershell
+$env:ADMIN_EMAIL = Read-Host "Admin email"
+$secret = Read-Host "Admin password" -AsSecureString
+$pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secret)
+try {
+  $env:ADMIN_PASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer)
+  docker compose exec -T -e ADMIN_EMAIL -e ADMIN_PASSWORD api python -m app.scripts.create_admin
+} finally {
+  [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer)
+  Remove-Item Env:ADMIN_EMAIL,Env:ADMIN_PASSWORD
+}
+```
+
+The password must contain 12–72 UTF-8 bytes. The script hashes it with bcrypt, creates a site admin without a customer workspace, and does nothing if that admin email already exists. To promote an existing website account, also set `ADMIN_PROMOTE_EXISTING=1`; promotion succeeds only when `ADMIN_PASSWORD` matches that account's current password. If the owner explicitly wants to replace that existing password, set `ADMIN_RESET_EXISTING_PASSWORD=1` as well; this also changes their normal website password. Set these variables in the shell only for this command; no public admin registration exists.
+
+Open `http://localhost:3000/admin` or `/admin/login` to sign in. The admin session uses its own HTTP-only cookie and does not affect website login. `/admin/homepage` manages the apparel, AI model and result photos. `/admin/blog` provides the article table and focused editor, with search, status filters, sorting, pagination, duplicate, preview, rich text, publishing, unpublishing, recoverable deletion, categories, tags, cover image URLs, and SEO metadata (`/admin/blogs` redirects to the same CMS). Published articles appear at `/blog`, with individual posts at `/blog/{slug}`. JPEG, PNG and WebP homepage uploads are supported up to `MAX_UPLOAD_BYTES` (20 MB by default); an unconfigured slot shows its bundled example. Existing `SITE_ADMIN_USER_IDS` entries can still use the dedicated admin login during migration to database roles.
 
 Images are stored in the configured S3-compatible bucket under `site/homepage/hero/` and served by the API, so the bucket need not be public. Configure the backend S3 endpoint, bucket and credentials for Cloudflare R2 in production. The local Compose file overrides the endpoints to use MinIO; use production deployment settings without those overrides for R2. No storage credentials are exposed to the browser.
 
@@ -194,8 +219,8 @@ maintenance queue):
 docker compose exec worker celery -A app.workers.celery_app call maintenance.build_previews --kwargs '{"force": true}'
 ```
 
-**Tracing a leak**: `POST /v1/admin/trace-image` (owner/admin, multipart `file`) returns the output, workspace, shoot
-and creation time behind a capture. Owners search their own workspace; site admins (`SITE_ADMIN_USER_IDS`) search all.
+**Tracing a leak**: `POST /v1/workspace/trace-image` (owner/admin, multipart `file`) returns the output, workspace, shoot
+and creation time behind a capture. Owners search their own workspace; legacy site admins listed in `SITE_ADMIN_USER_IDS` search all.
 Crop the capture to the image first. Screenshots at any zoom, JPEG re-saves and moderate downscaling are traced;
 heavy cropping, rotation, strong resizing, filters or heavy compression can destroy the mark, so "not found" proves
 nothing.
@@ -209,7 +234,7 @@ detection). The web cannot intercept hardware-button screenshots; there we rely 
 docker compose logs -f worker                     # watch the pipeline
 docker compose exec db psql -U studio studio      # SQL shell
 docker compose run --rm migrate alembic revision --autogenerate -m "add x"   # new migration
-curl -H "Authorization: Bearer $TOKEN" localhost:8000/v1/admin/metrics       # cost per kept image, keep rate, redo reasons
+curl -H "Authorization: Bearer $TOKEN" localhost:8000/v1/workspace/metrics   # cost per kept image, keep rate, redo reasons
 ```
 
 ## Not built yet (next steps from the design doc)
@@ -241,7 +266,7 @@ For public R2 assets, set `NEXT_PUBLIC_ASSET_BASE_URL` to the public asset domai
 
 ### Style reference administration
 
-Site administrators (`SITE_ADMIN_USER_IDS`) can manage references at `/admin/style-library`, linked from Settings.
+Site administrators can manage references at `/admin/style-library` after signing in at `/admin/login`.
 The API supports `GET /v1/admin/style-library` and `/schema`, multipart `POST` with `metadata` (a JSON entry)
 and `file`, JSON `PUT /{id}` for metadata, multipart `PUT /{id}/image` for replacement, and `DELETE /{id}` to retire.
 The form obtains its closed vocabularies and subject fields from the backend schema endpoint; `validate_entry()`

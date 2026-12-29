@@ -11,7 +11,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
-from app.core.security import CurrentUser, require_role
+from app.core.security import CurrentAdmin, CurrentUser, current_admin, require_role
 from app.core.security import current_user
 from app.core.config import settings
 from app.core.errors import AppError
@@ -21,6 +21,7 @@ from app.db.models import Output, Shoot, Workspace
 from app.db.session import get_db
 
 router = APIRouter(prefix="/v1/admin", tags=["admin"])
+workspace_router = APIRouter(prefix="/v1/workspace", tags=["workspace"])
 public_router = APIRouter(prefix="/v1/homepage", tags=["homepage"])
 HERO_SLOTS = {"apparel", "model", "result"}
 # CMS image slots for the studio screens. Slot names are defined by the front end (src/config/site-images.ts);
@@ -62,9 +63,7 @@ def _is_site_admin(user: CurrentUser) -> bool:
     return str(user.user_id).lower() in allowed
 
 
-async def site_admin(user: CurrentUser = Depends(current_user)) -> CurrentUser:
-    if not _is_site_admin(user):
-        raise AppError("forbidden", "Site administrator access required", 403)
+async def site_admin(user: CurrentAdmin = Depends(current_admin)) -> CurrentAdmin:
     return user
 
 
@@ -119,7 +118,7 @@ async def reset_site_image(slot: str, user: CurrentUser = Depends(site_admin)):
     return {"ok": True}
 
 
-@router.get("/metrics")
+@workspace_router.get("/metrics")
 async def metrics(user: CurrentUser = Depends(require_role("owner", "admin")), db: AsyncSession = Depends(get_db)):
     row = (
         await db.execute(
@@ -159,7 +158,7 @@ async def metrics(user: CurrentUser = Depends(require_role("owner", "admin")), d
 
 
 # ---------------------------------------------------------------- leak tracing
-@router.post("/trace-image")
+@workspace_router.post("/trace-image")
 async def trace_image(
     file: UploadFile = File(...),
     user: CurrentUser = Depends(require_role("owner", "admin")),
@@ -168,7 +167,7 @@ async def trace_image(
     """Which preview did this image (e.g. a leaked screenshot) come from? Decodes the invisible forensic watermark of
     protected previews (app.ai.protection) and matches it against known outputs.
 
-    Scope: a workspace owner/admin searches their own workspace; site admins (SITE_ADMIN_USER_IDS) search all.
+    Scope: a workspace owner/admin searches their own workspace; legacy allowlisted users search all.
     Crop the capture to the image itself before uploading. Heavy cropping, rotation, strong resizing, filters or
     heavy recompression can destroy the mark, so "not found" never proves an image did not come from ShowPic."""
     from app.ai import protection

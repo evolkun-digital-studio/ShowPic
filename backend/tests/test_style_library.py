@@ -16,7 +16,7 @@ from PIL import Image
 from app.ai import prompts
 from app.ai import style_library as sl
 from app.core.config import settings
-from tests.conftest import signup
+from tests.conftest import signup, admin_headers as site_admin_headers
 
 # only the HTTP tests are async; marking the whole module would warn on every sync test
 async_test = pytest.mark.asyncio(loop_scope="session")
@@ -134,10 +134,7 @@ async def test_runtime_entry_lifecycle(client, monkeypatch):
 
 
 async def admin_headers(client, monkeypatch) -> dict:
-    headers = await signup(client, f"libadmin-{uuid.uuid4().hex[:8]}@example.com")
-    me = (await client.get("/v1/auth/me", headers=headers)).json()
-    monkeypatch.setattr(settings, "site_admin_user_ids", me["user_id"])
-    return headers
+    return await site_admin_headers(client)
 
 
 # ---------------------------------------------------------------- schema
@@ -290,7 +287,7 @@ async def test_a_customer_cannot_fetch_a_reference_photo(client, monkeypatch):
 @async_test
 async def test_a_site_admin_sees_the_whole_entry_and_the_photo(client, monkeypatch):
     headers = await admin_headers(client, monkeypatch)
-    r = await client.get("/v1/style-library", headers=headers)
+    r = await client.get("/v1/admin/style-library", headers=headers)
     assert r.status_code == 200, r.text
     first = r.json()[0]
     for key in PHOTOGRAPHY_ONLY_KEYS:

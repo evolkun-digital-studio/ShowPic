@@ -3,7 +3,7 @@
 POST /v1/admin/datasets  queue exports.build_dataset for {version, unit, since, until, flags}
 GET  /v1/admin/datasets  every export on disk with its counts, plus builds still queued or running
 
-Platform admin = a user listed in SITE_ADMIN_USER_IDS (the same gate as the public site content), never a workspace
+Platform admin = a user with the database site admin role (or a legacy SITE_ADMIN_USER_IDS entry), never a workspace
 owner: a dataset spans every opted-in workspace.
 """
 

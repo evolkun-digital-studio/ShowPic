@@ -4,21 +4,13 @@ import uuid
 
 import pytest
 
-from app.core.config import settings
-from tests.conftest import Apparel_photo, signup
+from tests.conftest import Apparel_photo, signup, admin_headers
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 
-async def admin_headers(client, monkeypatch) -> dict:
-    headers = await signup(client, f"admin-{uuid.uuid4().hex[:8]}@example.com")
-    me = (await client.get("/v1/auth/me", headers=headers)).json()
-    monkeypatch.setattr(settings, "site_admin_user_ids", me["user_id"])
-    return headers
-
-
-async def test_upload_list_serve_and_reset(client, monkeypatch):
-    headers = await admin_headers(client, monkeypatch)
+async def test_upload_list_serve_and_reset(client):
+    headers = await admin_headers(client)
     slot = f"test-{uuid.uuid4().hex[:8]}"
     data = Apparel_photo(size=(300, 400))
 
@@ -45,8 +37,8 @@ async def test_non_admin_cannot_upload(client):
     assert r.status_code == 403
 
 
-async def test_rejects_bad_slot_and_bad_file(client, monkeypatch):
-    headers = await admin_headers(client, monkeypatch)
+async def test_rejects_bad_slot_and_bad_file(client):
+    headers = await admin_headers(client)
     r = await client.put("/v1/admin/homepage/images/Bad..Slot", headers=headers, files={"file": ("a.jpg", Apparel_photo(), "image/jpeg")})
     assert r.status_code == 404
     r = await client.put("/v1/admin/homepage/images/home-canvas", headers=headers, files={"file": ("a.jpg", b"not an image", "image/jpeg")})

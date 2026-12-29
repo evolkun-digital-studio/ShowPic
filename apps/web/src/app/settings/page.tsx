@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { CreditCard, ImageUp, LogOut, User } from "lucide-react";
 import { ActionTile, Card, IconCircle, StudioShell, TwoTone, btnPrimary, cx } from "@/components/studio/StudioShell";
-import { API_URL, api, tokenStore, type MlConsent } from "@/lib/api";
+import { api, tokenStore, type MlConsent } from "@/lib/api";
 import { useLogout } from "@/lib/auth";
 
 export default function SettingsPage() {
@@ -14,7 +14,7 @@ export default function SettingsPage() {
     queryKey: ["site-admin", me.data?.user_id],
     enabled: !!me.data,
     retry: false,
-    queryFn: async () => (await fetch(`${API_URL}/v1/admin/homepage/hero`, { headers: { Authorization: `Bearer ${tokenStore.get() ?? ""}` } })).ok,
+    queryFn: async () => (await fetch("/internal/admin/session", { cache: "no-store" })).ok,
   });
 
   return (

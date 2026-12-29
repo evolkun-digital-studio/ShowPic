@@ -1,6 +1,5 @@
-import { API_URL, ApiError } from "./api";
-import { authFetch } from "./http";
-import { session } from "./session";
+import { ApiError } from "./api";
+import { adminFetch } from "./admin-client";
 
 export type Metadata = {
   id: string; file: string; framing: string; angle: string; setting: string; light: string;
@@ -13,7 +12,7 @@ export const metadataOnly = (entry: Metadata, schema: LibrarySchema): Metadata =
   Object.fromEntries(schema.keys.map((key) => [key, entry[key as keyof Metadata]])) as Metadata;
 
 export async function libraryRequest<T>(path = "", init?: RequestInit): Promise<T> {
-  const response = await authFetch(session, `${API_URL}/v1/admin/style-library${path}`, init);
+  const response = await adminFetch(`/style-library${path}`, init);
   if (!response.ok) {
     const body = await response.json();
     throw new ApiError(response.status, body.error?.code, body.error?.message ?? "Request failed", body.error?.details);
@@ -22,7 +21,8 @@ export async function libraryRequest<T>(path = "", init?: RequestInit): Promise<
 }
 
 export async function libraryPhoto(path: string): Promise<string> {
-  const response = await authFetch(session, `${API_URL}${path}`, { cache: "no-store" });
+  if (!path.startsWith("/v1/admin/style-library/")) throw new Error("Invalid reference photo path");
+  const response = await adminFetch(path.slice("/v1/admin".length), { cache: "no-store" });
   if (!response.ok) throw new Error("Could not load reference photo");
   return URL.createObjectURL(await response.blob());
 }

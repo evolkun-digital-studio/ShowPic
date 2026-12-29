@@ -12,6 +12,10 @@ from app.core.redis import async_redis
 from app.db.session import async_engine
 from app.modules.admin.router import public_router as homepage_router
 from app.modules.admin.router import router as admin_router
+from app.modules.admin.router import workspace_router as workspace_admin_router
+from app.modules.admin.auth import router as admin_auth_router
+from app.modules.admin.blogs import admin as admin_blogs_router
+from app.modules.admin.blogs import public as public_blogs_router
 from app.modules.auth.router import account_router
 from app.modules.auth.router import router as auth_router
 from app.modules.brand_models.router import router as brand_models_router
@@ -68,10 +72,14 @@ for r in (
     credits_router,
     files_router,
     admin_router,
+    admin_auth_router,
+    workspace_admin_router,
     datasets_router,
     homepage_router,
     style_library_router,
     style_library_admin_router,
+    admin_blogs_router,
+    public_blogs_router,
 ):
     app.include_router(r)
 

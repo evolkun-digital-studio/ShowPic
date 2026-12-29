@@ -246,7 +246,7 @@ async def test_trace_image_finds_the_output_behind_a_screenshot(client):
 
     def post(headers, data: bytes, content_type="image/jpeg"):
         files = {"file": ("leak.jpg", data, content_type)}
-        return client.post("/v1/admin/trace-image", headers=headers, files=files)
+        return client.post("/v1/workspace/trace-image", headers=headers, files=files)
 
     # A screenshot-like copy: re-saved as JPEG at the preview size
     r = await post(h, jpeg(preview, 85))

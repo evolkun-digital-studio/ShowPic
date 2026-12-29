@@ -1,6 +1,6 @@
 """The style library over HTTP, in two tiers.
 
-The reference photos are ShowPic's own editorial material. Site admins (SITE_ADMIN_USER_IDS) see and manage every
+The reference photos are ShowPic's own editorial material. Site admins see and manage every
 entry; customers see only its name, gender and a downscaled preview, with no photography data or file name.
 That is enforced by returning two different response models, so a field cannot leak by being forgotten in one of
 them, and by serving the bytes only from an admin-only endpoint. The files are never copied into apps/web/public
@@ -23,7 +23,7 @@ from app.core.errors import AppError
 from app.core.security import CurrentUser, current_user
 from app.db.models import StyleLibraryEntry
 from app.db.session import get_db
-from app.modules.admin.router import _is_site_admin, site_admin, validated_image
+from app.modules.admin.router import site_admin, validated_image
 
 router = APIRouter(prefix="/v1/style-library", tags=["style-library"])
 admin_router = APIRouter(prefix="/v1/admin/style-library", tags=["style-library"])
@@ -82,12 +82,10 @@ def _full(entry: dict) -> EntryFull:
     )
 
 
-@router.get("", response_model=list[EntryName] | list[EntryFull])
+@router.get("", response_model=list[EntryName])
 async def list_entries(user: CurrentUser = Depends(current_user)):
-    """Names only, unless the caller is a site admin."""
+    """Website sessions only receive picker metadata; full entries use the admin API."""
     entries = style_library.load_library()
-    if _is_site_admin(user):
-        return [_full(e) for e in entries]
     return [_name(e) for e in entries]
 
 
