@@ -18,7 +18,7 @@ runtime reads merge them with the seed without caching, in both API and worker p
 import io
 import json
 import re
-from functools import cache
+from functools import cache, lru_cache
 from pathlib import Path
 
 from app.ai import imaging
@@ -231,11 +231,18 @@ PREVIEW_MAX_SIDE = 640  # big enough for a picker tile on a retina screen, far t
 def preview_webp(entry: dict | str) -> bytes:
     """A small, metadata-free WebP of the entry's photo, for the signed-in customer's picker. Downscaled on
     purpose: what the picker serves can never stand in for the library original."""
-    return _preview_webp(entry if isinstance(entry, str) else entry["id"])
+    if isinstance(entry, str):
+        entry_id, entry = entry, get_entry(entry)
+        if entry is None:
+            raise KeyError(entry_id)
+    return _preview_webp(entry["id"], entry["file"])
 
 
-def _preview_webp(entry_id: str) -> bytes:
-    img = imaging.load(library_png(entry_id)).convert("RGB")
+@lru_cache(maxsize=256)
+def _preview_webp(entry_id: str, file: str) -> bytes:
+    """Cached per photo, not per entry: building one costs seconds of CPU and the picker asks for all of them at once.
+    Safe although admins edit entries at runtime, because replacing a photo always stores it under a new `file` key."""
+    img = imaging.load(original_photo({"id": entry_id, "file": file}))
     img.thumbnail((PREVIEW_MAX_SIDE, PREVIEW_MAX_SIDE), imaging.Image.Resampling.LANCZOS)
     buf = io.BytesIO()
     img.save(buf, "WEBP", quality=82, method=4)

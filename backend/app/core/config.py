@@ -55,6 +55,10 @@ class Settings(BaseSettings):
     # Note: identity_pose_unchanged then reports UNKNOWN by design - nothing measures a face that is meant to
     # differ - so an output needs QA_ALLOW_UNVERIFIED to be kept or downloaded until a mask bundle exists.
     locked_face_variation: bool = True
+    # The surroundings are rebuilt as a closely related place (same type, mood, light and viewpoint) instead of
+    # showing the library photo's exact location. Ignored for a photo with an approved mask bundle, whose
+    # compositor copies the original surroundings back. False = the background is kept as photographed.
+    locked_scene_variation: bool = True
 
     image_quality: str = "high"  # the "final" route (every preset today)
     image_quality_preview: str = "medium"  # the "preview" route (no preset routes there yet: image_model_preview)

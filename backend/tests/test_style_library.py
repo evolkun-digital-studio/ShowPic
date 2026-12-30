@@ -259,6 +259,39 @@ def test_the_preview_is_downscaled_and_smaller_than_the_original():
     assert len(preview) < (sl.IMAGES_DIR / entry["file"]).stat().st_size
 
 
+def test_a_preview_is_built_once_per_photo(monkeypatch):
+    entry = sl.load_library()[0]
+    sl._preview_webp.cache_clear()
+    reads = []
+    original = sl.original_photo
+    monkeypatch.setattr(sl, "original_photo", lambda e: reads.append(e["file"]) or original(e))
+    assert sl.preview_webp(entry) == sl.preview_webp(entry["id"])
+    assert reads == [entry["file"]]
+
+
+@async_test
+async def test_slow_previews_block_neither_the_server_nor_the_database_pool(client, monkeypatch):
+    """The picker loads every preview at once. That used to hold the event loop and the pooled connections until the
+    health check timed out, so `docker compose up` reported the api as unhealthy."""
+    import asyncio
+    import time
+
+    from app.db.session import async_engine
+
+    headers = await signup(client, f"cust-{uuid.uuid4().hex[:8]}@example.com")
+    entry_id = sl.load_library()[0]["id"]
+    monkeypatch.setattr(sl, "preview_webp", lambda entry: time.sleep(1.5) or b"webp")
+    previews = [asyncio.create_task(client.get(f"/v1/style-library/{entry_id}/preview", headers=headers))
+                for _ in range(4)]
+    await asyncio.sleep(0.8)  # all four are past the auth check, two are building
+    assert async_engine.pool.checkedout() == 0
+    start = time.perf_counter()
+    assert (await client.get("/healthz")).status_code == 200
+    assert time.perf_counter() - start < 1
+    assert not any(t.done() for t in previews)
+    assert [r.status_code for r in await asyncio.gather(*previews)] == [200] * 4
+
+
 @async_test
 async def test_a_preview_needs_a_session(client):
     entry_id = sl.load_library()[0]["id"]
