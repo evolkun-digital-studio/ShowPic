@@ -7,9 +7,11 @@ them, and by serving the bytes only from an admin-only endpoint. The files are n
 (backend/tests/test_style_library_private.py keeps them out).
 """
 
+import asyncio
 import json
 import mimetypes
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import APIRouter, Body, Depends, File, Form, UploadFile
 from fastapi.responses import Response
@@ -27,6 +29,10 @@ from app.modules.admin.router import site_admin, validated_image
 
 router = APIRouter(prefix="/v1/style-library", tags=["style-library"])
 admin_router = APIRouter(prefix="/v1/admin/style-library", tags=["style-library"])
+
+# The picker requests every preview at once. Two threads of their own bound the memory (full-size decodes) and the
+# sync DB connections that burst can take, and leave the event loop and the shared threadpool free for other requests.
+_preview_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="style-preview")
 
 
 def display_name(entry: dict) -> str:
@@ -90,14 +96,20 @@ async def list_entries(user: CurrentUser = Depends(current_user)):
 
 
 @router.get("/{entry_id}/preview")
-async def entry_preview(entry_id: str, user: CurrentUser = Depends(current_user)):
+async def entry_preview(entry_id: str, user: CurrentUser = Depends(current_user), db: AsyncSession = Depends(get_db)):
     """The downscaled preview, for any signed-in customer. entry_id is matched against the loaded library before
     any file is touched, so a caller cannot reach a path of their own choosing."""
-    entry = style_library.get_entry(entry_id)
-    if entry is None:
+    await db.commit()  # frees the connection the auth check used, so waiting previews cannot starve the pool
+
+    def build() -> bytes | None:
+        entry = style_library.get_entry(entry_id)
+        return style_library.preview_webp(entry) if entry else None
+
+    content = await asyncio.get_running_loop().run_in_executor(_preview_pool, build)
+    if content is None:
         raise AppError("not_found", "Unknown style library entry", 404)
     return Response(
-        content=style_library.preview_webp(entry),
+        content=content,
         media_type="image/webp",
         headers={"Cache-Control": "private, no-cache", "X-Robots-Tag": "noindex, noimageindex"},
     )

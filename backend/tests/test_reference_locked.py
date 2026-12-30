@@ -534,6 +534,61 @@ def test_identity_check_says_the_face_was_changed_on_purpose():
     assert "repainted on purpose" in check.reason
 
 
+# ---------------------------------------------------------------- the surroundings are a related place, not the same
+
+
+@pytest.mark.parametrize("face", [False, True])
+def test_scene_variation_never_calls_the_old_surroundings_final(face):
+    """A prompt that both forbids and requires the change returns the original background."""
+    text = locked_prompt.build("upper", face_refresh=face, face_variation=face, scene_variation=True)
+    for block in ("SCENE VARIATION:", "CHANGE, all", "KEEP exactly", "PERFECT FIT:", "REAL DETAIL:"):
+        assert block in text
+    for conflict in ("every pixel", "one other area", "Everything else that is not that garment"):
+        assert conflict not in text
+    assert ("repaint their face" in text) is face
+    assert "{" not in text
+    assert "SCENE VARIATION" not in locked_prompt.build("upper", face_refresh=face, face_variation=face)
+    low = _without_face_blocks(text).lower()
+    assert [w for w in locked_prompt.forbidden_terms() if w in low] == []
+
+
+def test_scene_variation_follows_the_setting_and_skips_the_restore(monkeypatch):
+    entry = style_library.get_entry(FULL_FRONT)
+    monkeypatch.setattr(settings, "locked_restore_reference", True)  # would paste the old background back
+    monkeypatch.setattr(settings, "locked_scene_variation", True)
+    lp = locked_engine.plan(entry, "top", {}, b"garment-bytes")
+    assert lp.meta["scene_variation"] is True and "SCENE VARIATION" in lp.prompt
+    comp = locked_engine.finish(lp, lp.base_png)
+    assert comp.refine["restore"] == {"applied": False, "reason": "scene_variation"}
+    rep = locked_engine.quality_report(
+        lp, comp, expected_master_png=lp.master_png, expected_garment_png=b"garment-bytes"
+    )
+    check = next(c for c in rep.checks if c.name == "scene_variation")
+    assert not check.mandatory
+    monkeypatch.setattr(settings, "locked_scene_variation", False)
+    off = locked_engine.plan(entry, "top", {}, b"garment-bytes")
+    assert off.meta["scene_variation"] is False and "SCENE VARIATION" not in off.prompt
+
+
+def test_a_mask_bundle_turns_scene_variation_off(monkeypatch, tmp_path):
+    """The compositor copies protected pixels from the master: a new scene would be mixed with the old one."""
+    master = master_of(FULL_FRONT)
+    folder = tmp_path / FULL_FRONT
+    folder.mkdir()
+    w, h = master.size
+    editable = Image.new("L", master.size, 0)
+    editable.paste(255, (w // 4, h // 4, 3 * w // 4, h // 2))
+    editable.save(folder / "editable.png")
+    protected = Image.new("L", master.size, 0)
+    protected.paste(255, (0, 0, w, h // 5))
+    protected.save(folder / "protected.png")
+    monkeypatch.setattr(masks, "MASKS_DIR", tmp_path)
+    monkeypatch.setattr(settings, "locked_scene_variation", True)
+    lp = locked_engine.plan(style_library.get_entry(FULL_FRONT), "top", {}, b"garment-bytes")
+    assert lp.bundle is not None
+    assert lp.meta["scene_variation"] is False and "SCENE VARIATION" not in lp.prompt
+
+
 # ---------------------------------------------------------------- garment category is an explicit choice
 # Regression (audit 2026-12-28): the upload defaulted to "top", and jeans sent that way came back as a jacket.
 

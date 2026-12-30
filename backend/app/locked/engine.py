@@ -72,6 +72,8 @@ def plan(
     except masks.MaskError as exc:
         raise LockedRefused(f"mask_bundle_invalid: {exc}") from exc
     face = (settings.locked_face_refresh if face_refresh is None else face_refresh) and preflight.view(entry) != "back"
+    # An approved mask bundle copies the surroundings back from the master, so a rebuilt scene would be cut up by it
+    scene = settings.locked_scene_variation and bundle is None
     reference_upper_layer = preflight.has_visible_upper_underlayer(entry, decision.slot)
     p = canvas.place(master.size, settings.locked_canvas)
     base_png = _png(canvas.to_canvas(master, p))
@@ -91,6 +93,7 @@ def plan(
             decision.slot,
             face_refresh=face,
             face_variation=settings.locked_face_variation and preflight.view(entry) != "back",
+            scene_variation=scene,
             remove_reference_upper_layers=reference_upper_layer,
         ),
         meta={
@@ -108,6 +111,7 @@ def plan(
             "mask_bundle": bundle is not None,
             "face_refresh": face,
             "face_variation": settings.locked_face_variation and preflight.view(entry) != "back",
+            "scene_variation": scene,
             "reference_upper_layer_detected": reference_upper_layer,
         },
     )
@@ -119,7 +123,10 @@ def finish(lp: LockedPlan, provider_png: bytes) -> composite.CompositeResult:
     with Image.open(io.BytesIO(provider_png)) as r:
         on_grid = canvas.from_canvas(colour.to_srgb(r), lp.placement)
     report = None
-    if settings.locked_skin_match or settings.locked_grain_match or settings.locked_restore_reference:
+    scene = bool(lp.meta.get("scene_variation"))
+    # never over a rebuilt scene: the restore would put patches of the old surroundings back
+    restore = settings.locked_restore_reference and lp.bundle is None and not scene
+    if settings.locked_skin_match or settings.locked_grain_match or restore:
         b = lp.bundle
         face_editable = lp.face_refresh and (b is None or b.face is not None)
         try:
@@ -135,10 +142,12 @@ def finish(lp: LockedPlan, provider_png: bytes) -> composite.CompositeResult:
                 # new garment (and face): restoring there gives the library garment back where the customer's is a
                 # similar colour. Without one the same happens anywhere (no mask tells garment from scene), so the
                 # restore runs only when explicitly enabled for evaluation (settings.locked_restore_reference).
-                restore_reference=settings.locked_restore_reference and b is None,
+                restore_reference=restore,
             )  # fmt: skip
             if b is not None:
                 report["restore"] = {"applied": False, "reason": "mask_bundle"}
+            elif scene:
+                report["restore"] = {"applied": False, "reason": "scene_variation"}
             elif not settings.locked_restore_reference:
                 report["restore"] = {"applied": False, "reason": "no_mask_bundle"}
         except Exception as exc:  # finishing is an improvement, never a reason to lose the image
@@ -166,6 +175,7 @@ def quality_report(
         colour_score=colour_score,
         face_refresh=lp.face_refresh,
         face_variation=bool(lp.meta.get("face_variation")),
+        scene_variation=bool(lp.meta.get("scene_variation")),
     )
 
 

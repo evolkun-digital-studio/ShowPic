@@ -26,6 +26,11 @@ FACE_VARIATION_REASON = (
     "photograph; the pose, hair and head position are still unverified without an approved mask bundle"
 )
 
+SCENE_VARIATION_NOTE = (
+    "The surroundings are rebuilt on purpose (locked_scene_variation) and not measured: check contact shadows, "
+    "perspective and edges around the person by eye"
+)
+
 PENDING_P3_CHECKS = {
     "garment_external_details": "External logos, prints and construction are not verified yet (P3 gate pending)",
     "garment_internal_label_occluded": "Inside labels are not verified as hidden yet (P3 gate pending)",
@@ -56,6 +61,7 @@ def report(
     colour_score: float | None,
     face_refresh: bool = False,
     face_variation: bool = False,
+    scene_variation: bool = False,
 ) -> QualityReport:
     checks = [
         _check("library_photo_bound", sent_master_sha256 == expected_master_sha256,
@@ -95,6 +101,9 @@ def report(
         elif not skin.get("applied"):
             note += f" (no correction: {skin.get('reason', 'not run')})"
         checks.append(QualityCheck("face_refresh", QAVerdict.NOT_APPLICABLE, False, note, gap, producer=PRODUCER))
+    if scene_variation:
+        checks.append(QualityCheck("scene_variation", QAVerdict.NOT_APPLICABLE, False, SCENE_VARIATION_NOTE,
+                                   producer=PRODUCER))  # fmt: skip
     if colour_score is not None:
         checks.append(
             QualityCheck(

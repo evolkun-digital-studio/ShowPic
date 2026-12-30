@@ -9,11 +9,14 @@ With face refresh (settings.locked_face_refresh) the face is the one other regio
 a new, natural face that keeps the photo's own expression, gaze and head angle, with the same colour as the body's
 skin and real photographic texture. They still describe no look: no age, ethnicity, colour or style is named, only
 "keep what image 1 shows". The word "expression" is the one lint term FACE_RULES may use (FACE_ALLOWED_TERMS).
+
+With scene variation (settings.locked_scene_variation) the surroundings are rebuilt as a closely related place.
+SCENE_RULES describe no particular place either: type, mood, light and viewpoint are "the same as image 1".
 """
 
 from app.ai import prompts
 
-PROMPT_VERSION = "locked-2026-12-28.3"
+PROMPT_VERSION = "locked-2026-12-30.1"
 
 LIBRARY = "LIBRARY PHOTOGRAPH"
 PRODUCT = "PRODUCT"
@@ -38,6 +41,42 @@ TASK_FACE_VARIATION = (
     "Edit image 1 so the person in it wears the {product} in place of {slot}, and repaint their face as described "
     "below. Image 1 is otherwise final: apart from that garment and the face, keep every pixel exactly as it is, "
     "and keep the image size and framing."
+)
+
+# The same reason applies to the surroundings: with scene variation the task may not call them final. The last
+# sentence scopes the "stays exactly as it is" wording of the garment and face rules to the person.
+TASK_SCENE_VARIATION = (
+    "Image 1 is the {library}. Image 2 is the {product}: a photo of the customer's garment on its own. "
+    "Edit image 1 so the person in it wears the {product} in place of {slot}, {face}and rebuild the surroundings as "
+    "described under SCENE VARIATION. Everything else about the person and the photograph is final: keep it exactly "
+    "as it is, and keep the image size and framing. Every instruction below to leave something unchanged is about "
+    "the person, the framing, the viewpoint and the light, not about the surroundings."
+)
+TASK_SCENE_FACE = "repaint their face as described below, "
+
+# Why: the library photograph is an existing picture. Without this every customer's image shows its exact location.
+SCENE_RULES = (
+    "SCENE VARIATION: rebuild the surroundings behind and around the person as a different but closely related real "
+    "location, as if the same photoshoot had moved a few metres along the same street, building or studio. Keep the "
+    "same type of place, mood, colour palette, time of day and level of clutter as image 1.",
+    "CHANGE, all clearly visible: the wall, fence or facade design and its material pattern; the arrangement of "
+    "background objects; the ground's cracks, stains, joints and wear; the small secondary details such as pipes, "
+    "cables, signs without readable text, plants, doors or windows. Change at least four of these together. "
+    "Recolouring, blurring or mirroring the original surroundings is not enough. If image 1 has a plain studio "
+    "backdrop, keep it plain and vary only its tone slightly, its surface texture and its natural falloff.",
+    "KEEP exactly as in image 1: the person's position, size, stance, hands, hair and accessories; anything they "
+    "hold, touch, sit on or lean against; the framing and crop; the viewpoint, horizon, vanishing points and lens "
+    "distortion; the direction, hardness, colour and strength of the light. The {product} is decided only by image 2 "
+    "and is not affected by the new surroundings.",
+    "PERFECT FIT: the person must look photographed in this place, not pasted onto it. Feet and any point of contact "
+    "rest on the surface with correct contact shadows. Cast shadows fall in the same direction and with the same "
+    "softness as in image 1. The new objects follow the same perspective and have believable real-world scale. "
+    "Reflections and bounced colour on the person stay consistent with the surroundings. Edges around hair, fingers "
+    "and fabric stay natural, with no halo, cut-out line, glow or leftover pieces of the old surroundings.",
+    "REAL DETAIL: true material texture - concrete grain, brick and mortar, scratched metal, wood fibre, dust, "
+    "chipped paint, uneven wear - with natural irregularity. Match image 1's depth of field, sharpness falloff, noise "
+    "and film grain across the whole frame. No repeated or tiled patterns, melted or impossible objects, bent "
+    "straight lines, invented lettering or logos, extra people, smooth plastic surfaces, artificial haze or CGI look.",
 )
 
 # Why: the library photograph is a real person. Without this the finished image is that individual's likeness
@@ -86,6 +125,10 @@ FACE_TASK = (
     "The face is the one other area that changes: see FACE. Everything else that is not that garment stays exactly "
     "as it is."
 )
+FACE_TASK_SCENE = (
+    "The face changes as well: see FACE. Everything else about the person that is not that garment stays exactly as "
+    "it is."
+)
 
 FACE_RULES = (
     "FACE: the person in image 1 must become a different individual - someone who knows them would not recognise "
@@ -122,18 +165,24 @@ def build(
     *,
     face_refresh: bool = False,
     face_variation: bool = False,
+    scene_variation: bool = False,
     remove_reference_upper_layers: bool = False,
 ) -> str:
     fmt = {"library": LIBRARY, "product": PRODUCT, "slot": SLOT_TEXT[slot]}
-    lines = [(TASK_FACE_VARIATION if face_variation else TASK).format(**fmt)]
+    if scene_variation:
+        lines = [TASK_SCENE_VARIATION.format(**fmt, face=TASK_SCENE_FACE if face_variation or face_refresh else "")]
+    else:
+        lines = [(TASK_FACE_VARIATION if face_variation else TASK).format(**fmt)]
     if face_variation:
         lines += [FACE_RULE]
     if face_refresh:
-        lines += [FACE_TASK]
+        lines += [FACE_TASK_SCENE if scene_variation else FACE_TASK]
     complementary = SINGLE_UPPER_GARMENT_RULE if remove_reference_upper_layers else COMPLEMENTARY_RULE
     lines += [GARMENT_RULES.format(**fmt), HALLUCINATION_RULES.format(**fmt), complementary]
     if face_refresh:
         lines += [FACE_RULES, SKIN_MATCH_RULES, PHOTO_REAL_RULES]
+    if scene_variation:
+        lines += [rule.format(**fmt) for rule in SCENE_RULES]
     lines += [prompts.ADULT_RULE]
     return "\n".join(lines)
 
@@ -143,7 +192,7 @@ FACE_ALLOWED_TERMS = {"expression"}
 
 
 def face_blocks() -> tuple[str, ...]:
-    return (FACE_TASK, FACE_RULES, SKIN_MATCH_RULES, PHOTO_REAL_RULES)
+    return (FACE_TASK, FACE_TASK_SCENE, FACE_RULES, SKIN_MATCH_RULES, PHOTO_REAL_RULES)
 
 
 def forbidden_terms() -> set[str]:
