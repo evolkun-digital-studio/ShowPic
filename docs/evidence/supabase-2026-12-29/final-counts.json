@@ -1,0 +1,61 @@
+{
+  "backend_default_modules": 35,
+  "backend_default": {
+    "tests": 348,
+    "passed": 348,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "missing_modules": [],
+  "functional_with_segmentation_stub": {
+    "tests": 348,
+    "passed": 345,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 3
+  },
+  "functional_modules": 35,
+  "privacy_rerun": {
+    "tests": 10,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 10
+  },
+  "cleaner_service": {
+    "tests": 16,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 16
+  },
+  "real_cleaner_api": {
+    "tests": 1,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 1
+  },
+  "interrupted_legacy_runs": [
+    {
+      "module": "tests/test_qa_gate.py",
+      "exit": 137,
+      "detail": "......... [39s]",
+      "superseded": true
+    },
+    {
+      "module": "tests/test_style_library.py",
+      "exit": 137,
+      "detail": "................................................. [52s]",
+      "superseded": true
+    }
+  ],
+  "all_unique_final": {
+    "tests": 365,
+    "passed": 365,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0
+  }
+}

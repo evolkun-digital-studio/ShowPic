@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="2" time="14.075" timestamp="2026-12-29T12:34:17.028242+00:00" hostname="6ee8b48c4941"><testcase classname="tests.test_supabase_regressions" name="test_sse_releases_read_transaction_before_streaming" time="2.624"><failure message="assert not True&#10; +  where True = in_transaction()&#10; +    where in_transaction = &lt;sqlalchemy.ext.asyncio.session.AsyncSession object at 0x7e7666bcdaf0&gt;.in_transaction">/app/tests/test_supabase_regressions.py:108: in test_sse_releases_read_transaction_before_streaming
+    assert not db.in_transaction()
+E   assert not True
+E    +  where True = in_transaction()
+E    +    where in_transaction = &lt;sqlalchemy.ext.asyncio.session.AsyncSession object at 0x7e7666bcdaf0&gt;.in_transaction</failure></testcase><testcase classname="tests.test_supabase_regressions" name="test_lost_lease_during_upload_deletes_only_losing_objects" time="9.261"><failure message="AssertionError: assert {'ws/8767e694...1fd1e33a.jpg'} == {'ws/8767e694...1fd1e33a.jpg'}&#10;  &#10;  Extra items in the left set:&#10;  'ws/8767e694-bcda-4d38-a496-fdd52aec15b7/display/949d23b7-74fa-4efc-b6dd-d8254166af3e/0-e53d4e98.jpg'&#10;  'ws/8767e694-bcda-4d38-a496-fdd52aec15b7/outputs/949d23b7-74fa-4efc-b6dd-d8254166af3e/0-42189451.png'&#10;  'ws/8767e694-bcda-4d38-a496-fdd52aec15b7/previews/949d23b7-74fa-4efc-b6dd-d8254166af3e/0-889bdd75.jpg'&#10;  Use -v to get more diff">/app/tests/test_supabase_regressions.py:87: in test_lost_lease_during_upload_deletes_only_losing_objects
+    assert {k for k, _ in storage.list_keys(prefix)} == before
+E   AssertionError: assert {'ws/8767e694...1fd1e33a.jpg'} == {'ws/8767e694...1fd1e33a.jpg'}
+E     
+E     Extra items in the left set:
+E     'ws/8767e694-bcda-4d38-a496-fdd52aec15b7/display/949d23b7-74fa-4efc-b6dd-d8254166af3e/0-e53d4e98.jpg'
+E     'ws/8767e694-bcda-4d38-a496-fdd52aec15b7/outputs/949d23b7-74fa-4efc-b6dd-d8254166af3e/0-42189451.png'
+E     'ws/8767e694-bcda-4d38-a496-fdd52aec15b7/previews/949d23b7-74fa-4efc-b6dd-d8254166af3e/0-889bdd75.jpg'
+E     Use -v to get more diff</failure></testcase></testsuite></testsuites>

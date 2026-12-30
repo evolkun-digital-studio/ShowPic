@@ -18,6 +18,12 @@ class Settings(BaseSettings):
     sync_database_url: str = "postgresql+psycopg://studio:studio@localhost:5432/studio"
     # Set to 0 behind a transaction-mode pooler (Supabase Supavisor / PgBouncer)
     db_statement_cache_size: int = 100
+    # Connection pools, PER PROCESS (`uvicorn --workers 2` is two processes). DB_* is the async engine (API requests),
+    # DB_SYNC_* the sync one (Celery, and the few sync reads in the API). Sizing for Supabase: docs/SUPABASE.md
+    db_pool_size: int = 10
+    db_max_overflow: int = 10
+    db_sync_pool_size: int = 10
+    db_sync_max_overflow: int = 20
 
     redis_url: str = "redis://localhost:6379/0"
     broker_url: str = "redis://localhost:6379/1"

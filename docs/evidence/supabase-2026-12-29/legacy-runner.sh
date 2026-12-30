@@ -1,0 +1,3 @@
+cd /app; for f in tests/test_ledger.py tests/test_credit_state.py tests/test_outbox_leases.py tests/test_flow.py tests/test_Apparel_analysis.py tests/test_garment_back.py tests/test_reference_locked.py tests/test_cleaning.py tests/test_files.py tests/test_previews.py $(ls tests/test_*.py); do
+ grep -qxF "$f" /tmp/done 2>/dev/null && continue; echo $f >> /tmp/done
+ t=$(date +%s); timeout 900 python -m pytest -q -p no:cacheprovider --tb=short $f > /out/$(basename $f).log 2>&1; rc=$?; echo "$f rc=$rc $(tail -1 /out/$(basename $f).log | tr -d '=') [$(( $(date +%s)-t ))s]" >> /out/summary.txt; done; echo ALLDONE >> /out/summary.txt

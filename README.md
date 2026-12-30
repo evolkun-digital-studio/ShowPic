@@ -249,6 +249,8 @@ curl -H "Authorization: Bearer $TOKEN" localhost:8000/v1/workspace/metrics   # c
 
 Before going live, change `JWT_SECRET`, set `ENVIRONMENT=production` (disables the test-credit endpoint) and set
 `DB_STATEMENT_CACHE_SIZE=0` if you connect through Supabase's transaction pooler.
+The deployed database (connection strings, pools, first deploy, rollback) is described in
+[docs/SUPABASE.md](docs/SUPABASE.md).
 
 ## Storage image note
 

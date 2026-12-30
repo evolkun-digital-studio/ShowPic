@@ -1,0 +1,36 @@
+........                                                                 [100%]
+=============================== warnings summary ===============================
+tests/test_qa.py: 15 warnings
+  /opt/venv/lib/python3.12/site-packages/botocore/auth.py:424: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    datetime_now = datetime.datetime.utcnow()
+
+tests/test_qa.py::test_night_scene_matching_Apparel_passes_and_hue_shift_scores_lower
+  tests/test_qa.py:63: PytestWarning: The test <Function test_night_scene_matching_Apparel_passes_and_hue_shift_scores_lower> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_night_scene_matching_Apparel_passes_and_hue_shift_scores_lower(known_mask):
+
+tests/test_qa.py::test_neon_background_does_not_count
+  tests/test_qa.py:76: PytestWarning: The test <Function test_neon_background_does_not_count> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_neon_background_does_not_count(known_mask):
+
+tests/test_qa.py::test_black_Apparel_in_darker_light_passes
+  tests/test_qa.py:86: PytestWarning: The test <Function test_black_Apparel_in_darker_light_passes> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_black_Apparel_in_darker_light_passes(known_mask):
+
+tests/test_qa.py::test_black_Apparel_rendered_white_fails_colour
+  tests/test_qa.py:99: PytestWarning: The test <Function test_black_Apparel_rendered_white_fails_colour> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_black_Apparel_rendered_white_fails_colour(known_mask):
+
+tests/test_qa.py::test_weighted_delta_e_downweights_lightness
+  tests/test_qa.py:109: PytestWarning: The test <Function test_weighted_delta_e_downweights_lightness> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_weighted_delta_e_downweights_lightness():
+
+tests/test_qa.py::test_output_Apparel_mask_falls_back_without_clothing
+  tests/test_qa.py:116: PytestWarning: The test <Function test_output_Apparel_mask_falls_back_without_clothing> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_output_Apparel_mask_falls_back_without_clothing():
+
+tests/test_qa.py::test_qa_status_never_fails
+  tests/test_qa.py:125: PytestWarning: The test <Function test_qa_status_never_fails> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_qa_status_never_fails(monkeypatch):
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+8 passed, 22 warnings in 32.67s

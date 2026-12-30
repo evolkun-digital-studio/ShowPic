@@ -1,0 +1,8 @@
+.......sss                                                               [100%]
+=============================== warnings summary ===============================
+tests/test_style_library_private.py::test_every_admin_library_route_rejects_customers[GET-]
+  /opt/venv/lib/python3.12/site-packages/botocore/auth.py:424: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    datetime_now = datetime.datetime.utcnow()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+7 passed, 3 skipped, 1 warning in 10.90s

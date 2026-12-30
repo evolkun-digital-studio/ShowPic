@@ -43,6 +43,16 @@ _claim_owner = column("claim_owner", PG_UUID(as_uuid=True))
 _CLEAR_LEASE = "claim_owner = NULL, claimed_at = NULL, heartbeat_at = NULL, lease_expires_at = NULL"
 
 
+def release_connection(db: Session) -> None:
+    """End the read transaction, so its connection goes back to the pool before slow work (storage, imaging, a
+    provider) or before another session is opened. Objects already loaded stay usable (expire_on_commit=False) and a
+    later query checks a connection out again. Call it only while no row lock is needed: it commits.
+    Holding one connection while asking for a second is how a pool deadlocks against itself."""
+    if db.new or db.dirty or db.deleted:
+        raise RuntimeError("Cannot release a read connection with pending writes")
+    db.commit()
+
+
 # ---------------------------------------------------------------- claims and heartbeats
 def claim_shoot(shoot_id: uuid.UUID) -> bool:
     """Atomically move queued -> processing (or take over a processing shoot whose heartbeat went stale)."""
@@ -172,6 +182,7 @@ def analyse_Apparel(Apparel_id: uuid.UUID) -> None:
         g = db.get(Apparel, Apparel_id)
         if not g or g.status not in ("analysing", "uploaded"):
             return
+        release_connection(db)  # download, processing, moderation and uploads below; the results commit at the end
         raw = storage.get_bytes(g.source_keys[0])
         try:
             clean_png, img = imaging.reencode(raw)
@@ -439,16 +450,17 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
 
             from PIL import Image
 
-            params = engine.Params.model_validate(shoot.params)
             output = db.get(Output, output_id)
+            model = db.get(BrandModel, shoot.brand_model_id) if shoot.brand_model_id else None
             if not engine.local and _spend_today(db) >= settings.daily_ai_spend_cap_usd:
                 raise PermanentProviderError("daily AI spend cap reached")
+            release_connection(db)
+            params = engine.Params.model_validate(shoot.params)
             engine.position = output.position
             engine.category = shoot.preset_snapshot.get("category")
             engine.png = storage.get_bytes(shoot.source_keys[0])
             engine.refs = [storage.get_bytes(k) for k in shoot.source_keys[1:]]
-            if shoot.brand_model_id:
-                model = db.get(BrandModel, shoot.brand_model_id)
+            if model:
                 engine.refs.extend(imaging.reencode(storage.get_bytes(k))[0] for k in model.reference_keys[:3])
                 engine.attributes = model.attributes
             engine.style = None
@@ -471,8 +483,9 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
             apparel = db.get(Apparel, shoot.Apparel_id)
             if _spend_today(db) >= settings.daily_ai_spend_cap_usd:
                 raise PermanentProviderError("daily AI spend cap reached")
-            prep_started = time.perf_counter()
             output = db.get(Output, output_id)
+            release_connection(db)
+            prep_started = time.perf_counter()
             previous_preview = output.preview_key
             chosen_id = (shoot.params or {}).get("style_id")
             # a redo keeps the photo stored with the output; a new image uses the customer's choice, never a pick
@@ -504,12 +517,13 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
             bm = db.get(BrandModel, shoot.brand_model_id) if shoot.brand_model_id else None
             if _spend_today(db) >= settings.daily_ai_spend_cap_usd:
                 raise PermanentProviderError("daily AI spend cap reached")
+            output = db.get(Output, output_id)
+            release_connection(db)
             prep_started = time.perf_counter()
             bm_pngs = [
                 brand_model_ref(k)
                 for k in (bm.reference_keys if bm else [])[: min(settings.max_brand_model_refs, MAX_BRAND_MODEL_REFS)]
             ]
-            output = db.get(Output, output_id)
             previous_preview = output.preview_key  # restored if a streamed partial replaced it and the try fails
             # Every on-model shoot is styled from one library photo; flat lays have no model, so none
             if shoot.preset_snapshot.get("kind") != "flatlay":
@@ -730,12 +744,12 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
         image_sha256, image_phash = None, None
     fingerprint_ms = int((time.perf_counter() - t) * 1000)
 
+    # Uploaded before the transaction opens: the key is new every time, so nothing points at it until the write below
+    key = storage.output_key(shoot.workspace_id, shoot.id, position)
+    t = time.perf_counter()
+    storage.put_bytes(key, result.image_png)
+    upload_ms = int((time.perf_counter() - t) * 1000)  # the full-resolution image
     with sync_session() as db:
-        out = db.get(Output, output_id)
-        key = storage.output_key(shoot.workspace_id, shoot.id, out.position)
-        t = time.perf_counter()
-        storage.put_bytes(key, result.image_png)
-        upload_ms = int((time.perf_counter() - t) * 1000)  # the full-resolution image
         # compare-and-set: if the sweeper already failed this output, discard our result
         res = db.execute(
             update(Output)
@@ -788,6 +802,11 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
         )
         row = res.first()
         if row is None:
+            release_connection(db)  # nothing was written; drop_partials opens its own session
+            # These keys belong exclusively to this attempt. Never delete by prefix: a new owner may
+            # already have uploaded its winning result alongside ours.
+            for orphan in (key, shown["preview_key"], shown["display_key"]):
+                storage.delete_key(orphan)
             drop_partials(restore=True)  # swept or reclaimed meanwhile: it keeps its previous preview
             return "discarded"
         db.execute(text(f"UPDATE outputs SET {_CLEAR_LEASE} WHERE id = :id"), {"id": output_id})
@@ -855,6 +874,7 @@ def rescore_output(output_id: uuid.UUID) -> str | None:
         g_json, g_category, clean_key = apparel.Apparel_json, apparel.category, apparel.clean_key
         preset_kind = shoot.preset_snapshot.get("kind", "studio")
         shoot_id = shoot.id
+        release_connection(db)
         style_entry = style_library.get_entry((out.generation_meta or {}).get("style_reference"))
         if (out.generation_meta or {}).get("reference_locked"):
             style_entry = None  # the library photo is the base image, not a style to score against

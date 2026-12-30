@@ -1,0 +1,16 @@
+tests/test_tool_remove_background.py
+tests/test_tool_photo_angle.py
+tests/test_tool_model_changer.py
+tests/test_tool_flatlay.py
+tests/test_tool_enhance_image.py
+tests/test_tool_dress_tryon.py
+tests/test_tool_colour_changer.py
+tests/test_tool_change_scene.py
+tests/test_tool_change_pose.py
+tests/test_tool_ai_model_tryon.py
+tests/test_supabase_regressions.py
+tests/test_style_match.py
+tests/test_style_library.py
+tests/test_references.py
+tests/test_qa.py
+tests/test_qa_gate.py

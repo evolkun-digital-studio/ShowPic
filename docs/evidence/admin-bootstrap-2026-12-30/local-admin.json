@@ -1,0 +1,1 @@
+{"main_application_admin_role": "admin", "matching_accounts": 1, "backend_admin_access_verified": true, "web_admin_session_verified": true, "password_changed": false, "password_reset_declined": true, "initial_password_file_matches_existing_password": false, "login_url": "http://localhost:3000/admin/login"}

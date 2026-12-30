@@ -363,6 +363,7 @@ def cleanup_uploads(days: int = 30):
     cutoff = datetime.now(UTC) - timedelta(days=days)
     with sync_session() as db:
         Apparels = db.scalars(select(Apparel).where(Apparel.created_at < cutoff, Apparel.clean_key.is_not(None))).all()
+        pipeline.release_connection(db)  # the deletes are storage calls; the new source_keys commit at the end
         for g in Apparels:
             raw = [k for k in g.source_keys if not k.endswith("-clean.png")]
             for key in raw:

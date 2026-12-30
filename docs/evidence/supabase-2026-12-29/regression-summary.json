@@ -1,0 +1,343 @@
+{
+  "backend_default_modules": 35,
+  "backend_default": {
+    "tests": 348,
+    "passed": 348,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "missing_modules": [],
+  "functional_with_segmentation_stub": {
+    "tests": 348,
+    "passed": 345,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 3
+  },
+  "functional_modules": 35,
+  "privacy_rerun": {
+    "tests": 10,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 10
+  },
+  "cleaner_service": {
+    "tests": 16,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 16
+  },
+  "real_cleaner_api": {
+    "tests": 1,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 1
+  },
+  "interrupted_legacy_runs": [
+    {
+      "module": "tests/test_qa_gate.py",
+      "exit": 137,
+      "detail": "......... [39s]",
+      "superseded": true
+    },
+    {
+      "module": "tests/test_style_library.py",
+      "exit": 137,
+      "detail": "................................................. [52s]",
+      "superseded": true
+    }
+  ],
+  "modules": {
+    "tests/test_Apparel_analysis.py": {
+      "passed": 3,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "tests": 3,
+      "evidence": "legacy/test_Apparel_analysis.py.log"
+    },
+    "tests/test_admin_auth.py": {
+      "passed": 1,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "tests": 1,
+      "evidence": "legacy/test_admin_auth.py.log"
+    },
+    "tests/test_cleaning.py": {
+      "passed": 11,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "tests": 11,
+      "evidence": "legacy/test_cleaning.py.log"
+    },
+    "tests/test_colour_face_refresh.py": {
+      "passed": 24,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "tests": 24,
+      "evidence": "legacy/test_colour_face_refresh.py.log"
+    },
+    "tests/test_credit_state.py": {
+      "passed": 7,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "tests": 7,
+      "evidence": "legacy/test_credit_state.py.log"
+    },
+    "tests/test_dataset_admin.py": {
+      "passed": 7,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "tests": 7,
+      "evidence": "legacy/test_dataset_admin.py.log"
+    },
+    "tests/test_dataset_export.py": {
+      "passed": 28,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "tests": 28,
+      "evidence": "legacy/test_dataset_export.py.log"
+    },
+    "tests/test_files.py": {
+      "passed": 12,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "tests": 12,
+      "evidence": "legacy/test_files.py.log"
+    },
+    "tests/test_flow.py": {
+      "passed": 16,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "tests": 16,
+      "evidence": "legacy/test_flow.py.log"
+    },
+    "tests/test_garment_back.py": {
+      "passed": 18,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "tests": 18,
+      "evidence": "legacy/test_garment_back.py.log"
+    },
+    "tests/test_generation_speed.py": {
+      "passed": 12,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "tests": 12,
+      "evidence": "legacy/test_generation_speed.py.log"
+    },
+    "tests/test_image_quality.py": {
+      "passed": 17,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "tests": 17,
+      "evidence": "legacy/test_image_quality.py.log"
+    },
+    "tests/test_ledger.py": {
+      "passed": 4,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "tests": 4,
+      "evidence": "legacy/test_ledger.py.log"
+    },
+    "tests/test_outbox_leases.py": {
+      "passed": 6,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "tests": 6,
+      "evidence": "legacy/test_outbox_leases.py.log"
+    },
+    "tests/test_previews.py": {
+      "passed": 9,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "tests": 9,
+      "evidence": "legacy/test_previews.py.log"
+    },
+    "tests/test_qa.py": {
+      "passed": 8,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "tests": 8,
+      "evidence": "legacy/test_qa.py.log"
+    },
+    "tests/test_qa_gate.py": {
+      "passed": 11,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "tests": 11,
+      "evidence": "legacy/test_qa_gate.py.log"
+    },
+    "tests/test_reference_locked.py": {
+      "passed": 59,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "tests": 59,
+      "evidence": "legacy/test_reference_locked.py.log"
+    },
+    "tests/test_references.py": {
+      "passed": 3,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "tests": 3,
+      "evidence": "legacy/test_references.py.log"
+    },
+    "tests/test_site_images.py": {
+      "passed": 3,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "tests": 3,
+      "evidence": "legacy/test_site_images.py.log"
+    },
+    "tests/test_style_library.py": {
+      "passed": 50,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "tests": 50,
+      "evidence": "legacy/test_style_library.py.log"
+    },
+    "tests/test_style_library_private.py": {
+      "tests": 10,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 10,
+      "evidence": "privacy.xml"
+    },
+    "tests/test_style_match.py": {
+      "tests": 7,
+      "passed": 7,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "evidence": "default-final/test_style_match.xml"
+    },
+    "tests/test_supabase_regressions.py": {
+      "tests": 7,
+      "passed": 7,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "evidence": "default-final/test_supabase_regressions.xml"
+    },
+    "tests/test_tool_ai_model_tryon.py": {
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "evidence": "default-final/test_tool_ai_model_tryon.xml"
+    },
+    "tests/test_tool_change_pose.py": {
+      "tests": 2,
+      "passed": 2,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "evidence": "default-final/test_tool_change_pose.xml"
+    },
+    "tests/test_tool_change_scene.py": {
+      "tests": 2,
+      "passed": 2,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "evidence": "default-final/test_tool_change_scene.xml"
+    },
+    "tests/test_tool_colour_changer.py": {
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "evidence": "default-final/test_tool_colour_changer.xml"
+    },
+    "tests/test_tool_dress_tryon.py": {
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "evidence": "default-final/test_tool_dress_tryon.xml"
+    },
+    "tests/test_tool_enhance_image.py": {
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "evidence": "default-final/test_tool_enhance_image.xml"
+    },
+    "tests/test_tool_flatlay.py": {
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "evidence": "default-final/test_tool_flatlay.xml"
+    },
+    "tests/test_tool_model_changer.py": {
+      "tests": 2,
+      "passed": 2,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "evidence": "default-final/test_tool_model_changer.xml"
+    },
+    "tests/test_tool_photo_angle.py": {
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "evidence": "default-final/test_tool_photo_angle.xml"
+    },
+    "tests/test_tool_registry.py": {
+      "passed": 2,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "tests": 2,
+      "evidence": "legacy/test_tool_registry.py.log"
+    },
+    "tests/test_tool_remove_background.py": {
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "evidence": "default-final/test_tool_remove_background.xml"
+    }
+  },
+  "all_unique_final": {
+    "tests": 365,
+    "passed": 365,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0
+  }
+}

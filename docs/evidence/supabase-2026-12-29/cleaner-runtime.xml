@@ -1,0 +1,1 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites><testsuite name="pytest" errors="0" failures="0" skipped="0" tests="1" time="42.570" timestamp="2026-12-29T12:07:29.942021+00:00" hostname="8961bfdff43b"><testcase classname="" name="test_real_cleaner_new_and_retained_exports" time="40.830" /></testsuite></testsuites>

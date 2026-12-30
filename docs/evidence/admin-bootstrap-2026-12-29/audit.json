@@ -1,0 +1,1 @@
+{"session_pooler_port": 5432, "initial_password_configured": true, "user_columns": ["id", "email", "password_hash", "name", "locale", "country", "created_at", "site_role"], "matching_accounts": 0, "existing_accounts": [], "application_role_constraint": "CHECK (((site_role)::text = ANY ((ARRAY['user'::character varying, 'admin'::character varying])::text[])))"}

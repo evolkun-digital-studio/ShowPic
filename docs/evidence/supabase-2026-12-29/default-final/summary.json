@@ -1,0 +1,122 @@
+[
+  {
+    "module": "tests/test_tool_remove_background.py",
+    "exit": 0,
+    "seconds": 26.2,
+    "tests": 1,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 1
+  },
+  {
+    "module": "tests/test_tool_photo_angle.py",
+    "exit": 0,
+    "seconds": 25.4,
+    "tests": 1,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 1
+  },
+  {
+    "module": "tests/test_tool_model_changer.py",
+    "exit": 0,
+    "seconds": 41.2,
+    "tests": 2,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 2
+  },
+  {
+    "module": "tests/test_tool_flatlay.py",
+    "exit": 0,
+    "seconds": 48.4,
+    "tests": 1,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 1
+  },
+  {
+    "module": "tests/test_tool_enhance_image.py",
+    "exit": 0,
+    "seconds": 12.1,
+    "tests": 1,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 1
+  },
+  {
+    "module": "tests/test_tool_dress_tryon.py",
+    "exit": 0,
+    "seconds": 28.7,
+    "tests": 1,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 1
+  },
+  {
+    "module": "tests/test_tool_colour_changer.py",
+    "exit": 0,
+    "seconds": 38.6,
+    "tests": 1,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 1
+  },
+  {
+    "module": "tests/test_tool_change_scene.py",
+    "exit": 0,
+    "seconds": 51.1,
+    "tests": 2,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 2
+  },
+  {
+    "module": "tests/test_tool_change_pose.py",
+    "exit": 0,
+    "seconds": 66.6,
+    "tests": 2,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 2
+  },
+  {
+    "module": "tests/test_tool_ai_model_tryon.py",
+    "exit": 0,
+    "seconds": 59.7,
+    "tests": 1,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 1
+  },
+  {
+    "module": "tests/test_supabase_regressions.py",
+    "exit": 0,
+    "seconds": 18.2,
+    "tests": 7,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 7
+  },
+  {
+    "module": "tests/test_style_match.py",
+    "exit": 0,
+    "seconds": 49.4,
+    "tests": 7,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 7
+  }
+]
