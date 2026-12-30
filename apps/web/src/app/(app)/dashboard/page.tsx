@@ -1,65 +1,39 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { Badge, Button, Card, Empty, PageHeader, statusTone } from "@/components/ui";
-import { ProtectedImage } from "@/components/ProtectedImage";
-import { api } from "@/lib/api";
+import { ArrowRight } from "lucide-react";
+import { EmptyState, GarmentCard, LoadingCards, ModelCard, PhotoshootRow, RecentOutput, useGarments, useLibrary, usePhotoshoots, WorkspaceError, WorkspaceHeading, WorkspaceSection } from "@/components/workspace/Workspace";
+import type { Me } from "@/lib/api";
 
 export default function Dashboard() {
-  const shoots = useQuery({
-    queryKey: ["shoots"],
-    queryFn: api.shoots,
-    refetchInterval: (q) => (q.state.data?.some((s) => ["queued", "processing"].includes(s.status)) ? 3000 : false),
-  });
-
+  const me = useQueryClient().getQueryData<Me>(["me"]);
+  const garments = useGarments();
+  const shoots = usePhotoshoots();
+  const library = useLibrary();
+  const outputs = (shoots.data ?? []).flatMap((shoot) => shoot.outputs.filter((o) => o.image_url && ["ready", "needs_review"].includes(o.status)).map((output) => ({ shoot, output }))).slice(0, 4);
   return (
     <>
-      <PageHeader
-        title="Shoots"
-        subtitle="Every shoot, newest first."
-        action={
-          <Link href="/shoot">
-            <Button>New shoot</Button>
-          </Link>
-        }
-      />
-      {shoots.data?.length === 0 && (
-        <Empty title="No shoots yet">
-          <Link href="/shoot" className="underline">Start your first shoot</Link>.
-        </Empty>
-      )}
-      <div className="grid gap-4 md:grid-cols-2">
-        {shoots.data?.map((s) => {
-          const kept = s.outputs.filter((o) => o.kept).length;
-          return (
-            <Link key={s.id} href={`/shoots/${s.id}`}>
-              <Card className="flex gap-3 p-3 transition hover:border-ink-mute sm:gap-4 sm:p-4">
-                <div className="grid w-28 shrink-0 grid-cols-2 gap-1 sm:w-40">
-                  {s.outputs.slice(0, 4).map((o) => (
-                    <div key={o.id} className="relative aspect-[2/3] overflow-hidden rounded visual-card">
-                      {o.image_url && (
-                        <ProtectedImage src={o.image_url} alt="" preview={o.preview} fill />
-                      )}
-                    </div>
-                  ))}
-                </div>
-                <div className="min-w-0 space-y-2">
-                  <p className="break-words font-medium">{s.preset_name}</p>
-                  <div className="flex flex-wrap gap-1.5">
-                    <Badge tone={statusTone(s.status)}>{s.status}</Badge>
-                    {s.finalized && <Badge>finalised</Badge>}
-                  </div>
-                  <p className="text-sm text-ink-soft">
-                    {s.num_images} images · {kept} kept
-                  </p>
-                  <p className="text-xs text-ink-mute">{new Date(s.created_at).toLocaleString()}</p>
-                </div>
-              </Card>
-            </Link>
-          );
-        })}
+      <WorkspaceHeading title={me?.name ? `Welcome, ${me.name.split(/\s+/)[0]}` : "Welcome to Drapecam"} description="Prepare garments, choose a model reference and review your photos." />
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#dedcd3] bg-[#eeeae1] px-5 py-5 sm:px-7">
+        <div><p className="text-lg font-semibold">Start your next photoshoot</p><p className="mt-1 text-sm text-ink-soft">Bring a garment to an existing model photograph.</p></div>
+        <Link href="/shoot" className="dc-primary">Create Photoshoot <ArrowRight size={17} aria-hidden /></Link>
       </div>
+      <WorkspaceSection title="Recent garments" href={garments.data?.length ? "/garments" : undefined}>
+        {garments.isPending ? <LoadingCards label="Loading garments" /> : garments.isError ? <WorkspaceError retry={garments.refetch}>Could not load garments.</WorkspaceError> :
+          garments.data.length ? <div className="dc-grid dc-recent-grid">{garments.data.slice(0, 4).map((g) => <GarmentCard key={g.id} garment={g} />)}</div> :
+            <EmptyState title="Your garment library is empty"><Link className="dc-textlink" href="/garments?upload=1">Upload a garment</Link></EmptyState>}
+      </WorkspaceSection>
+      <WorkspaceSection title="Recent photoshoots" href={shoots.data?.length ? "/shoots" : undefined}>
+        {shoots.isPending ? <LoadingCards label="Loading photoshoots" /> : shoots.isError ? <WorkspaceError retry={shoots.refetch}>Could not load photoshoots.</WorkspaceError> :
+          shoots.data.length ? <div>{shoots.data.slice(0, 4).map((s) => <PhotoshootRow key={s.id} shoot={s} />)}</div> :
+            <EmptyState title="No photoshoots yet">Photoshoots will appear here when you start generating.</EmptyState>}
+      </WorkspaceSection>
+      {!!outputs.length && <WorkspaceSection title="Recent results"><div className="dc-grid dc-recent-grid">{outputs.map(({ shoot, output }) => <RecentOutput key={output.id} shoot={shoot} output={output} />)}</div></WorkspaceSection>}
+      <WorkspaceSection title="Model library" href="/gallery" linkLabel="Browse library">
+        {library.isPending ? <LoadingCards label="Loading models" /> : library.isError ? <WorkspaceError retry={library.refetch}>Could not load the model library.</WorkspaceError> :
+          library.data.length ? <div className="dc-grid dc-recent-grid">{library.data.slice(0, 4).map((entry) => <ModelCard key={entry.id} entry={entry} />)}</div> : <EmptyState title="No model references available" />}
+      </WorkspaceSection>
     </>
   );
 }

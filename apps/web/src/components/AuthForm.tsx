@@ -30,7 +30,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
           ? await api.signup({ email, password, brand_name: String(f.get("brand_name")), name: String(f.get("name") || "") || undefined })
           : await api.login({ email, password });
       session.signIn(res.access_token);
-      router.replace(safeNext(new URLSearchParams(window.location.search).get("next")));
+      router.replace(safeNext(new URLSearchParams(window.location.search).get("next"), "/dashboard"));
     } catch (err) {
       setError(err);
     } finally {

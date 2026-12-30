@@ -145,27 +145,43 @@ export function ImageLightbox({
   alt,
   preview,
   onClose,
+  comparison,
 }: {
   src: string;
   alt: string;
   preview: boolean;
   onClose: () => void;
+  comparison?: ReactNode;
 }) {
+  const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+    const element = dialog.current;
+    if (!element || element.open) return;
+    const trigger = document.activeElement;
+    element.showModal();
+    return () => {
+      element.close();
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
+    };
+  }, []);
+
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
+    <dialog
+      ref={dialog}
       aria-label={alt}
-      className="fixed inset-0 z-[900] flex items-center justify-center bg-black/85 p-4"
-      onClick={onClose}
+      className="m-0 h-[100dvh] max-h-none w-screen max-w-none bg-black/90 p-4 text-white backdrop:bg-black/85 open:flex open:items-center open:justify-center"
+      onCancel={(e) => { e.preventDefault(); onClose(); }}
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
-      <div className="relative h-[88vh] w-[92vw]" onClick={(e) => e.stopPropagation()}>
-        <ProtectedImage src={src} alt={alt} preview={preview} fit="contain" fill />
+      <div className={comparison ? "grid h-[84dvh] w-full max-w-6xl grid-rows-2 gap-3 sm:grid-cols-2 sm:grid-rows-1" : "relative h-[88dvh] w-[92vw]"}>
+        {comparison && <figure className="flex min-h-0 flex-col gap-1">
+          <figcaption className="text-sm">Model reference</figcaption>
+          <div className="min-h-0 flex-1 [&>div]:h-full [&_.dc-frame]:h-full [&_.dc-frame]:aspect-auto">{comparison}</div>
+        </figure>}
+        {comparison ? <figure className="flex min-h-0 flex-col gap-1">
+          <figcaption className="text-sm">Generated photo</figcaption>
+          <div className="relative min-h-0 flex-1"><ProtectedImage src={src} alt={alt} preview={preview} fit="contain" fill /></div>
+        </figure> : <ProtectedImage src={src} alt={alt} preview={preview} fit="contain" fill />}
       </div>
       <button
         type="button"
@@ -180,7 +196,7 @@ export function ImageLightbox({
           Preview · download for full quality
         </p>
       )}
-    </div>
+    </dialog>
   );
 }
 

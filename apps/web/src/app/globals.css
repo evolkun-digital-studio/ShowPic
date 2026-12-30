@@ -20,6 +20,20 @@ body { @apply text-ink antialiased; background: var(--site-background); }
 body { overscroll-behavior-y: none; }
 [role="dialog"], [role="menu"] { overscroll-behavior: contain; }
 
+.protected-image { isolation: isolate; user-select: none; }
+.protected-image__print { display: none; }
+.protected-image[data-preview="true"] { touch-action: pan-y; }
+.previews-shielded .protected-image[data-preview="true"] .protected-image__pic { filter: blur(16px); }
+.preview-toast {
+  position: fixed; z-index: 1000; inset: auto 1rem 1rem; width: fit-content; max-width: calc(100% - 2rem);
+  margin-inline: auto; padding: .75rem 1rem; border-radius: 8px; background: #242520; color: white; font-size: .875rem;
+}
+.preview-toast:not([data-open="true"]) { display: none; }
+@media print {
+  .protected-image__pic, .protected-image__shield { display: none; }
+  .protected-image__print { display: grid; position: absolute; inset: 0; place-items: center; text-align: center; }
+}
+
 
 /* ShowPic theme tokens (shared by every page). */
 :root {

@@ -9,4 +9,5 @@ services:
     volumes:
       - ./apps/web:/app
       - /app/node_modules
-      - /app/.next
+      # Keep the container's development cache separate from the host build.
+      - /app/.next-dev

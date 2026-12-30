@@ -81,6 +81,7 @@ export type Output = {
   preview: boolean;
   qa_score: number | null;
   qa_details: {
+    quality_report?: unknown;
     delta_e?: number;
     attempts?: number;
     error?: string;
@@ -220,12 +221,11 @@ export type StyleLibraryEntry = { id: string; name: string; subject_gender: stri
 
 export const api = {
   styleLibrary: () => request<StyleLibraryEntry[]>("/v1/style-library"),
-  /** The preview needs the bearer token, so it cannot be an <img src>: fetch it and hand back an object URL.
-   *  The caller owns that URL and must revokeObjectURL it. */
-  styleReferencePreview: async (previewUrl: string): Promise<string> => {
+  /** Fetch the authorized preview bytes. Rendering components own their object URLs. */
+  styleReferencePreview: async (previewUrl: string): Promise<Blob> => {
     const res = await authFetch(session, `${API_URL}${previewUrl}`);
     if (!res.ok) throw new ApiError(res.status, "preview_failed", `Could not load the reference preview (${res.status})`);
-    return URL.createObjectURL(await res.blob());
+    return res.blob();
   },
   tools: () => request<ToolSpec[]>("/v1/tools"),
   toolHistory: (name:string,cursor?:string) => request<{items:Shoot[];next_cursor:string|null}>(

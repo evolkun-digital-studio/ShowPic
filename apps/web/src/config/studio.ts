@@ -1,9 +1,7 @@
 // Content for the ShowPic studio screens. Swap image paths for real assets (local /public paths or full URLs).
 import { Eraser, Gem, Mountain, Palette, PersonStanding, RotateCw, Shirt, Sparkles, User, UserRoundPlus, type LucideIcon } from "lucide-react";
 import type { SiteImageId } from "@/config/site-images";
-import type { AiModel, Angle, ApparelCategory, Pose, Scene, ToolId } from "@/lib/types";
-
-const P = "/images/homepage";
+import type { Angle, ApparelCategory, Pose, Scene, ToolId } from "@/lib/types";
 
 export const CATEGORIES: ApparelCategory[] = ["Dress", "Top", "Bottom", "Set", "Outerwear"];
 export const SCENES: Scene[] = ["Studio", "Street", "Beach", "Café", "Runway"];
@@ -13,10 +11,6 @@ export const SHOT_COUNTS = [2, 4, 8] as const;
 export const CREDITS_PER_SHOT = 1;
 export const MAX_UPLOAD_MB = Number(process.env.NEXT_PUBLIC_MAX_UPLOAD_MB || 20);
 export const ACCEPTED_TYPES = ["image/jpeg", "image/png", "image/webp"];
-
-/** Front-only is the fast path. File collection is deferred only when the user asks to include a back photo. */
-export const frontUploadAction = (includeBackPhoto: boolean): "submit" | "collect" =>
-  includeBackPhoto ? "collect" : "submit";
 
 /** Maps UI categories to the back end's garment categories. */
 export const BACKEND_CATEGORY: Record<ApparelCategory, string> = {
@@ -36,39 +30,17 @@ export const TOOLS: { id: ToolId; label: string; icon: LucideIcon }[] = [
   { id: "flat-lay", label: "Flat-lay", icon: Shirt },
 ];
 
-/** Recommended tools on the home dashboard: image cards first, then icon action tiles. */
-export const RECOMMENDED_TOOLS: { label: string; href: string; image?: SiteImageId; icon?: LucideIcon }[] = [
+/** Recommended tool cards on the home dashboard. */
+export const RECOMMENDED_TOOLS: { label: string; href: string; image: SiteImageId }[] = [
   { label: "AI model try-on", href: "/shoot?tool=try-on", image: "tool-try-on" },
   { label: "Dress & gown try-on", href: "/shoot?tool=dress-try-on", image: "tool-dress-try-on" },
   { label: "Change pose", href: "/shoot?tool=change-pose", image: "tool-change-pose" },
   { label: "Change scene", href: "/shoot?tool=change-scene", image: "tool-change-scene" },
-  { label: "Model changer", href: "/shoot?tool=model-changer", icon: UserRoundPlus },
-  { label: "Photo angle", href: "/shoot?tool=photo-angle", icon: RotateCw },
-  { label: "Colour changer", href: "/shoot?tool=colour-changer", icon: Palette },
-  { label: "Remove background", href: "/shoot?tool=remove-background", icon: Eraser },
-  { label: "Enhance image", href: "/shoot?tool=enhance-image", icon: Sparkles },
-  { label: "Flat-lay", href: "/shoot?tool=flat-lay", icon: Shirt },
 ];
 
 export const HOME_IMAGES = {
   steps: ["home-step-1", "home-step-2", "home-step-3"] as SiteImageId[],
 };
-
-export const MOCK_MODELS: AiModel[] = [
-  "denim", "track", "jersey", "leather", "workwear", "graphic-tee", "heritage-denim", "y2k",
-].map((m, i) => ({
-  id: `mock-model-${i + 1}`,
-  name: ["Ava", "Kai", "Mira", "Leo", "Noor", "Sol", "Jun", "Isla"][i],
-  thumbnailUrl: `${P}/models/${m}.webp`,
-}));
-
-/** Results the mock back end hands out, in order. */
-export const MOCK_RESULTS = [
-  `${P}/product/denim-model.webp`, `${P}/product/denim-pose.webp`, `${P}/models/denim.webp`,
-  `${P}/models/heritage-denim.webp`, `${P}/product/workwear-model.webp`, `${P}/product/workwear-pose.webp`,
-  `${P}/models/jersey.webp`, `${P}/models/sweatshirt.webp`,
-];
-
 
 export type ExampleImage = { slot: SiteImageId; label: string; inset?: SiteImageId };
 export type ExamplePanel = { title: string; text: string; kind: "apparel" | "shoot"; images: ExampleImage[] };

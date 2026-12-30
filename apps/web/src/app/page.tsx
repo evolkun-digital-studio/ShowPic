@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useSession } from "@/lib/use-session";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Camera, ChevronRight, CloudUpload, Download } from "lucide-react";
-import { ActionTile, Card, IconBadge, SiteImg, StudioShell, TwoTone, cx } from "@/components/studio/StudioShell";
+import { Card, IconBadge, SiteImg, StudioShell, TwoTone, cx } from "@/components/studio/StudioShell";
 import { EXAMPLES, HOME_IMAGES, RECOMMENDED_TOOLS, type ExamplePanel } from "@/config/studio";
 
 const STEPS = [
@@ -75,44 +77,14 @@ function ExampleRow({ panel }: { panel: ExamplePanel }) {
   );
 }
 
-/** Mobile tool tiles: 2 columns, first 8 visible, the rest behind More/Less with a height transition. */
-function MobileToolGrid({ tools }: { tools: typeof RECOMMENDED_TOOLS }) {
-  const [more, setMore] = useState(false);
-  const first = tools.slice(0, 8);
-  const rest = tools.slice(8);
-  const tile = (t: (typeof tools)[number]) => (
-    <Link key={t.label} href={t.href}
-      className="badge-host flex h-14 items-center gap-3 rounded-[16px] border border-[#E3E7EA] bg-[#F5F7F8] px-3 text-[14px] text-[#0F1113] transition-colors duration-150 hover:bg-[var(--tile-hover-bg)] active:bg-[var(--tile-hover-bg)]">
-      <IconBadge icon={t.icon!} size={32} />
-      <span className="min-w-0 leading-tight">{t.label}</span>
-    </Link>
-  );
-  return (
-    <div className="flex flex-col gap-2.5">
-      <div className="grid grid-cols-2 gap-2.5">{first.map(tile)}</div>
-      {rest.length > 0 && (
-        <>
-          <div className={cx("grid transition-[grid-template-rows] duration-300 ease-out", more ? "[grid-template-rows:1fr]" : "[grid-template-rows:0fr]")}>
-            <div className="overflow-hidden" inert={!more || undefined}>
-              <div className="grid grid-cols-2 gap-2.5">{rest.map(tile)}</div>
-            </div>
-          </div>
-          <button type="button" aria-expanded={more} onClick={() => setMore((m) => !m)}
-            className="min-h-[44px] w-full rounded-full border border-[#E3E7EA] bg-white text-sm font-semibold text-[#0F1113]">
-            {more ? "Less" : "More"}
-          </button>
-        </>
-      )}
-    </div>
-  );
-}
-
 const lightCardBtn =
   "inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-[#2C2C2C] px-6 py-3.5 text-sm font-semibold !text-[#FFFFFF] transition hover:bg-[#3A3A3A] active:bg-[#1F1F1F] focus-visible:!outline focus-visible:!outline-2 focus-visible:!outline-offset-2 focus-visible:!outline-[#2C2C2C]";
 
 export default function HomePage() {
-  const imageTools = RECOMMENDED_TOOLS.filter((t) => t.image);
-  const tileTools = RECOMMENDED_TOOLS.filter((t) => t.icon);
+  const status = useSession();
+  const router = useRouter();
+  useEffect(() => { if (status === "authenticated") router.replace("/dashboard"); }, [status, router]);
+  if (status === "authenticated" || status === "loading") return null;
   return (
     <StudioShell sidebar>
       <div className="home-page mx-auto flex max-w-[1120px] flex-col gap-7 px-4 py-4 md:gap-11 md:px-8 md:py-6">
@@ -153,27 +125,22 @@ export default function HomePage() {
 
         <section>
           <TwoTone a="Recommended" b="tools" className="mb-4 max-md:mb-3 max-md:!text-[20px]" />
-          {/* Mobile: full-width list rows + 2-column tool tiles. */}
           <div className="flex flex-col gap-2.5 md:hidden">
-            {imageTools.map((t) => (
+            {RECOMMENDED_TOOLS.map((t) => (
               <Link key={t.label} href={t.href} className="flex h-[72px] items-center gap-3 overflow-hidden rounded-[16px] border border-[#E3E7EA] bg-[#F5F7F8] pr-3 transition-colors active:bg-[var(--tile-hover-bg)]">
-                <SiteImg slot={t.image!} alt="" ratio="4/3" className="h-full w-[96px] shrink-0 !rounded-[12px]" sizes="96px" />
+                <SiteImg slot={t.image} alt="" ratio="4/3" className="h-full w-[96px] shrink-0 !rounded-[12px]" sizes="96px" />
                 <span className="min-w-0 flex-1 text-[15px] font-semibold text-[#0F1113]">{t.label}</span>
                 <ChevronRight size={18} className="shrink-0 text-[#5B6470]" aria-hidden />
               </Link>
             ))}
-            <div className="mt-1"><MobileToolGrid tools={tileTools} /></div>
           </div>
           <div className="hidden grid-cols-2 gap-3 sm:gap-[18px] md:grid lg:grid-cols-4">
-            {imageTools.map((t) => (
+            {RECOMMENDED_TOOLS.map((t) => (
               <Link key={t.label} href={t.href} className="group flex flex-col gap-3 card-glow card-light rounded-[22px] !border-0 p-3">
-                <SiteImg slot={t.image!} alt="" sizes="260px" />
+                <SiteImg slot={t.image} alt="" sizes="260px" />
                 <p className="px-1 pb-1 text-[14px] font-semibold group-hover:text-white sm:text-[15px]">{t.label}</p>
               </Link>
             ))}
-          </div>
-          <div className="mt-[18px] hidden grid-cols-3 gap-2 card-glow card-light rounded-[24px] !border-0 p-5 md:grid lg:grid-cols-6">
-            {tileTools.map((t) => <ActionTile key={t.label} icon={t.icon!} label={t.label} href={t.href} badge />)}
           </div>
         </section>
 
