@@ -25,6 +25,11 @@ pixel to where the master shows it; shifts above FLOW_MAX_PX are not followed (t
 The master's own pixels are resampled once (bicubic), so their camera detail survives.
 
 Skipped (nothing changed) when too little of the image agrees to fit a grade: the provider moved or reframed it.
+
+Known limit (audit 2026-12-28): the GRADE_DE / GRADE_MAX_SHIFT bounds do not keep the new garment out. A customer
+garment within ~10 CIE76 of the library garment at the same place is pulled through the fit and then restored from
+the master: its colour comes back as the library garment's. app.locked.engine therefore never runs this with a mask
+bundle and, without one, only when settings.locked_restore_reference is turned on for evaluation.
 """
 
 import cv2

@@ -1,0 +1,13 @@
+{
+  "admin_login_and_backend_jwt_verification": true,
+  "admin_token_rejected_by_customer_auth": true,
+  "tampered_token_rejected": true,
+  "supported_admin_features": {
+    "/v1/admin/blogs": 200,
+    "/v1/admin/style-library": 200,
+    "/v1/admin/style-library/schema": 200,
+    "/v1/admin/homepage/hero": 200,
+    "/v1/admin/datasets": 200
+  },
+  "normal_user_and_false_admin_claim_denied": true
+}

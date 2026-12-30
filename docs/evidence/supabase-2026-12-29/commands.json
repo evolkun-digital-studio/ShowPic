@@ -1,0 +1,58 @@
+{
+  "scope": "Local isolated PostgreSQL/Redis/MinIO test services; Supabase validation project; no paid AI calls or deployment",
+  "backend_default": {
+    "command_per_module": "python -m pytest -q -p no:cacheprovider --tb=short tests/test_<module>.py",
+    "legacy_runner": "legacy-runner.sh",
+    "final_runner": "python /validation/run_regression.py <remaining-module-paths>",
+    "segmentation_plugin": false,
+    "databases": ["t1_test", "default_final_test", "boundary_test", "privacy_test"],
+    "database_reset": "Only dedicated local databases with names ending in _test; fixture verifies both engine URLs",
+    "aggregation": "python deploy/supabase/summarize_results.py"
+  },
+  "functional": {
+    "command": "SYNTHETIC_SEGMENTATION=1 python /validation/run_regression.py",
+    "database": "regression_test",
+    "plugin": "deploy/supabase/regression_plugin.py",
+    "note": "Only this additional run supplies an empty-clothing ONNX stub; masks remain labeled fallback. The dedicated no-clothing model test stays real."
+  },
+  "boundaries": {
+    "command": "python -m pytest -q -p no:cacheprovider tests/test_supabase_regressions.py --tb=short --junitxml=/tmp/boundaries.xml",
+    "database": "boundary_test",
+    "initial_result": "5 failed, 1 passed; expected defect reproduction before fixes",
+    "final_result": "7 passed"
+  },
+  "baseline": {
+    "commit": "16b41fa04433690a1a3a65b50dfa5746ad89fe6d",
+    "restored_modules": ["backend/app/workers/pipeline.py", "backend/app/modules/shoots/router.py"],
+    "other_files": "Same working-tree fixtures/configuration and user's existing image library; copied into an isolated container directory",
+    "command": "python -m pytest -c /app/pytest.ini --import-mode=importlib -q -p no:cacheprovider /app/tests/test_supabase_regressions.py::test_sse_releases_read_transaction_before_streaming /app/tests/test_supabase_regressions.py::test_lost_lease_during_upload_deletes_only_losing_objects --tb=short --junitxml=/tmp/baseline-result.xml",
+    "database": "baseline_test",
+    "result": "2 failed; expected reproduction of pre-existing defects, excluded from final regression totals"
+  },
+  "real_cleaner_service": {
+    "command": "PYTHONPATH=/pt PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q -p no:cacheprovider /app/tests --junitxml=/tmp/cleaner.xml",
+    "runtime": "fashion-studio-metadata-cleaner image with ExifTool; ephemeral fsfinal-cleaner container",
+    "result": "16 passed"
+  },
+  "real_cleaner_api": {
+    "command": "python -m pytest -c /app/pytest.ini -q -p no:cacheprovider /tmp/runtime/test_cleaner_runtime.py --tb=short --junitxml=/tmp/cleaner-runtime.xml",
+    "source": "deploy/supabase/test_cleaner_runtime.py, with backend conftest copied beside it",
+    "database": "cleaner_test",
+    "result": "1 passed"
+  },
+  "privacy_rerun": {
+    "command": "python -m pytest -q -p no:cacheprovider tests/test_style_library_private.py --junitxml=/results/privacy.xml",
+    "mounts": "backend, apps/web/src and apps/web/public read-only under /repo",
+    "result": "10 passed; closes the three web-source checks skipped by the backend-only mounts"
+  },
+  "supabase_diagnostics": [
+    "python /evidence/investigate.py (read-only transactions; .env.supabase.local supplied without printing credentials)",
+    "python /evidence/connection_probe.py (one read-only connection; 51 iterations, first classified as cold)",
+    "python /evidence/pool_limit_probe.py (at most 16 read-only clients; all closed in finally)",
+    "python /evidence/segmentation_probe.py (local baked ONNX model; retained mock and existing library inputs)",
+    "SEGMENTATION_FILES=03-red-studio-high-angle.png,15-green-seamless-full-body.jpg,16-white-studio-thigh-up.jpg python /evidence/segmentation_probe.py",
+    "python /evidence/retained_download_probe.py (isolated ASGI app connected to Supabase; repairs existing validation accounts' failed clean copies and caches JPEGs)"
+  ],
+  "ai_safety": "OPENAI_API_KEY forced empty for every validation container; backend conftest also forces it empty. No generation requests were sent to the existing API, which has a real key configured.",
+  "limitations": "Module-isolated pytest execution to bound ONNX memory; not a single monolithic-process run or production load certification. Repeated tests and deliberate pre-fix failures are excluded from final unique totals."
+}

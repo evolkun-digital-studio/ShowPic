@@ -79,8 +79,9 @@ Model names, size and quality are set in `.env`; verify prices in `backend/app/a
 
 ### Optional: run the frontend locally with hot reload
 
-The `api`/`worker`/`beat` containers already mount `backend/app`, so **backend** code changes reload
-automatically (uvicorn `--reload`). To iterate on the **frontend** with Next.js hot reload instead of
+The `api` and `worker` containers mount `backend/app` and reload **backend** code changes automatically (uvicorn
+`--reload`; `app.scripts.dev_worker` for Celery, set in `docker-compose.override.yml`). `beat` does not mount the
+code: after changing the schedule, run `docker compose up -d --build beat`. To iterate on the **frontend** with Next.js hot reload instead of
 rebuilding the `web` image, run it on your host against the dockerized backend:
 
 ```bash
@@ -248,6 +249,8 @@ curl -H "Authorization: Bearer $TOKEN" localhost:8000/v1/workspace/metrics   # c
 
 Before going live, change `JWT_SECRET`, set `ENVIRONMENT=production` (disables the test-credit endpoint) and set
 `DB_STATEMENT_CACHE_SIZE=0` if you connect through Supabase's transaction pooler.
+The deployed database (connection strings, pools, first deploy, rollback) is described in
+[docs/SUPABASE.md](docs/SUPABASE.md).
 
 ## Storage image note
 

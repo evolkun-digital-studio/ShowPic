@@ -100,14 +100,14 @@ async def test_workspace_isolation(client):
     assert r.status_code == 404
     # B cannot register A's upload key
     key = await upload(client, a, Apparel_photo())
-    r = await client.post("/v1/Apparels", headers=b, json={"name": "x", "source_keys": [key]})
+    r = await client.post("/v1/Apparels", headers=b, json={"name": "x", "category": "top", "source_keys": [key]})
     assert r.status_code == 403
 
 
 async def test_blurry_upload_rejected(client):
     h = await signup(client, f"blur-{uuid.uuid4().hex[:6]}@example.com")
     key = await upload(client, h, Apparel_photo(size=(300, 400)))  # under the hard minimum (400 px)
-    r = await client.post("/v1/Apparels", headers=h, json={"name": "tiny", "source_keys": [key]})
+    r = await client.post("/v1/Apparels", headers=h, json={"name": "tiny", "category": "top", "source_keys": [key]})
     g = (await client.get(f"/v1/Apparels/{r.json()['id']}", headers=h)).json()
     assert g["status"] == "rejected" and "too_small" in g["input_quality"]["issues"]
     assert not g["input_quality"]["ok"]
@@ -122,7 +122,8 @@ async def test_blurry_upload_rejected(client):
 async def test_borderline_upload_accepted_with_warning(client):
     h = await signup(client, f"warn-{uuid.uuid4().hex[:6]}@example.com")
     key = await upload(client, h, Apparel_photo(size=(600, 800)))  # between hard (400) and warn (768)
-    r = await client.post("/v1/Apparels", headers=h, json={"name": "phone shot", "source_keys": [key]})
+    body = {"name": "phone shot", "category": "top", "source_keys": [key]}
+    r = await client.post("/v1/Apparels", headers=h, json=body)
     g = (await client.get(f"/v1/Apparels/{r.json()['id']}", headers=h)).json()
     assert g["status"] == "ready", g
     assert g["input_quality"]["ok"] and not g["input_quality"]["issues"]

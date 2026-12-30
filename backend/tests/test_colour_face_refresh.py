@@ -344,23 +344,17 @@ def test_restore_never_brings_back_an_excluded_face_and_gives_up_on_a_different_
     assert w.mean() < 0.1
 
 
-def test_finish_with_a_mask_bundle_keeps_the_customer_garment_colour_close_to_the_old_one():
-    """Regression (audit 2026-12-28): with an approved bundle the restore ran only inside the editable area, i.e. on
-    the new garment, and gave the library garment back wherever the customer's garment was a similar colour (a
-    cream tee replaced by an ivory one came back cream). Everything outside the bundle is the master's already."""
+OLD_TEE, NEW_TEE = (205, 196, 170), (205, 196, 152)  # about 7 CIE76 apart: a visibly different garment
+TEE = (slice(60, 180), slice(50, 150))
+
+
+def _finish_tee(cand: np.ndarray, master: np.ndarray, bundle):
+    """engine.finish on a provider image (cand, master grid) -> (composite RGB, refine report)."""
     import hashlib
 
     from app.locked import canvas
     from app.locked import engine as locked_engine
 
-    master = _textured()
-    old_tee, new_tee = (205, 196, 170), (205, 196, 152)  # about 7 CIE76 apart: a visibly different garment
-    master[60:180, 50:150] = old_tee
-    cand = master.copy()
-    cand[60:180, 50:150] = new_tee
-    editable = np.zeros(master.shape[:2], bool)
-    editable[50:190, 40:160] = True
-    bundle = masks.from_arrays(editable)
     m_img = Image.fromarray(master.astype(np.uint8), "RGB")
     p = canvas.place(m_img.size)
     buf = io.BytesIO()
@@ -370,10 +364,57 @@ def test_finish_with_a_mask_bundle_keeps_the_customer_garment_colour_close_to_th
         mask_png=None, bundle=bundle, prompt="", garment_sha256=hashlib.sha256(b"g").hexdigest(),
     )  # fmt: skip
     out = io.BytesIO()
-    canvas.to_canvas(Image.fromarray(cand.astype(np.uint8), "RGB"), p).save(out, "PNG")
+    canvas.to_canvas(Image.fromarray(np.clip(cand, 0, 255).astype(np.uint8), "RGB"), p).save(out, "PNG")
     comp = locked_engine.finish(lp, out.getvalue())
     with Image.open(io.BytesIO(comp.png)) as im:
-        got = np.asarray(im.convert("RGB"), np.float32)[80:160, 70:130].reshape(-1, 3).mean(axis=0)
-    assert np.abs(got - np.array(new_tee)).max() < 3, got  # the customer's colour, not the library garment's
+        return np.asarray(im.convert("RGB"), np.float32), comp
+
+
+def _tee_scene():
+    master = _textured()
+    master[TEE] = OLD_TEE
+    return master
+
+
+def _tee_colour(img: np.ndarray) -> np.ndarray:
+    return img[80:160, 70:130].reshape(-1, 3).mean(axis=0)
+
+
+def test_finish_with_a_mask_bundle_keeps_the_customer_garment_colour_close_to_the_old_one():
+    """Regression (audit 2026-12-28): with an approved bundle the restore ran only inside the editable area, i.e. on
+    the new garment, and gave the library garment back wherever the customer's garment was a similar colour (a
+    cream tee replaced by an ivory one came back cream). Everything outside the bundle is the master's already."""
+    master = _tee_scene()
+    cand = master.copy()
+    cand[TEE] = NEW_TEE
+    editable = np.zeros(master.shape[:2], bool)
+    editable[50:190, 40:160] = True
+    got, comp = _finish_tee(cand, master, masks.from_arrays(editable))
+    assert np.abs(_tee_colour(got) - np.array(NEW_TEE)).max() < 3, _tee_colour(got)  # the customer's colour
     assert comp.protected_changed == 0
-    assert comp.refine["restore"]["reason"] == "mask_bundle"
+    assert comp.refine["restore"] == {"applied": False, "reason": "mask_bundle"}
+
+
+def test_finish_without_a_mask_bundle_never_restores_over_the_customer_garment():
+    """Regression (audit 2026-12-28): without a bundle the grade fit learned the provider's scene grade and applied
+    its inverse to the garment too, and the restore then pasted the library garment over it wherever the colours
+    came close (an ivory tee on a cream-tee photo came back cream). Nothing tells garment from scene without a
+    mask, so the restore is off until a bundle exists; the provider's own scene pixels are kept as they are."""
+    master = _tee_scene()
+    cand = np.clip((master - 128) * 1.15 + 128, 0, 255)  # the provider's punchier grade of the scene...
+    cand[TEE] = NEW_TEE  # ...with the customer's garment, drawn in its true colour
+    got, comp = _finish_tee(cand, master, None)
+    assert np.abs(_tee_colour(got) - np.array(NEW_TEE)).max() < 3, _tee_colour(got)
+    assert comp.refine["restore"] == {"applied": False, "reason": "no_mask_bundle"}
+    assert not comp.protected_checked  # and preservation stays unproven (QA: UNKNOWN), not claimed
+    from app.locked import canvas
+
+    p = canvas.place((master.shape[1], master.shape[0]))
+    sent = Image.fromarray(np.clip(cand, 0, 255).astype(np.uint8), "RGB")
+    provider = np.asarray(canvas.from_canvas(canvas.to_canvas(sent, p), p), np.float32)  # the same resampling
+    corner = (slice(5, 40), slice(160, 195))
+    # trade-off: the scene keeps the provider's grade - no restore, no grade correction. Only zero-mean monochrome
+    # film grain (grain match) is added, so the mean colour is the provider's and the pixels are not the master's.
+    assert np.abs(got[corner].mean(axis=(0, 1)) - provider[corner].mean(axis=(0, 1))).max() < 1.0
+    assert np.abs(got[corner] - master[corner]).mean() > 3.0
+    assert comp.refine["grain"]["applied"]  # the grain is still matched to the photograph

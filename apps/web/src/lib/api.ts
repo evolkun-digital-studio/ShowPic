@@ -273,10 +273,12 @@ export const api = {
   redo: (shootId: string, outputId: string, reason: RedoReason) =>
     post<Output>(`/v1/shoots/${shootId}/outputs/${outputId}/redo`, { reason }),
   finalize: (shootId: string) => post<Shoot>(`/v1/shoots/${shootId}/finalize`),
-  /** Saves the metadata-free copy of one kept image (the server cleans it first if needed). */
-  downloadOutput: (o: Pick<Output, "download_url" | "position">) => {
+  /** Saves the metadata-free copy of one kept image (the server cleans it first if needed). png: the lossless
+   *  full-size master. jpeg: one high-quality (q95, 4:4:4) encode of it at the same size - a smaller file. */
+  downloadOutput: (o: Pick<Output, "download_url" | "position">, format: "png" | "jpeg" = "png") => {
     if (!o.download_url) throw new ApiError(403, "not_kept", "Keep this image to download it");
-    return downloadFile(o.download_url, "GET", `image_${o.position + 1}.png`);
+    const url = format === "jpeg" ? `${o.download_url}${o.download_url.includes("?") ? "&" : "?"}format=jpeg` : o.download_url;
+    return downloadFile(url, "GET", `image_${o.position + 1}.${format === "jpeg" ? "jpg" : "png"}`);
   },
   /** Saves a zip of the metadata-free copies of every kept image in the shoot. */
   downloadKeptZip: (shootId: string) => downloadFile(`${API_URL}/v1/shoots/${shootId}/download-zip`, "POST", "shoot.zip"),

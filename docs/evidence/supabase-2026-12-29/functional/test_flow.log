@@ -1,0 +1,33 @@
+................                                                         [100%]
+=============================== warnings summary ===============================
+tests/test_flow.py: 109 warnings
+  /opt/venv/lib/python3.12/site-packages/botocore/auth.py:424: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    datetime_now = datetime.datetime.utcnow()
+
+tests/test_flow.py::test_realistic_prompt_varies_pose_and_keeps_rules
+  tests/test_flow.py:252: PytestWarning: The test <Function test_realistic_prompt_varies_pose_and_keeps_rules> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_realistic_prompt_varies_pose_and_keeps_rules():
+
+tests/test_flow.py::test_look_prompt_contains_choices_and_keeps_rules
+  tests/test_flow.py:287: PytestWarning: The test <Function test_look_prompt_contains_choices_and_keeps_rules> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_look_prompt_contains_choices_and_keeps_rules():
+
+tests/test_flow.py::test_look_vary_model_changes_person_but_keeps_fixed_fields
+  tests/test_flow.py:307: PytestWarning: The test <Function test_look_vary_model_changes_person_but_keeps_fixed_fields> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_look_vary_model_changes_person_but_keeps_fixed_fields():
+
+tests/test_flow.py::test_look_always_has_adult_age
+  tests/test_flow.py:320: PytestWarning: The test <Function test_look_always_has_adult_age> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_look_always_has_adult_age():
+
+tests/test_flow.py::test_look_brand_model_overrides_appearance_but_not_styling
+  tests/test_flow.py:332: PytestWarning: The test <Function test_look_brand_model_overrides_appearance_but_not_styling> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_look_brand_model_overrides_appearance_but_not_styling():
+
+tests/test_flow.py::test_look_custom_mode_only_adds_explicit_choices_and_flatlay_skips_model
+  tests/test_flow.py:341: PytestWarning: The test <Function test_look_custom_mode_only_adds_explicit_choices_and_flatlay_skips_model> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_look_custom_mode_only_adds_explicit_choices_and_flatlay_skips_model():
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+------------------ generated xml file: /results/test_flow.xml ------------------
+16 passed, 115 warnings in 78.59s (0:01:18)

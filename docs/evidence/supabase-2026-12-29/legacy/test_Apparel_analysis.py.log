@@ -1,0 +1,16 @@
+...                                                                      [100%]
+=============================== warnings summary ===============================
+tests/test_Apparel_analysis.py::test_failed_analysis_rejects_instead_of_hanging
+tests/test_Apparel_analysis.py::test_failed_analysis_rejects_instead_of_hanging
+tests/test_Apparel_analysis.py::test_failed_analysis_rejects_instead_of_hanging
+tests/test_Apparel_analysis.py::test_unexpected_error_also_rejects
+tests/test_Apparel_analysis.py::test_unexpected_error_also_rejects
+tests/test_Apparel_analysis.py::test_sweep_ends_analysis_stuck_after_timeout
+tests/test_Apparel_analysis.py::test_sweep_ends_analysis_stuck_after_timeout
+tests/test_Apparel_analysis.py::test_sweep_ends_analysis_stuck_after_timeout
+tests/test_Apparel_analysis.py::test_sweep_ends_analysis_stuck_after_timeout
+  /opt/venv/lib/python3.12/site-packages/botocore/auth.py:424: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    datetime_now = datetime.datetime.utcnow()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+3 passed, 9 warnings in 4.32s

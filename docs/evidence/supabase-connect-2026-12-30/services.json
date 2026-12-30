@@ -1,0 +1,26 @@
+[
+  {
+    "database": "Supabase",
+    "port": 5432,
+    "query_ok": true,
+    "mock_ai": true,
+    "broker_database": "9",
+    "service": "fashion-studio-api-1"
+  },
+  {
+    "database": "Supabase",
+    "port": 5432,
+    "query_ok": true,
+    "mock_ai": true,
+    "broker_database": "9",
+    "service": "fashion-studio-worker-1"
+  },
+  {
+    "database": "Supabase",
+    "port": 5432,
+    "query_ok": true,
+    "mock_ai": true,
+    "broker_database": "9",
+    "service": "fashion-studio-beat-1"
+  }
+]

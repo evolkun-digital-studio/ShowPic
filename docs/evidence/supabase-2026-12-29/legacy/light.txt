@@ -1,0 +1,9 @@
+tests/test_admin_auth.py rc=0 1 passed, 1 warning in 12.95s [29s]
+tests/test_dataset_admin.py rc=0 7 passed, 1 warning in 36.86s [54s]
+tests/test_files.py rc=0 12 passed, 10 warnings in 13.43s [25s]
+tests/test_qa_gate.py rc=137 ......... [39s]
+tests/test_site_images.py rc=0 3 passed, 8 warnings in 9.55s [20s]
+tests/test_style_library.py rc=137 ................................................. [52s]
+tests/test_style_library_private.py rc=0 7 passed, 3 skipped, 1 warning in 10.90s [23s]
+tests/test_tool_registry.py rc=0 2 passed, 17 warnings in 8.44s [17s]
+LIGHTDONE

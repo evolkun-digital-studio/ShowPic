@@ -50,7 +50,9 @@ async def sign_uploads(body: SignIn, user: CurrentUser = Depends(current_user)):
 # ---------- Apparels ----------
 class ApparelIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
-    category: str = "top"
+    # Required, no default: a garment sent as the wrong type is dressed as that type (audit 2026-12-28: jeans sent
+    # with the old "top" default came back as a jacket). Missing -> 422, never reinterpreted.
+    category: str
     source_keys: list[str] = Field(min_length=1, max_length=5, description="Front shot first, then back/detail shots")
 
 

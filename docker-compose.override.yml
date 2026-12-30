@@ -1,4 +1,13 @@
+# Development overrides, loaded automatically by `docker compose up`.
 services:
+  # Celery never reloads code by itself: with the plain command from docker-compose.yml the worker keeps running
+  # whatever backend/app contained when it started, while the api (uvicorn --reload) and the repo move on.
+  # app.scripts.dev_worker restarts Celery whenever a mounted .py or .json file changes, after a warm shutdown so
+  # running (paid) generations finish first. It does not re-read .env: for that, recreate the container with
+  # `docker compose up -d --force-recreate worker`.
+  worker:
+    command: python -m app.scripts.dev_worker -A app.workers.celery_app worker -Q realtime,batch,exports,maintenance -P threads -c 8 --loglevel=INFO
+
   web:
     build:
       target: deps

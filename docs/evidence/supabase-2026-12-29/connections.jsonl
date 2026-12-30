@@ -1,0 +1,2 @@
+{"cold_checkout_ms": 1399.54, "warm_checkout_including_pre_ping_ms": {"n": 50, "p50": 48.0, "p95": 69.37, "p99": 293.87}, "select_round_trip_ms": {"n": 50, "p50": 98.43, "p95": 346.28, "p99": 353.13}, "pool_size": 1, "concurrency": 1}
+{"idle_in_transaction": 0, "oldest": "None"}

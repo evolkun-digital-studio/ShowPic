@@ -73,7 +73,7 @@ def plan(
         raise LockedRefused(f"mask_bundle_invalid: {exc}") from exc
     face = (settings.locked_face_refresh if face_refresh is None else face_refresh) and preflight.view(entry) != "back"
     reference_upper_layer = preflight.has_visible_upper_underlayer(entry, decision.slot)
-    p = canvas.place(master.size)
+    p = canvas.place(master.size, settings.locked_canvas)
     base_png = _png(canvas.to_canvas(master, p))
     mask_png = masks.provider_mask_png(bundle, p.canvas_size, p.box, face) if bundle is not None else None
     return LockedPlan(
@@ -101,6 +101,10 @@ def plan(
             "master_size": list(master.size),
             "canvas": p.size_str,
             "canvas_box": list(p.box),
+            "canvas_mode": "native" if p.canvas_size not in canvas.PROVIDER_SIZES else "standard",
+            # master px -> provider px. Below 1 the provider renders fewer pixels than the photograph has and the
+            # result is scaled back up: that much of the photo's fine detail cannot come back.
+            "provider_scale": round((p.box[2] - p.box[0]) / master.size[0], 3),
             "mask_bundle": bundle is not None,
             "face_refresh": face,
             "face_variation": settings.locked_face_variation and preflight.view(entry) != "back",
@@ -129,11 +133,14 @@ def finish(lp: LockedPlan, provider_png: bytes) -> composite.CompositeResult:
                 seed=lp.seed, skin=settings.locked_skin_match, grain=settings.locked_grain_match,
                 # With a bundle every pixel outside the editable area is the master's already, and inside it is the
                 # new garment (and face): restoring there gives the library garment back where the customer's is a
-                # similar colour. The restore is for the no-bundle case only.
+                # similar colour. Without one the same happens anywhere (no mask tells garment from scene), so the
+                # restore runs only when explicitly enabled for evaluation (settings.locked_restore_reference).
                 restore_reference=settings.locked_restore_reference and b is None,
             )  # fmt: skip
-            if b is not None and settings.locked_restore_reference:
+            if b is not None:
                 report["restore"] = {"applied": False, "reason": "mask_bundle"}
+            elif not settings.locked_restore_reference:
+                report["restore"] = {"applied": False, "reason": "no_mask_bundle"}
         except Exception as exc:  # finishing is an improvement, never a reason to lose the image
             log.exception("locked finishing skipped")
             report = {"error": type(exc).__name__}

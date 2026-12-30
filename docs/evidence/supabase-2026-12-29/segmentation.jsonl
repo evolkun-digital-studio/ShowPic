@@ -1,0 +1,4 @@
+{"model_bytes": 176194565, "model_sha256": "6d2cbc27bfbdc989e1fd325656d65902ecc6a3ccbe94b2d3655ec114efcb128e"}
+{"session": "Unet2ClothSession", "providers": ["CPUExecutionProvider"], "load_seconds": 5.1}
+{"sample": "stored-mock", "output_id": "e816407d-3890-4203-94a9-1ab05c33e689", "image_size": [1024, 1536], "raw_model_masks": [{"region": "upper", "coverage": 1e-05}, {"region": "lower", "coverage": 0.0}, {"region": "full", "coverage": 0.04422}], "selected_source": "fallback", "selected_coverage": 0.171753, "inference_seconds": 49.32, "ml_success": false}
+{"sample": "real-library", "output_id": null, "image_size": [750, 938], "raw_model_masks": [{"region": "upper", "coverage": 0.000256}, {"region": "lower", "coverage": 0.095422}, {"region": "full", "coverage": 0.0}], "selected_source": "fallback", "selected_coverage": 0.752417, "inference_seconds": 33.31, "ml_success": false}

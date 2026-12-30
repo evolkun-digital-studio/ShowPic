@@ -1,0 +1,1 @@
+{"profile_written": true, "session_pooler_port": 5432, "async_pool_cap": 1, "sync_pool_cap": 1, "paid_ai_disabled": true, "existing_database_bootstrap_skipped": true, "previous_env_backed_up": true}

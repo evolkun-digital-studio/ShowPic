@@ -16,7 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
-from app.ai import imaging, prompts, style_library
+from app.ai import export, imaging, prompts, style_library
 from app.ai.tools import ReferenceOut, ShootIn, registry
 from app.ai.tools.base import REFERENCE_MODE_REMOVED
 from app.contracts.quality import AcceptanceDecision, QAVerdict, gate_for_output
@@ -334,7 +334,7 @@ async def reference_compatibility(
         raise not_found("Apparel")
     out = []
     for entry in style_library.load_library():
-        d = preflight.decide(apparel.category, apparel.Apparel_json, entry)
+        d = preflight.decide(apparel.category, apparel.Apparel_json, entry, len(apparel.source_keys))
         out.append(ReferenceCompatibility(style_id=entry["id"], name=display_name(entry), compatible=d.compatible,
                                           reason=d.reason, message=d.message))  # fmt: skip
     return out
@@ -367,7 +367,8 @@ async def create_shoot(
         if body.style_id not in {e["id"] for e in style_library.load_library()}:
             raise AppError("incompatible_reference", "This library photo is not available", 422,
                            {"reason": "unknown_reference"})
-        decision = preflight.decide(apparel.category, apparel.Apparel_json, style_library.get_entry(body.style_id))
+        decision = preflight.decide(apparel.category, apparel.Apparel_json, style_library.get_entry(body.style_id),
+                                    len(apparel.source_keys))  # fmt: skip
         if not decision.compatible:
             raise AppError(
                 "incompatible_reference", decision.message, 422,
@@ -385,6 +386,7 @@ async def create_shoot(
     if body.prompt_mode == "custom":
         if len(custom) < 10:
             raise AppError("prompt_too_short", "Describe the scene and model in at least a few words", 400)
+        await db.commit()  # reads only so far: give the connection back during the moderation call
         await _moderate_text(custom)
 
     cost = body.num_images * preset.credits_per_image
@@ -476,6 +478,7 @@ async def shoot_events(
     """Server-sent events. Sends a keep-alive comment every 15 s so proxies (Cloudflare ~100 s) keep it open.
     Clients refetch GET /shoots/{id} on each event; polling every 3 s is the fallback."""
     await get_shoot(db, user, shoot_id)
+    await db.rollback()  # authorization was read-only; the event stream may stay open for ten minutes
 
     async def stream():
         pubsub = async_redis.pubsub()
@@ -583,6 +586,30 @@ async def _clean_key(out: Output) -> str:
         raise AppError("cleaning_failed", "Could not remove the image's metadata; try again in a moment", 503) from exc
 
 
+def _jpeg_export_key(png_clean_key: str) -> str:
+    return os.path.splitext(png_clean_key)[0] + ".jpg"
+
+
+async def _clean_jpeg_key(out: Output) -> str:
+    """The clean JPEG export's key, built once and stored next to the clean PNG: one q95 4:4:4 encode of the lossless
+    master (app.ai.export), then through the cleaner like every download (metadata stripped, AI label added)."""
+    key = _jpeg_export_key(await _clean_key(out))
+    if await run_in_threadpool(storage.head, key) is not None:
+        return key
+
+    def build() -> None:
+        jpeg = export.jpeg_export(storage.get_bytes(out.image_key))
+        storage.put_bytes(key, cleaning.clean_image(jpeg, "output.jpg"), "image/jpeg")  # same cleaner as the PNG
+
+    try:
+        await run_in_threadpool(build)
+    except export.NotLossless as exc:  # never a JPEG of a JPEG: the PNG download is the faithful copy
+        raise AppError("jpeg_unavailable", "This image can only be downloaded as PNG", 409) from exc
+    except CleanerError as exc:
+        raise AppError("cleaning_failed", "Could not remove the image's metadata; try again in a moment", 503) from exc
+    return key
+
+
 def _attachment(filename: str) -> dict:
     return {"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "private, no-store"}
 
@@ -593,8 +620,10 @@ async def download_output(
     output_id: uuid.UUID,
     user: CurrentUser = Depends(current_user),
     db: AsyncSession = Depends(get_db),
+    format: Literal["png", "jpeg"] = Query("png"),
 ):
-    """Stream the metadata-free copy of a kept image. Never serves the raw generated file."""
+    """Stream the metadata-free copy of a kept image. Never serves the raw generated file.
+    png (default): the lossless master at full size. jpeg: one q95 4:4:4 encode of it, same size (app.ai.export)."""
     shoot = await get_shoot(db, user, shoot_id)  # 404 for other workspaces
     out = await db.scalar(select(Output).where(Output.id == output_id, Output.shoot_id == shoot.id))
     if not out:
@@ -603,10 +632,12 @@ async def download_output(
         raise AppError("not_kept", "Keep this image to download it", 403)
     _require_accepted(out)  # a later re-check can block an image that was kept earlier
     await rate_limit(f"download:{user.workspace_id}", 120)
-    key = await _clean_key(out)
+    filename = f"{await _download_base(db, shoot)}_{out.position + 1}"
+    await db.commit()  # reads only: no connection is held while the copy is cleaned and fetched
+    key = await (_clean_jpeg_key(out) if format == "jpeg" else _clean_key(out))
     obj = await run_in_threadpool(storage.internal.get_object, Bucket=settings.s3_bucket, Key=key)
     ext = os.path.splitext(key)[1] or ".png"
-    headers = _attachment(f"{await _download_base(db, shoot)}_{out.position + 1}{ext}")
+    headers = _attachment(f"{filename}{ext}")
     if obj.get("ContentLength") is not None:
         headers["Content-Length"] = str(obj["ContentLength"])
     return StreamingResponse(
@@ -631,6 +662,7 @@ async def download_zip(
         _require_accepted(o)
     await rate_limit(f"download:{user.workspace_id}", 120)
     base = await _download_base(db, shoot)
+    await db.commit()  # reads only: no connection is held while copies are cleaned and the zip is built
     keys = [(o.position, await _clean_key(o)) for o in kept]
 
     def build():
@@ -887,6 +919,7 @@ async def start_job(
         priority="exports" if tool == "remove_background" else "realtime",
     )
     engine.validate(shoot, p)
+    await db.commit()  # reads only so far (shoot is not added yet): no connection held during moderation and storage
     if getattr(p, "custom_scene", None):
         await _moderate_text(p.custom_scene)
     if body.source_keys:

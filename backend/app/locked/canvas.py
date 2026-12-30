@@ -7,11 +7,22 @@ grid. Padding is never part of the output: an edit that "extends the scene" into
 """
 
 from dataclasses import dataclass
+from typing import Literal
 
 from PIL import Image
 
 PROVIDER_SIZES = ((1024, 1024), (1024, 1536), (1536, 1024))
 PAD_COLOUR = (128, 128, 128)
+
+# "native" canvas (settings.locked_canvas): the master is sent at its own pixel size, padded to the next multiple of
+# NATIVE_MULTIPLE, so nothing is scaled on the way to the provider or back. The standard sizes cap the render at
+# 1024 px wide: a 1440x1920 master is rendered at 1024x1365 and scaled back up 1.41x (audit 2026-12-28: about a third
+# of the photograph's finest detail does not survive that). The OpenAI SDK documents arbitrary WIDTHxHEIGHT sizes
+# (multiples of 16, aspect 1:3..3:1, experimental above 2560x1440) for gpt-image-2 / 2.5; that the configured model
+# accepts them is NOT verified here - native is opt-in until one authorised call confirms it.
+NATIVE_MULTIPLE = 16
+NATIVE_MAX_PIXELS = 2560 * 1440  # above this the provider calls sizes experimental: fall back to standard
+CanvasMode = Literal["standard", "native"]
 
 
 @dataclass(frozen=True)
@@ -32,8 +43,28 @@ def best_size(master_size: tuple[int, int]) -> tuple[int, int]:
     return min(PROVIDER_SIZES, key=lambda s: abs(s[0] / s[1] - aspect))
 
 
-def place(master_size: tuple[int, int]) -> Placement:
+def native_size(master_size: tuple[int, int]) -> tuple[int, int] | None:
+    """The smallest provider size that holds the master unscaled, or None when the provider would not accept it."""
     w, h = master_size
+    cw = -(-w // NATIVE_MULTIPLE) * NATIVE_MULTIPLE
+    ch = -(-h // NATIVE_MULTIPLE) * NATIVE_MULTIPLE
+    if cw * ch > NATIVE_MAX_PIXELS or not (1 / 3 <= cw / ch <= 3):
+        return None
+    return cw, ch
+
+
+def place(master_size: tuple[int, int], mode: CanvasMode = "standard") -> Placement:
+    """Where the master sits on the provider canvas. native: unscaled when the standard canvas would shrink it (a
+    master smaller than the standard canvas is rendered larger and scaled down there, which loses nothing) and
+    native_size allows it; otherwise standard."""
+    w, h = master_size
+    sw, sh = best_size(master_size)
+    shrinks = min(sw / w, sh / h) < 1
+    native = native_size(master_size) if mode == "native" and shrinks else None
+    if native is not None:
+        cw, ch = native
+        left, top = (cw - w) // 2, (ch - h) // 2
+        return Placement(master_size, native, (left, top, left + w, top + h))
     cw, ch = best_size(master_size)
     scale = min(cw / w, ch / h)
     pw, ph = max(1, round(w * scale)), max(1, round(h * scale))

@@ -1,0 +1,45 @@
+...........                                                              [100%]
+=============================== warnings summary ===============================
+tests/test_qa_gate.py: 25 warnings
+  /opt/venv/lib/python3.12/site-packages/botocore/auth.py:424: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    datetime_now = datetime.datetime.utcnow()
+
+tests/test_qa_gate.py::test_acceptance_rules[checks0-True]
+  tests/test_qa_gate.py:25: PytestWarning: The test <Function test_acceptance_rules[checks0-True]> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    @pytest.mark.parametrize(
+
+tests/test_qa_gate.py::test_acceptance_rules[checks1-False]
+  tests/test_qa_gate.py:25: PytestWarning: The test <Function test_acceptance_rules[checks1-False]> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    @pytest.mark.parametrize(
+
+tests/test_qa_gate.py::test_acceptance_rules[checks2-False]
+  tests/test_qa_gate.py:25: PytestWarning: The test <Function test_acceptance_rules[checks2-False]> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    @pytest.mark.parametrize(
+
+tests/test_qa_gate.py::test_acceptance_rules[checks3-True]
+  tests/test_qa_gate.py:25: PytestWarning: The test <Function test_acceptance_rules[checks3-True]> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    @pytest.mark.parametrize(
+
+tests/test_qa_gate.py::test_acceptance_rules[checks4-False]
+  tests/test_qa_gate.py:25: PytestWarning: The test <Function test_acceptance_rules[checks4-False]> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    @pytest.mark.parametrize(
+
+tests/test_qa_gate.py::test_acceptance_rules[checks5-True]
+  tests/test_qa_gate.py:25: PytestWarning: The test <Function test_acceptance_rules[checks5-True]> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    @pytest.mark.parametrize(
+
+tests/test_qa_gate.py::test_acceptance_rules[checks6-False]
+  tests/test_qa_gate.py:25: PytestWarning: The test <Function test_acceptance_rules[checks6-False]> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    @pytest.mark.parametrize(
+
+tests/test_qa_gate.py::test_acceptance_rules[checks7-False]
+  tests/test_qa_gate.py:25: PytestWarning: The test <Function test_acceptance_rules[checks7-False]> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    @pytest.mark.parametrize(
+
+tests/test_qa_gate.py::test_round_trip_and_strict_parsing
+  tests/test_qa_gate.py:42: PytestWarning: The test <Function test_round_trip_and_strict_parsing> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_round_trip_and_strict_parsing():
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+---------------- generated xml file: /results/test_qa_gate.xml -----------------
+11 passed, 34 warnings in 22.46s

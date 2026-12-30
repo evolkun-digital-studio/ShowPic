@@ -1,0 +1,352 @@
+[
+  {
+    "module": "tests/test_Apparel_analysis.py",
+    "exit": 0,
+    "seconds": 14.8,
+    "tests": 3,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 3
+  },
+  {
+    "module": "tests/test_admin_auth.py",
+    "exit": 0,
+    "seconds": 14.2,
+    "tests": 1,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 1
+  },
+  {
+    "module": "tests/test_cleaning.py",
+    "exit": 0,
+    "seconds": 79.6,
+    "tests": 11,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 11
+  },
+  {
+    "module": "tests/test_colour_face_refresh.py",
+    "exit": 0,
+    "seconds": 25.8,
+    "tests": 24,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 24
+  },
+  {
+    "module": "tests/test_credit_state.py",
+    "exit": 0,
+    "seconds": 32.9,
+    "tests": 7,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 7
+  },
+  {
+    "module": "tests/test_dataset_admin.py",
+    "exit": 0,
+    "seconds": 40.3,
+    "tests": 7,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 7
+  },
+  {
+    "module": "tests/test_dataset_export.py",
+    "exit": 0,
+    "seconds": 28.3,
+    "tests": 28,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 28
+  },
+  {
+    "module": "tests/test_files.py",
+    "exit": 0,
+    "seconds": 13.9,
+    "tests": 12,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 12
+  },
+  {
+    "module": "tests/test_flow.py",
+    "exit": 0,
+    "seconds": 87.0,
+    "tests": 16,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 16
+  },
+  {
+    "module": "tests/test_garment_back.py",
+    "exit": 0,
+    "seconds": 68.3,
+    "tests": 18,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 18
+  },
+  {
+    "module": "tests/test_generation_speed.py",
+    "exit": 0,
+    "seconds": 69.9,
+    "tests": 12,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 12
+  },
+  {
+    "module": "tests/test_image_quality.py",
+    "exit": 0,
+    "seconds": 41.0,
+    "tests": 17,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 17
+  },
+  {
+    "module": "tests/test_ledger.py",
+    "exit": 0,
+    "seconds": 9.5,
+    "tests": 4,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 4
+  },
+  {
+    "module": "tests/test_outbox_leases.py",
+    "exit": 0,
+    "seconds": 112.0,
+    "tests": 6,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 6
+  },
+  {
+    "module": "tests/test_previews.py",
+    "exit": 0,
+    "seconds": 138.3,
+    "tests": 9,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 9
+  },
+  {
+    "module": "tests/test_qa.py",
+    "exit": 0,
+    "seconds": 43.0,
+    "tests": 8,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 8
+  },
+  {
+    "module": "tests/test_qa_gate.py",
+    "exit": 0,
+    "seconds": 31.8,
+    "tests": 11,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 11
+  },
+  {
+    "module": "tests/test_reference_locked.py",
+    "exit": 0,
+    "seconds": 177.3,
+    "tests": 59,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 59
+  },
+  {
+    "module": "tests/test_references.py",
+    "exit": 0,
+    "seconds": 22.1,
+    "tests": 3,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 3
+  },
+  {
+    "module": "tests/test_site_images.py",
+    "exit": 0,
+    "seconds": 9.9,
+    "tests": 3,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 3
+  },
+  {
+    "module": "tests/test_style_library.py",
+    "exit": 0,
+    "seconds": 34.0,
+    "tests": 50,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 50
+  },
+  {
+    "module": "tests/test_style_library_private.py",
+    "exit": 0,
+    "seconds": 17.3,
+    "tests": 10,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 3,
+    "passed": 7
+  },
+  {
+    "module": "tests/test_style_match.py",
+    "exit": 0,
+    "seconds": 12.6,
+    "tests": 7,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 7
+  },
+  {
+    "module": "tests/test_supabase_regressions.py",
+    "exit": 0,
+    "seconds": 21.4,
+    "tests": 7,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 7
+  },
+  {
+    "module": "tests/test_tool_ai_model_tryon.py",
+    "exit": 0,
+    "seconds": 15.8,
+    "tests": 1,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 1
+  },
+  {
+    "module": "tests/test_tool_change_pose.py",
+    "exit": 0,
+    "seconds": 19.2,
+    "tests": 2,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 2
+  },
+  {
+    "module": "tests/test_tool_change_scene.py",
+    "exit": 0,
+    "seconds": 25.0,
+    "tests": 2,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 2
+  },
+  {
+    "module": "tests/test_tool_colour_changer.py",
+    "exit": 0,
+    "seconds": 14.6,
+    "tests": 1,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 1
+  },
+  {
+    "module": "tests/test_tool_dress_tryon.py",
+    "exit": 0,
+    "seconds": 13.2,
+    "tests": 1,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 1
+  },
+  {
+    "module": "tests/test_tool_enhance_image.py",
+    "exit": 0,
+    "seconds": 15.0,
+    "tests": 1,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 1
+  },
+  {
+    "module": "tests/test_tool_flatlay.py",
+    "exit": 0,
+    "seconds": 13.2,
+    "tests": 1,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 1
+  },
+  {
+    "module": "tests/test_tool_model_changer.py",
+    "exit": 0,
+    "seconds": 15.5,
+    "tests": 2,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 2
+  },
+  {
+    "module": "tests/test_tool_photo_angle.py",
+    "exit": 0,
+    "seconds": 21.1,
+    "tests": 1,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 1
+  },
+  {
+    "module": "tests/test_tool_registry.py",
+    "exit": 0,
+    "seconds": 12.5,
+    "tests": 2,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 2
+  },
+  {
+    "module": "tests/test_tool_remove_background.py",
+    "exit": 0,
+    "seconds": 21.8,
+    "tests": 1,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 1
+  }
+]

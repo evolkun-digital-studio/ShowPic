@@ -1,0 +1,61 @@
+FFF.FF                                                                   [100%]
+=================================== FAILURES ===================================
+________________ test_release_refuses_uncommitted_writes[dirty] ________________
+tests/test_supabase_regressions.py:33: in test_release_refuses_uncommitted_writes
+    with pytest.raises(RuntimeError, match="pending writes"):
+E   Failed: DID NOT RAISE <class 'RuntimeError'>
+---------------------------- Captured stdout setup -----------------------------
+seeded 9 presets
+_________________ test_release_refuses_uncommitted_writes[new] _________________
+tests/test_supabase_regressions.py:33: in test_release_refuses_uncommitted_writes
+    with pytest.raises(RuntimeError, match="pending writes"):
+E   Failed: DID NOT RAISE <class 'RuntimeError'>
+_______________ test_release_refuses_uncommitted_writes[deleted] _______________
+tests/test_supabase_regressions.py:33: in test_release_refuses_uncommitted_writes
+    with pytest.raises(RuntimeError, match="pending writes"):
+E   Failed: DID NOT RAISE <class 'RuntimeError'>
+__________ test_lost_lease_during_upload_deletes_only_losing_objects ___________
+tests/test_supabase_regressions.py:87: in test_lost_lease_during_upload_deletes_only_losing_objects
+    assert {k for k, _ in storage.list_keys(prefix)} == before
+E   AssertionError: assert {'ws/a527b52e...29382fbf.jpg'} == {'ws/a527b52e...29382fbf.jpg'}
+E     
+E     Extra items in the left set:
+E     'ws/a527b52e-01c6-40db-ab03-5a2c4061971d/outputs/8d735982-9eb9-4ea1-9326-6c35cd75fd86/0-f890eabf.png'
+E     'ws/a527b52e-01c6-40db-ab03-5a2c4061971d/display/8d735982-9eb9-4ea1-9326-6c35cd75fd86/0-cf69ce46.jpg'
+E     'ws/a527b52e-01c6-40db-ab03-5a2c4061971d/previews/8d735982-9eb9-4ea1-9326-6c35cd75fd86/0-b758cd0a.jpg'
+E     Use -v to get more diff
+_____________ test_sse_releases_read_transaction_before_streaming ______________
+tests/test_supabase_regressions.py:106: in test_sse_releases_read_transaction_before_streaming
+    assert not db.in_transaction()
+E   assert not True
+E    +  where True = in_transaction()
+E    +    where in_transaction = <sqlalchemy.ext.asyncio.session.AsyncSession object at 0x798631a56ae0>.in_transaction
+=============================== warnings summary ===============================
+tests/test_supabase_regressions.py: 12 warnings
+  /opt/venv/lib/python3.12/site-packages/botocore/auth.py:424: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    datetime_now = datetime.datetime.utcnow()
+
+tests/test_supabase_regressions.py::test_release_refuses_uncommitted_writes[dirty]
+  tests/test_supabase_regressions.py:18: PytestWarning: The test <Function test_release_refuses_uncommitted_writes[dirty]> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    @pytest.mark.parametrize("mutation", ["dirty", "new", "deleted"])
+
+tests/test_supabase_regressions.py::test_release_refuses_uncommitted_writes[new]
+  tests/test_supabase_regressions.py:18: PytestWarning: The test <Function test_release_refuses_uncommitted_writes[new]> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    @pytest.mark.parametrize("mutation", ["dirty", "new", "deleted"])
+
+tests/test_supabase_regressions.py::test_release_refuses_uncommitted_writes[deleted]
+  tests/test_supabase_regressions.py:18: PytestWarning: The test <Function test_release_refuses_uncommitted_writes[deleted]> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    @pytest.mark.parametrize("mutation", ["dirty", "new", "deleted"])
+
+tests/test_supabase_regressions.py::test_release_returns_connection_without_overwriting_concurrent_update
+  tests/test_supabase_regressions.py:40: PytestWarning: The test <Function test_release_returns_connection_without_overwriting_concurrent_update> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_release_returns_connection_without_overwriting_concurrent_update():
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/test_supabase_regressions.py::test_release_refuses_uncommitted_writes[dirty]
+FAILED tests/test_supabase_regressions.py::test_release_refuses_uncommitted_writes[new]
+FAILED tests/test_supabase_regressions.py::test_release_refuses_uncommitted_writes[deleted]
+FAILED tests/test_supabase_regressions.py::test_lost_lease_during_upload_deletes_only_losing_objects
+FAILED tests/test_supabase_regressions.py::test_sse_releases_read_transaction_before_streaming
+5 failed, 1 passed, 16 warnings in 19.42s

@@ -1,0 +1,132 @@
+[
+  {
+    "method": "GET",
+    "path": "/v1/admin/homepage/hero",
+    "database_admin_guard": true
+  },
+  {
+    "method": "PUT",
+    "path": "/v1/admin/homepage/hero/{slot}",
+    "database_admin_guard": true
+  },
+  {
+    "method": "PUT",
+    "path": "/v1/admin/homepage/images/{slot}",
+    "database_admin_guard": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/v1/admin/homepage/images/{slot}",
+    "database_admin_guard": true
+  },
+  {
+    "method": "GET",
+    "path": "/v1/admin/auth/me",
+    "database_admin_guard": true
+  },
+  {
+    "method": "POST",
+    "path": "/v1/admin/datasets",
+    "database_admin_guard": true
+  },
+  {
+    "method": "GET",
+    "path": "/v1/admin/datasets",
+    "database_admin_guard": true
+  },
+  {
+    "method": "GET",
+    "path": "/v1/admin/style-library/{entry_id}/image",
+    "database_admin_guard": true
+  },
+  {
+    "method": "GET",
+    "path": "/v1/admin/style-library",
+    "database_admin_guard": true
+  },
+  {
+    "method": "GET",
+    "path": "/v1/admin/style-library/schema",
+    "database_admin_guard": true
+  },
+  {
+    "method": "POST",
+    "path": "/v1/admin/style-library",
+    "database_admin_guard": true
+  },
+  {
+    "method": "PUT",
+    "path": "/v1/admin/style-library/{entry_id}",
+    "database_admin_guard": true
+  },
+  {
+    "method": "PUT",
+    "path": "/v1/admin/style-library/{entry_id}/image",
+    "database_admin_guard": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/v1/admin/style-library/{entry_id}",
+    "database_admin_guard": true
+  },
+  {
+    "method": "GET",
+    "path": "/v1/admin/blogs",
+    "database_admin_guard": true
+  },
+  {
+    "method": "GET",
+    "path": "/v1/admin/blogs/media",
+    "database_admin_guard": true
+  },
+  {
+    "method": "POST",
+    "path": "/v1/admin/blogs/media",
+    "database_admin_guard": true
+  },
+  {
+    "method": "GET",
+    "path": "/v1/admin/blogs/{post_id}",
+    "database_admin_guard": true
+  },
+  {
+    "method": "POST",
+    "path": "/v1/admin/blogs",
+    "database_admin_guard": true
+  },
+  {
+    "method": "PUT",
+    "path": "/v1/admin/blogs/{post_id}",
+    "database_admin_guard": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/v1/admin/blogs/{post_id}",
+    "database_admin_guard": true
+  },
+  {
+    "method": "PATCH",
+    "path": "/v1/admin/blogs/{post_id}/schedule",
+    "database_admin_guard": true
+  },
+  {
+    "method": "PATCH",
+    "path": "/v1/admin/blogs/{post_id}/unschedule",
+    "database_admin_guard": true
+  },
+  {
+    "method": "PATCH",
+    "path": "/v1/admin/blogs/{post_id}/restore",
+    "database_admin_guard": true
+  },
+  {
+    "method": "GET",
+    "path": "/v1/admin/blogs/{post_id}/revisions",
+    "database_admin_guard": true
+  },
+  {
+    "method": "POST",
+    "path": "/v1/admin/blogs/{post_id}/revisions/{revision_id}/restore",
+    "database_admin_guard": true
+  }
+]

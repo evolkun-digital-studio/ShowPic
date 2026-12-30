@@ -12,7 +12,7 @@ does not show (the back of a garment photographed from the front) or would cut t
 
 from dataclasses import dataclass
 
-RULES_VERSION = "interim-2026-12-28.2"
+RULES_VERSION = "interim-2026-12-29.1"
 
 # How far down the body the photo reaches, read from photography.crop / framing
 REACH_ORDER = ("hip", "thigh", "knee", "full")
@@ -38,6 +38,8 @@ REASONS = {
     "category_unsupported": "We can't place this kind of garment on a library photo yet. Choose a specific category.",
     "garment_cut_off": "This photo is cropped too tightly to show the whole garment.",
     "back_view_unseen": "This photo shows the model from behind, and your upload doesn't show the garment's back.",
+    "back_view_pending": "We have your back photo but haven't finished preparing it, so back-view photos aren't "
+    "available yet. Try again in a minute, or upload the garment again.",
     "front_view_unseen": "Your upload shows the garment's back; this photo shows the front.",
     "unknown_reference": "This library photo is not available.",
 }
@@ -107,7 +109,11 @@ def has_visible_upper_underlayer(entry: dict | None, slot: str) -> bool:
     return any(cue in other for cue in UPPER_UNDERLAYER_CUES)
 
 
-def decide(category: str | None, garment_meta: dict | None, entry: dict | None) -> Decision:
+def decide(category: str | None, garment_meta: dict | None, entry: dict | None, source_count: int = 1) -> Decision:
+    """source_count: how many photos were uploaded. It only picks the refusal reason, it never unlocks a back view:
+    without the analysis marker the back photo has not been cleaned or moderated and there is no back_source_key, so
+    generation would send the FRONT photo and charge for a wrong image. (It is no proof of a missing back either:
+    maintenance.cleanup_uploads cuts source_keys to one entry after 30 days, while the marker stays.)"""
     if entry is None:
         return Decision(False, "unknown_reference")
     rule = CATEGORY_RULES.get((category or "").lower())
@@ -116,7 +122,7 @@ def decide(category: str | None, garment_meta: dict | None, entry: dict | None) 
     slot, needs = rule
     side = garment_side(garment_meta)
     if view(entry) == "back" and side != "back":
-        return Decision(False, "back_view_unseen")
+        return Decision(False, "back_view_pending" if source_count > 1 else "back_view_unseen")
     if view(entry) == "front" and side == "back" and not (garment_meta or {}).get("back_source_key"):
         return Decision(False, "front_view_unseen")
     if REACH_ORDER.index(reach(entry)) < REACH_ORDER.index(needs):

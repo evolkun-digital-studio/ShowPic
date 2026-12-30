@@ -1,0 +1,1 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites><testsuite name="pytest" errors="0" failures="0" skipped="0" tests="1" time="53.586" timestamp="2026-12-29T12:41:34.156297+00:00" hostname="c71518652b66"><testcase classname="tests.test_tool_ai_model_tryon" name="test_ai_model_tryon" time="52.863" /></testsuite></testsuites>

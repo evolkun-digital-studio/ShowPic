@@ -1,0 +1,1 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites><testsuite name="pytest" errors="0" failures="0" skipped="0" tests="1" time="10.293" timestamp="2026-12-29T12:34:17.076208+00:00" hostname="6ee8b48c4941"><testcase classname="tests.test_tool_photo_angle" name="test_photo_angle" time="9.251" /></testsuite></testsuites>

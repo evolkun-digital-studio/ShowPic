@@ -89,3 +89,111 @@ async def test_created_reference_reaches_the_locked_provider(client, provider_sp
     assert meta["locked"]["master_sha256"] == hashlib.sha256(style_library.library_png(entry["id"])).hexdigest()
     retired = await client.delete(f"/v1/admin/style-library/{entry['id']}", headers=admin_h)
     assert retired.status_code == 200
+
+
+BACK_VIEW_ENTRIES = {"garage", "car_windscreen", "bar_flash", "street_overhead"}
+
+
+async def _garment(client, h, photos: int, category="shirt") -> dict:
+    keys = [await upload(client, h, Apparel_photo(colour=(20 + 60 * i, 40, 120))) for i in range(photos)]
+    r = await client.post("/v1/Apparels", headers=h, json={"name": "G", "category": category, "source_keys": keys})
+    assert r.status_code == 201, r.text
+    return (await client.get(f"/v1/Apparels/{r.json()['id']}", headers=h)).json()
+
+
+async def _back_verdicts(client, h, garment_id) -> dict:
+    r = await client.get(f"/v1/reference-compatibility?apparel_id={garment_id}", headers=h)
+    assert r.status_code == 200, r.text
+    verdicts = {v["style_id"]: v for v in r.json() if v["style_id"] in BACK_VIEW_ENTRIES}
+    assert set(verdicts) == BACK_VIEW_ENTRIES
+    return verdicts
+
+
+def _make_unfinished(garment_id, **extra) -> None:
+    """The state the stale worker left behind: two source_keys, no back marker."""
+    from app.db.models import Apparel
+    from app.db.session import sync_session
+
+    with sync_session() as db:
+        g = db.get(Apparel, uuid.UUID(garment_id))
+        g.Apparel_json = {k: v for k, v in g.Apparel_json.items() if k not in ("view", "back_source_key")} | extra
+
+
+@pytest.mark.parametrize("photos", [1, 2])
+@pytest.mark.asyncio(loop_scope="session")
+async def test_analysis_marks_the_back_only_when_there_is_one(client, photos):
+    from app.db.models import Apparel
+    from app.db.session import sync_session
+
+    h = await signup(client, f"mark-{uuid.uuid4().hex[:8]}@example.com")
+    g = await _garment(client, h, photos)
+    assert g["status"] == "ready", g
+    if photos == 1:
+        assert "view" not in g["Apparel_json"] and "back_source_key" not in g["Apparel_json"]
+        return
+    with sync_session() as db:
+        back_upload = db.get(Apparel, uuid.UUID(g["id"])).source_keys[1]
+    assert g["Apparel_json"]["view"] == "back"
+    assert g["Apparel_json"]["back_source_key"] == back_upload.rsplit(".", 1)[0] + "-clean.png"
+    expected, _ = imaging.reencode(storage.get_bytes(back_upload))
+    assert storage.get_bytes(g["Apparel_json"]["back_source_key"]) == expected
+
+
+@pytest.mark.parametrize("entry_id", sorted(BACK_VIEW_ENTRIES))
+def test_decide_back_view_needs_the_marker(entry_id):
+    entry = style_library.get_entry(entry_id)
+    marked = {"view": "back", "back_source_key": "back-clean.png"}
+    assert preflight.decide("shirt", marked, entry).compatible
+    assert preflight.decide("shirt", marked, entry, 1).compatible  # raw uploads cleaned up after 30 days
+    assert preflight.decide("shirt", {}, entry).reason == "back_view_unseen"
+    pending = preflight.decide("shirt", {}, entry, 2)  # uploaded but not analysed: refused, with a true reason
+    assert (pending.compatible, pending.reason) == (False, "back_view_pending")
+    assert pending.message and "doesn't show" not in pending.message
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_two_image_garment_unlocks_every_back_view_entry(client):
+    h = await signup(client, f"unlock-{uuid.uuid4().hex[:8]}@example.com")
+    one, two = await _garment(client, h, 1), await _garment(client, h, 2)
+    assert all(v["compatible"] for v in (await _back_verdicts(client, h, two["id"])).values())
+    assert {v["reason"] for v in (await _back_verdicts(client, h, one["id"])).values()} == {"back_view_unseen"}
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_unfinished_back_is_reported_honestly_and_backfilled(client, provider_spy):  # noqa: F811
+    from app.scripts import backfill_back_views
+
+    h = await signup(client, f"stale-{uuid.uuid4().hex[:8]}@example.com")
+    g = await _garment(client, h, 2)
+    _make_unfinished(g["id"], confirmed={"must_keep": ["3 gold buttons"]})
+
+    assert {v["reason"] for v in (await _back_verdicts(client, h, g["id"])).values()} == {"back_view_pending"}
+    r = await _locked_shoot(client, h, g, "garage")
+    assert r.status_code == 422 and "back_view_pending" in r.text and not provider_spy
+
+    assert backfill_back_views.run(dry_run=True)["repaired"] == 0
+    assert (await _back_verdicts(client, h, g["id"]))["garage"]["compatible"] is False
+    done = backfill_back_views.run()
+    assert done["repaired"] == done["found"] >= 1
+    after = (await client.get(f"/v1/Apparels/{g['id']}", headers=h)).json()
+    assert after["Apparel_json"] == g["Apparel_json"] | {"confirmed": {"must_keep": ["3 gold buttons"]}}
+    assert all(v["compatible"] for v in (await _back_verdicts(client, h, g["id"])).values())
+    assert backfill_back_views.run()["found"] == 0
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_backfill_leaves_a_garment_with_an_unreadable_back_alone(client):
+    from app.db.models import Apparel
+    from app.db.session import sync_session
+    from app.scripts import backfill_back_views
+
+    h = await signup(client, f"badback-{uuid.uuid4().hex[:8]}@example.com")
+    g = await _garment(client, h, 2)
+    _make_unfinished(g["id"])
+    with sync_session() as db:
+        key = db.get(Apparel, uuid.UUID(g["id"])).source_keys[1]
+    storage.put_bytes(key, b"not an image")
+    done = backfill_back_views.run()
+    assert (done["rejected"], done["repaired"]) == (1, 0)
+    after = (await client.get(f"/v1/Apparels/{g['id']}", headers=h)).json()
+    assert after["status"] == "ready" and "view" not in after["Apparel_json"]

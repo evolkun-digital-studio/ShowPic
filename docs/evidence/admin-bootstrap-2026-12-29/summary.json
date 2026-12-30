@@ -1,0 +1,33 @@
+{
+  "result": "PASS",
+  "validated_at_utc": "2026-12-29T13:15:25.052393+00:00",
+  "tests": {
+    "passed": 12,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "admin_operations_guarded": 26,
+  "account_count": 1,
+  "site_role": "admin",
+  "database_session_pooler_port": 5432,
+  "unchanged_public_tables_excluding_target": 25,
+  "database_roles_unchanged": true,
+  "restart_persistence_verified": true,
+  "unsupported_flags": [
+    "active status column",
+    "email verification",
+    "first login password change"
+  ],
+  "schema_preserved_as_user_approved": true,
+  "login_url": "http://localhost:3001/admin/login",
+  "source_sha256": {
+    "backend/app/scripts/create_admin.py": "9a2301486f12875bffa9c20182052fa3f6ead0eceae70d7b325d11d6f68e0639",
+    "backend/tests/test_admin_bootstrap.py": "cb95d250e2eece1003ded73518d50c14e788d01e667e1b3d5a4f964d5ec5703d",
+    "deploy/supabase/bootstrap_admin.py": "cb4ec324f956a4675f4533da82928612d6c8c481fa3e03ccf76d9eefbdb604ab",
+    "deploy/supabase/validate_admin.py": "c4ef80676a7a82843a48a7145531ed6d30b4ebfc6e56063d580354d69a11d1cd",
+    "deploy/supabase/admin_preview_api.py": "a9eb28d828388cf2fead813609923c480f5eb5ecb8fae22d9fd06b08cf5f981a",
+    "deploy/supabase/admin_preview_web.mjs": "e69822b6f1496286d8b90cfd3b3f1dc7938c7cd7142a8cbdcbb0503df1034e42",
+    "docs/ADMIN_BOOTSTRAP.md": "20c754484f3df21141f8b0f4b54cedbe1ff3d0862b4d1eadb6d7b089a40a61fd"
+  }
+}

@@ -1,0 +1,2 @@
+{"accepted_clients": 15, "attempted_client": 16, "exception": "OperationalError", "sqlstate": null, "reason": "capacity rejection"}
+{"probe_clients_closed": 15}
