@@ -4,17 +4,25 @@
 
 **Login: [http://localhost:3000/admin/login](http://localhost:3000/admin/login)**
 
-The normal application's existing local account has the highest application role, `admin`. Following explicit
-approval, its password was reset using the saved `ADMIN_INITIAL_PASSWORD` from the gitignored secret file and the
-existing bcrypt mechanism. No plaintext password or authentication token was printed or saved in the report.
+**Studio login: [http://localhost:3000/login](http://localhost:3000/login)**. The same existing account now owns an
+`Evolkun` brand workspace. The configured 20 starting credits were granted once through the existing credit
+ledger. Repeated workspace setup grants nothing extra. Normal studio login and admin login both returned HTTP
+200, with the original password and site-admin role preserved. The account must sign in rather than register
+again; duplicate-email protection remains enforced. [Workspace verification](evidence/workspace-bootstrap-2026-12-30/verification.json).
+
+The normal application now connects to **Supabase**. Its existing Supabase account has the highest application
+role, `admin`. Following explicit approval, the Supabase password was synchronized with the saved
+`ADMIN_INITIAL_PASSWORD` using the existing bcrypt mechanism. No plaintext password or authentication token was
+printed or saved in the report. The earlier local database account and its data remain intact.
 
 **Backend password login, web session login and the authenticated dashboard all returned HTTP 200.** Use the
 password currently saved in that file. Exactly one matching account exists. Profile, memberships, workspace,
-credits and generation history were preserved. This password reset affected only the local application account;
-the Supabase account was not changed. [Password-login verification](evidence/admin-bootstrap-2026-12-30/password-reset.json).
+credits and generation history were not migrated or merged between databases. The app now reads the Supabase
+dataset. [Current Supabase connection and sign-in verification](evidence/supabase-connect-2026-12-30/verification.json).
+The [earlier local password-reset check](evidence/admin-bootstrap-2026-12-30/password-reset.json) is retained as history.
 
-The separate Supabase preview at port 3001 is stopped. The historical validation below describes the previous
-Supabase setup; it is separate from this local account promotion.
+The separate preview at port 3001 is stopped. Use the main app at port 3000. The historical validation below
+describes the original Supabase bootstrap, before connecting the main app.
 
 ## Original Supabase validation — 2026-12-29 — PASS
 

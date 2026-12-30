@@ -1,0 +1,1 @@
+{"api_database": "Supabase", "session_pooler_port": 5432, "sync_query_ok": true, "migration": "0022", "ledger_drift": 0, "referenced_output_storage_readable": true, "health_status": 200, "admin_login_status": 200, "dashboard_status": 200, "paid_ai_disabled": true, "async_pool_cap": 1, "sync_pool_cap": 1}

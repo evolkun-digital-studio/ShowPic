@@ -8,10 +8,17 @@ x-backend: &backend
   build: ./backend
   env_file: .env
   environment:
-    DATABASE_URL: postgresql+asyncpg://studio:studio@db:5432/studio
-    SYNC_DATABASE_URL: postgresql+psycopg://studio:studio@db:5432/studio
-    REDIS_URL: redis://redis:6379/0
-    BROKER_URL: redis://redis:6379/1
+    DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql+asyncpg://studio:studio@db:5432/studio}
+    SYNC_DATABASE_URL: ${DOCKER_SYNC_DATABASE_URL:-postgresql+psycopg://studio:studio@db:5432/studio}
+    DB_POOL_SIZE: ${DOCKER_DB_POOL_SIZE:-10}
+    DB_MAX_OVERFLOW: ${DOCKER_DB_MAX_OVERFLOW:-10}
+    DB_SYNC_POOL_SIZE: ${DOCKER_DB_SYNC_POOL_SIZE:-10}
+    DB_SYNC_MAX_OVERFLOW: ${DOCKER_DB_SYNC_MAX_OVERFLOW:-20}
+    REDIS_URL: ${DOCKER_REDIS_URL:-redis://redis:6379/0}
+    BROKER_URL: ${DOCKER_BROKER_URL:-redis://redis:6379/1}
+    # A defined empty override deliberately keeps paid AI disabled during database validation.
+    OPENAI_API_KEY: ${DOCKER_OPENAI_API_KEY-${OPENAI_API_KEY:-}}
+    SKIP_DB_BOOTSTRAP: ${DOCKER_SKIP_DB_BOOTSTRAP:-0}
     S3_ENDPOINT_INTERNAL: http://minio:9000
     S3_ENDPOINT_PUBLIC: http://localhost:9000
     METADATA_CLEANER_URL: http://metadata-cleaner:5000
@@ -103,7 +110,10 @@ services:
   migrate:
     <<: *backend
     restart: "no"
-    command: sh -c "alembic upgrade head && python -m app.scripts.seed && python -m app.scripts.setup_storage"
+    command: >-
+      sh -c 'if [ "$$SKIP_DB_BOOTSTRAP" = "1" ]; then
+      echo "Using existing database; migrations and seed skipped";
+      else alembic upgrade head && python -m app.scripts.seed && python -m app.scripts.setup_storage; fi'
 
   api:
     <<: *backend

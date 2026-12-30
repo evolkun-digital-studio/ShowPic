@@ -1,0 +1,1 @@
+{"supabase_connected": true, "port": 5432, "migration": "0022", "admin_role": "admin", "admin_password_matches_saved_file": false, "shoot_states": {"done": 13, "failed": 16}, "output_states": {"needs_review": 2, "failed": 128, "ready": 50}, "unpublished_jobs": 0, "ledger_drift": 0, "local_admin_exists": true, "local_admin_password_matches_saved_file": true}

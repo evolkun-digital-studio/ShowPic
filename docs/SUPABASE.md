@@ -1,7 +1,13 @@
 # Deployed database: Supabase
 
 The deployed environment uses Supabase as a plain Postgres host: no Supabase Auth, Storage, Realtime or Data API.
-Local development and tests stay on the Docker `db` service. Redis and object storage are not part of this.
+The main local Docker app is now connected to Supabase. Isolated pytest databases stay on Docker Postgres.
+Redis and object storage remain local.
+
+**Local connection enabled (2026-12-30):** API, Celery worker and Beat now share the Supabase session pooler on port
+5432. [Connection checks and rollback](SUPABASE_CONNECTION.md). The existing local database is preserved; its
+customer rows were not migrated. Admin sign-in still uses `http://localhost:3000/admin/login`.
+AI is explicitly in mock mode, and automatic migrations/seed are skipped for the existing remote database.
 
 **Status (2026-12-29): NO-GO pending final acceptance evidence; not deployed.** See
 [the integration investigation](SUPABASE_INTEGRATION_REPORT.md). A `503 PGRST002` response does **not** prove that the
@@ -25,10 +31,17 @@ SYNC_DATABASE_URL=postgresql+psycopg://postgres.[REF]:[PASSWORD]@[POOLER-HOST]:5
 ```
 
 Copy the host from the project's Connect dialog and percent-encode special characters in the password. Set these in the
-hosting platform's secret store. `docker-compose.yml` sets its own URLs, so the local stack ignores them.
+hosting platform's secret store. The local Compose stack reads `DOCKER_DATABASE_URL` and
+`DOCKER_SYNC_DATABASE_URL` overrides, generated into gitignored `.env` by `deploy/supabase/connect_local.py` from
+the canonical `DATABASE_URL` in `.env.supabase.local`. Without overrides, Compose keeps its original local URLs.
 `DB_STATEMENT_CACHE_SIZE` can stay at its default in session mode.
 
 ## Connection budget
+
+The current local app has one serving API process (async cap 1 + sync cap 1), one threaded worker process (sync
+cap 1), and Beat (no database work): **3 steady-state clients**, or **9** including two overlapping generations
+and three operational clients. All overflow limits are zero. The larger topology examples below are deployment
+planning scenarios, not the currently enabled profile. No dashboard pool settings were changed.
 
 Measured on the project (2026-12-29): `max_connections` 60, 3 of them reserved for superusers, so 57 usable. Supabase's
 own services held 5-7. In session mode every app connection holds one Postgres connection until it closes, and the
