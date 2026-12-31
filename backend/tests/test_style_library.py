@@ -300,6 +300,23 @@ async def test_a_preview_needs_a_session(client):
 
 
 @async_test
+async def test_batch_previews_require_auth_and_skip_missing_entries(client):
+    from base64 import b64decode
+
+    ids = [entry["id"] for entry in sl.load_library()[:2]]
+    params = [("ids", entry_id) for entry_id in [*ids, ids[0], "unknown"]]
+    url = "/v1/style-library/previews"
+    assert (await client.get(url, params=params)).status_code == 401
+    headers = await signup(client, f"cust-{uuid.uuid4().hex[:8]}@example.com")
+    batch = await client.get(url, headers=headers, params=params)
+    assert batch.status_code == 200, batch.text
+    assert set(batch.json()) == set(ids)
+    for entry_id, image in batch.json().items():
+        assert b64decode(image) == sl.preview_webp(entry_id)
+    assert (await client.get(url, headers=headers, params=[("ids", ids[0])] * 9)).status_code == 422
+
+
+@async_test
 async def test_an_unknown_entry_has_no_preview(client, monkeypatch):
     """entry_id is matched against the library, so it can never name a file of the caller's choosing."""
     monkeypatch.setattr(settings, "site_admin_user_ids", "")

@@ -20,6 +20,41 @@ const REFERENCE_PRESETS: Readonly<Record<string, string>> = {
   white_studio: "studio-white",
 };
 
+const H = "/images/homepage";
+
+export type SceneGroup = "studio" | "street" | "indoor";
+export const SCENE_GROUPS: { id: SceneGroup | "all"; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "studio", label: "Studio" },
+  { id: "street", label: "Street & outdoor" },
+  { id: "indoor", label: "Indoor & night" },
+];
+
+/** A library photo the customer can choose (reference-locked flow): the server preset sets the price and scene
+ *  type; styleId names the library photograph that is edited. The photo is the model, pose, background, camera and
+ *  light; only the garment changes. Plain preset scenes without a library photo are not offered any more. */
+export type LibraryPhoto = {
+  id: string;
+  label: string;
+  group: SceneGroup;
+  preset: string;
+  styleId: string;
+  credits: number;
+  /** null until this tile's artwork exists: the picker renders a plain tone tile with the label. */
+  image: string | null;
+};
+
+/** Example uploads shown on the first screen. */
+export const UPLOAD_EXAMPLES = [
+  { label: "On the floor", image: `${H}/product/denim-flat.webp` },
+  { label: "Flat on a bed", image: `${H}/product/sweatshirt-flat.webp` },
+  { label: "On a table", image: `${H}/product/workwear-flat.webp` },
+];
+
+/** Tiles whose artwork exists in public/images/pickers. Any other tile renders as a plain tone tile. */
+const PICKER_TILES: readonly string[] = [];
+const pickerTile = (id: string): string | null => PICKER_TILES.includes(id) ? `/images/pickers/${id}.webp` : null;
+
 export const LIBRARY_PHOTOS: LibraryPhoto[] = [
   { id: "red-studio", label: "Red studio", group: "studio", preset: "studio-grey", styleId: "red_studio", credits: 1, image: pickerTile("scene-red-studio") },
   { id: "city-street", label: "City street", group: "street", preset: "street-lifestyle", styleId: "street_walk", credits: 2, image: pickerTile("scene-city-street") },

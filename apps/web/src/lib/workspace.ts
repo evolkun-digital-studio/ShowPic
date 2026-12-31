@@ -1,4 +1,4 @@
-export const WORKSPACE_TOOLS: readonly string[] = ["enhance_image", "colour_changer", "remove_background", "flatlay"];
+export const WORKSPACE_TOOLS: readonly string[] = ["enhance_image", "remove_background", "flatlay"];
 
 export const collections = [
   { slug: "", label: "All Models" },
@@ -14,6 +14,15 @@ export function inCollection(gender: string, collection: string) {
 
 export function activePath(path: string, href: string) {
   return path === href || path.startsWith(href + "/");
+}
+
+/** First letters of the first two words of a name (or of an email address). */
+export function initials(name: string) {
+  return name.trim().split(/\s+/).slice(0, 2).map((word) => word.slice(0, 1).toUpperCase()).join("");
+}
+
+export function memberSummary(role: string, count: number) {
+  return `${role.slice(0, 1).toUpperCase()}${role.slice(1)} · ${count.toLocaleString("en-US")} ${count === 1 ? "member" : "members"}`;
 }
 
 export function verification(accepted: boolean | undefined, status: string, report?: unknown) {

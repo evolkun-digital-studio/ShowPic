@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { activePath, inCollection, outputActionAllowed, shootHref, verification } from "../src/lib/workspace.ts";
+import { activePath, inCollection, initials, memberSummary, outputActionAllowed, shootHref, verification } from "../src/lib/workspace.ts";
 import { referencePreset } from "../src/config/shoot-flow.ts";
 
 describe("workspace navigation", () => {
@@ -15,6 +15,18 @@ describe("workspace navigation", () => {
     assert.equal(params.get("garment"), "g%1");
     assert.equal(params.get("reference"), "library/entry");
     assert.equal(shootHref(), "/shoot");
+  });
+});
+
+describe("profile menu", () => {
+  it("shortens names and emails to initials", () => {
+    assert.equal(initials("Taylor"), "T");
+    assert.equal(initials("  ada  king lovelace"), "AK");
+    assert.equal(initials("test@example.com"), "T");
+  });
+  it("shows the role with a singular or plural member count", () => {
+    assert.equal(memberSummary("owner", 1), "Owner · 1 member");
+    assert.equal(memberSummary("admin", 2), "Admin · 2 members");
   });
 });
 

@@ -8,8 +8,8 @@ import { api, type Apparel, type Shoot, type StyleLibraryEntry } from "@/lib/api
 import { ProtectedImage } from "@/components/ProtectedImage";
 import { shootHref, verification } from "@/lib/workspace";
 
-export function WorkspaceHeading({ title, description, action }: { title: string; description?: string; action?: ReactNode }) {
-  return <header className="dc-heading"><div><h1>{title}</h1>{description && <p>{description}</p>}</div>{action}</header>;
+export function WorkspaceHeading({ title, titleClassName, description, action }: { title: string; titleClassName?: string; description?: string; action?: ReactNode }) {
+  return <header className="dc-heading"><div><h1 className={titleClassName}>{title}</h1>{description && <p>{description}</p>}</div>{action}</header>;
 }
 
 export function WorkspaceSection({ title, href, linkLabel, children }: { title: string; href?: string; linkLabel?: string; children: ReactNode }) {
@@ -60,6 +60,24 @@ export function FramedImage({ src, alt }: { src?: string | null; alt: string }) 
   );
 }
 
+/** The authorized preview of a model photo as an object URL. Every caller shares one request per photo. */
+export function useReferencePreview(entry?: StyleLibraryEntry, enabled = true) {
+  const preview = useQuery({
+    queryKey: ["style-references", "preview", entry?.preview_url],
+    queryFn: () => api.galleryReferencePreview(entry!),
+    enabled: enabled && !!entry,
+    staleTime: 5 * 60_000,
+  });
+  const [image, setImage] = useState<{ blob: Blob; src: string }>();
+  useEffect(() => {
+    if (!preview.data) return;
+    const src = URL.createObjectURL(preview.data);
+    setImage({ blob: preview.data, src });
+    return () => URL.revokeObjectURL(src);
+  }, [preview.data]);
+  return { src: image && image.blob === preview.data ? image.src : undefined, isError: preview.isError };
+}
+
 export function ReferenceImage({ entry }: { entry: StyleLibraryEntry }) {
   const host = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
@@ -71,28 +89,15 @@ export function ReferenceImage({ entry }: { entry: StyleLibraryEntry }) {
     observer.observe(target);
     return () => observer.disconnect();
   }, [visible]);
-  const url = entry.preview_url;
-  const preview = useQuery({
-    queryKey: ["style-references", "preview", url],
-    queryFn: () => api.styleReferencePreview(url),
-    enabled: visible,
-    staleTime: 5 * 60_000,
-  });
-  const [image, setImage] = useState<{ blob: Blob; src: string }>();
-  useEffect(() => {
-    if (!preview.data) return;
-    const src = URL.createObjectURL(preview.data);
-    setImage({ blob: preview.data, src });
-    return () => URL.revokeObjectURL(src);
-  }, [preview.data]);
-  return <div ref={host}>{image && image.blob === preview.data ? <FramedImage src={image.src} alt={entry.name} /> : preview.isError ? <FramedImage alt={entry.name} /> : <div className="dc-frame" aria-busy="true" aria-label={`Loading ${entry.name}`} />}</div>;
+  const preview = useReferencePreview(entry, visible);
+  return <div ref={host}>{preview.src ? <FramedImage src={preview.src} alt={entry.name} /> : preview.isError ? <FramedImage alt={entry.name} /> : <div className="dc-frame" aria-busy="true" aria-label={`Loading ${entry.name}`} />}</div>;
 }
 
 export function ModelCard({ entry }: { entry: StyleLibraryEntry }) {
   return (
     <article className="dc-card">
       <ReferenceImage entry={entry} />
-      <div className="dc-card-body"><h3>{entry.name}</h3><Link className="dc-textlink" href={shootHref(undefined, entry.id)}>Use Model <ArrowUpRight size={15} aria-hidden /></Link></div>
+      <div className="dc-card-body"><h3>{entry.name}</h3><Link className="dc-primary mt-2" href={shootHref(undefined, entry.id)}>Use Model <ArrowUpRight size={15} aria-hidden /></Link></div>
     </article>
   );
 }
@@ -100,7 +105,7 @@ export function ModelCard({ entry }: { entry: StyleLibraryEntry }) {
 export function GarmentCard({ garment }: { garment: Apparel }) {
   const status = garment.status === "ready" ? "Analysis complete" : garment.status === "rejected" ? "Needs attention" : "Analysing";
   return (
-    <Link href={`/garments/${garment.id}`} className="dc-card dc-card-link">
+    <Link href={`/garments/${garment.id}`} className="dc-card dc-card-link content-surface">
       <FramedImage src={garment.image_url} alt={garment.name} />
       <div className="dc-card-body"><h3>{garment.name}</h3><p className="capitalize">{garment.category} · {status}</p></div>
     </Link>
@@ -118,7 +123,7 @@ export function PhotoshootRow({ shoot }: { shoot: Shoot }) {
 }
 
 export function RecentOutput({ shoot, output }: { shoot: Shoot; output: Shoot["outputs"][number] }) {
-  return <article className="dc-card">
+  return <article className="dc-card content-surface">
     <ProtectedImage src={output.image_url!} alt={`Photo ${output.position + 1}`} preview={output.preview} fit="contain" ratio="4/5" className="bg-paper" />
     <div className="dc-card-body"><h3>{verification(output.accepted, output.status, output.qa_details.quality_report)}</h3><Link className="dc-textlink" href={`/shoots/${shoot.id}#output-${output.id}`}>Review photo <ArrowUpRight size={15} aria-hidden /></Link></div>
   </article>;

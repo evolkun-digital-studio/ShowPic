@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Coins } from "lucide-react";
 import Link from "next/link";
 import { cx } from "@/components/studio/StudioShell";
 import { WorkspaceHeading } from "@/components/workspace/Workspace";
@@ -10,6 +11,8 @@ import { useLogout } from "@/lib/auth";
 export default function SettingsPage() {
   const logout = useLogout();
   const me = useQuery({ queryKey: ["me"], queryFn: api.me });
+  const credits = useQuery({ queryKey: ["credits"], queryFn: api.credits });
+  const balance = credits.data?.balance;
   const siteAdmin = useQuery({
     queryKey: ["site-admin", me.data?.user_id],
     enabled: !!me.data,
@@ -22,11 +25,15 @@ export default function SettingsPage() {
       <WorkspaceHeading title="Account settings" />
       {me.data && (
         <div className="max-w-3xl space-y-4">
-          <div className="dc-card space-y-2 p-5">
+          <div className="dc-card content-surface space-y-2 p-5">
             <p className="break-all text-lg font-semibold">{me.data.name || me.data.email}</p>
             <p className="break-all text-sm text-ink-soft">{me.data.email}</p>
             <p className="text-sm text-ink-soft">{me.data.workspace_name} &middot; {me.data.plan} plan &middot; {me.data.role}</p>
             <div className="flex flex-wrap gap-2 pt-2">
+              <Link href="/credits" className="dc-secondary">
+                <Coins size={17} aria-hidden />
+                {balance === undefined ? "Credits" : `${balance} ${balance === 1 ? "credit" : "credits"}`}
+              </Link>
               {siteAdmin.data && <><Link href="/admin/homepage" className="dc-secondary">Site images</Link><Link href="/admin/style-library" className="dc-secondary">Style library admin</Link></>}
               <button type="button" className="dc-secondary" onClick={logout}>Sign out</button>
             </div>
@@ -50,7 +57,7 @@ function MlConsentCard({ isOwner }: { isOwner: boolean }) {
   const disabled = !isOwner || !consent.data || save.isPending;
 
   return (
-    <div className="dc-card p-5">
+    <div className="dc-card content-surface p-5">
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <p id="ml-consent-label" className="text-[16px] font-semibold">

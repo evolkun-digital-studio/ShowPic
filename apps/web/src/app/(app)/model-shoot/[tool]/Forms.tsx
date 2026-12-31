@@ -67,24 +67,6 @@ function Hex({ f, k }: { f: Fields; k: string }) {
     </div>
   );
 }
-function Colour(f: Fields) {
-  return (
-    <>
-      <Choice f={f} k="item" />
-      <Hex f={f} k="target_hex" />
-      <label>
-        Colour name (optional)
-        <input
-          type="text"
-          maxLength={60}
-          value={f.v.colour_name ?? ""}
-          onChange={(e) => f.set("colour_name", e.target.value)}
-        />
-      </label>
-      <p>Only use for colourways you actually sell.</p>
-    </>
-  );
-}
 function Background(f: Fields) {
   return (
     <>
@@ -141,14 +123,11 @@ function Flatlay(f: Fields) {
 }
 
 export const forms: Record<string, (f: Fields) => React.ReactNode> = {
-  colour_changer: Colour,
   remove_background: Background,
   enhance_image: Enhance,
   flatlay: Flatlay,
 };
 export const defaults: Values = {
-  target_hex: "#aa3344",
-  item: "product",
   subject: "product",
   background: "transparent",
   solid_hex: "#e6eee2",

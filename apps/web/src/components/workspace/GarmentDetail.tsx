@@ -26,7 +26,7 @@ export function GarmentDetail({ garment }: { garment: Apparel }) {
     mutationFn: (data: Parameters<typeof api.confirmApparel>[1]) => api.confirmApparel(garment.id, data),
     onSuccess: (g) => { refresh(g); setOpen(false); },
   });
-  return <div className="dc-card grid grid-cols-[minmax(76px,28%)_minmax(0,1fr)] gap-3 p-3 sm:grid-cols-[minmax(100px,160px)_1fr] sm:p-4">
+  return <div className="dc-card content-surface grid grid-cols-[minmax(76px,28%)_minmax(0,1fr)] gap-3 p-3 sm:grid-cols-[minmax(100px,160px)_1fr] sm:p-4">
     <FramedImage src={garment.image_url} alt={garment.name} />
     <div className="min-w-0 space-y-2 p-1">
       <p className="break-words text-lg font-semibold">{garment.name}</p>

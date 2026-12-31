@@ -15,6 +15,7 @@ import {
   confirmApparelDetails, createShoot, getCredits, getReferenceCompatibility, getShoot, getStyleReferences,
   recheckApparel, revokeStyleReferences, uploadApparel, waitForApparel, type StyleReference,
 } from "@/lib/studio-api";
+import { btnPrimary } from "@/components/studio/StudioShell";
 import { selectableStyles } from "@/lib/locked-shoot";
 import { modeFromSearch, type StudioMode } from "@/lib/studio-mode";
 import { loginHref, useSession } from "@/lib/use-session";
@@ -66,7 +67,7 @@ function Tile({
       <span
         className={cx(
           "relative block w-full overflow-hidden rounded-[18px] bg-[#F3F3F1] transition-[box-shadow,transform] duration-200",
-          selected ? "shadow-[0_0_0_2px_#FFFFFF,0_0_0_4px_#0A0A0A]" : "group-hover:-translate-y-0.5",
+          selected ? "shadow-[0_0_0_2px_var(--bg-page),0_0_0_4px_#0A0A0A]" : "group-hover:-translate-y-0.5",
         )}
         style={{ aspectRatio: ratio }}
       >
@@ -164,8 +165,6 @@ function Problem({ text, action }: { text: string; action?: React.ReactNode }) {
 
 const ghostBtn =
   "inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full px-5 text-[14px] font-semibold text-[#0A0A0A] transition-colors hover:bg-[#F3F3F1] disabled:opacity-40";
-const solidBtn =
-  "inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-[#0A0A0A] px-7 text-[14px] font-semibold text-white transition-colors hover:bg-[#2A2A2A] disabled:cursor-not-allowed disabled:bg-[#D6D6D2] disabled:text-white";
 
 /* ------------------------------------------------------------------ the flow */
 
@@ -367,7 +366,7 @@ export function ShootFlow() {
   if (!demo && !signedIn) return <SessionGate status={sessionStatus} />;
 
   return (
-    <div className="flex min-h-[100dvh] flex-col bg-white font-jakarta text-[#0A0A0A]">
+    <div className="flex min-h-[100dvh] flex-col bg-sp-page font-jakarta text-[#0A0A0A]">
       <TopBar
         step={step}
         onBack={step > 0 && step < RESULT_STEP ? () => setStep((step - 1) as Step) : undefined}
@@ -488,21 +487,21 @@ export function ShootFlow() {
           {step === 1 && (
             <>
               <button type="button" disabled={!canContinue || savingDetails} onClick={() => setStep(2)} className={ghostBtn}>Skip</button>
-              <button type="button" disabled={!canContinue || savingDetails} onClick={saveDetails} className={solidBtn}>
+              <button type="button" disabled={!canContinue || savingDetails} onClick={saveDetails} className={btnPrimary}>
                 {savingDetails && <Loader2 size={16} className="animate-spin" aria-hidden />}
                 {confirmed ? "Update details" : "Confirm details"}
               </button>
             </>
           )}
           {step === 2 && (
-            <button type="button" disabled={!canContinue} onClick={generate} className={solidBtn}>
+            <button type="button" disabled={!canContinue} onClick={generate} className={btnPrimary}>
               Generate<span className="hidden sm:inline"> · {cost} credit{cost > 1 ? "s" : ""}</span>
             </button>
           )}
           {step === RESULT_STEP && (
             <>
               <button type="button" onClick={() => setStep(2)} disabled={starting} className={cx(ghostBtn, "hidden sm:inline-flex")}>Change photo</button>
-              <button type="button" onClick={restart} className={solidBtn}><RotateCcw size={16} aria-hidden /> New shoot</button>
+              <button type="button" onClick={restart} className={btnPrimary}><RotateCcw size={16} aria-hidden /> New shoot</button>
             </>
           )}
         </BottomBar>
@@ -518,7 +517,7 @@ export function ShootFlow() {
 function SessionGate({ status }: { status: "loading" | "unauthenticated" | "expired" }) {
   if (status === "loading") {
     return (
-      <div className="flex min-h-[100dvh] items-center justify-center bg-white" aria-busy="true">
+      <div className="flex min-h-[100dvh] items-center justify-center bg-sp-page" aria-busy="true">
         <Loader2 size={24} className="animate-spin text-[#5C5C58]" aria-label="Loading" />
       </div>
     );
@@ -526,14 +525,14 @@ function SessionGate({ status }: { status: "loading" | "unauthenticated" | "expi
   const expired = status === "expired";
   const next = window.location.pathname + window.location.search;
   return (
-    <div className="flex min-h-[100dvh] items-center justify-center bg-white px-5 font-jakarta text-[#0A0A0A]">
+    <div className="flex min-h-[100dvh] items-center justify-center bg-sp-page px-5 font-jakarta text-[#0A0A0A]">
       <div className="w-full max-w-[420px] text-center">
         <h1 className="text-[28px] font-bold tracking-tight">{expired ? "Your session expired" : "Sign in to start a shoot"}</h1>
         <p className="mt-3 text-[15px] text-[#5C5C58]">
           {expired ? "Sign in again to continue. Nothing you started was lost." : "Your photos are generated from your own garment, so you need an account."}
         </p>
         <div className="mt-8 flex flex-col items-center gap-3">
-          <Link href={loginHref(next, expired)} className={solidBtn}>Sign in{expired ? " again" : ""}</Link>
+          <Link href={loginHref(next, expired)} className={btnPrimary}>Sign in{expired ? " again" : ""}</Link>
           <Link href="/shoot?demo=1" className="mt-2 text-[13.5px] font-semibold text-[#5C5C58] underline underline-offset-4">
             Or try the demo with sample images
           </Link>
@@ -547,7 +546,7 @@ function SessionGate({ status }: { status: "loading" | "unauthenticated" | "expi
 
 function TopBar({ step, onBack, credits, demo }: { step: Step; onBack?: () => void; credits?: number; demo: boolean }) {
   return (
-    <header className="sticky top-0 z-30 bg-white/90 pt-[env(safe-area-inset-top)] backdrop-blur-md">
+    <header className="sticky top-0 z-30 bg-[color-mix(in_srgb,var(--bg-page)_90%,transparent)] pt-[env(safe-area-inset-top)] backdrop-blur-md">
       <div className="mx-auto grid h-16 w-full max-w-[1120px] grid-cols-[1fr_auto_1fr] items-center gap-3 px-5 md:px-8">
         <div className="flex items-center gap-1">
           {onBack ? (
@@ -602,7 +601,7 @@ function TopBar({ step, onBack, credits, demo }: { step: Step; onBack?: () => vo
 
 function BottomBar({ children }: { children: React.ReactNode }) {
   return (
-    <div className="fixed inset-x-0 bottom-0 z-30 bg-white/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-12px_32px_rgba(0,0,0,0.06)] backdrop-blur-md">
+    <div className="fixed inset-x-0 bottom-0 z-30 bg-[color-mix(in_srgb,var(--bg-page)_95%,transparent)] pb-[env(safe-area-inset-bottom)] shadow-[0_-12px_32px_rgba(0,0,0,0.06)] backdrop-blur-md">
       <div className="mx-auto flex w-full max-w-[1120px] items-center gap-3 px-5 py-3 md:px-8 md:py-4">{children}</div>
     </div>
   );
@@ -693,7 +692,7 @@ function UploadStep({ category, setCategory, photos, frontUrl, backUrl, onPlace,
             <UploadSlot side="back" src={backUrl} disabled={!category || !photos.front} onFiles={(f) => onPlace("back", f)} onRemove={() => onRemove("back")} />
             {both && (
               <button type="button" onClick={onSwap} aria-label="Swap front and back" title="Swap front and back"
-                className="absolute left-1/2 top-[calc(50%+14px)] z-10 flex h-11 w-11 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white text-[#0A0A0A] shadow-[0_0_0_4px_#FFFFFF,0_6px_18px_rgba(10,10,10,0.12)] transition-transform hover:rotate-180 motion-reduce:transition-none">
+                className="absolute left-1/2 top-[calc(50%+14px)] z-10 flex h-11 w-11 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white text-[#0A0A0A] shadow-[0_0_0_4px_var(--bg-page),0_6px_18px_rgba(10,10,10,0.12)] transition-transform hover:rotate-180 motion-reduce:transition-none">
                 <ArrowLeftRight size={17} aria-hidden />
               </button>
             )}
@@ -712,7 +711,7 @@ function UploadStep({ category, setCategory, photos, frontUrl, backUrl, onPlace,
               )}
               {status}
             </p>
-            <button type="button" className={cx(solidBtn, "shrink-0")} disabled={!canContinueUpload(category, photos)} onClick={onContinue}>
+            <button type="button" className={cx(btnPrimary, "shrink-0")} disabled={!canContinueUpload(category, photos)} onClick={onContinue}>
               Continue <ArrowRight size={16} aria-hidden />
             </button>
           </div>
@@ -849,7 +848,7 @@ function CheckSkeleton({ preview, check, onUploadAnother, onRecheck }: {
           action={
             <>
               <button type="button" onClick={onUploadAnother} className={ghostBtn}>Upload another photo</button>
-              <button type="button" onClick={onRecheck} className={solidBtn}>Check again</button>
+              <button type="button" onClick={onRecheck} className={btnPrimary}>Check again</button>
             </>
           }
         />
@@ -865,7 +864,7 @@ function CheckSkeleton({ preview, check, onUploadAnother, onRecheck }: {
           action={
             <>
               <button type="button" onClick={onRecheck} className={ghostBtn}>Check again</button>
-              <button type="button" onClick={onUploadAnother} className={solidBtn}>Upload another photo</button>
+              <button type="button" onClick={onUploadAnother} className={btnPrimary}>Upload another photo</button>
             </>
           }
         />
@@ -1018,8 +1017,8 @@ function ResultStep({ starting, startError, shoot, shootError, count, summary, o
         title={done ? "Your photos are ready" : failed || startError ? "Something went wrong" : "Shooting your photos"}
         text={done ? "Tap a photo to open it, check it and download." : summary || "This usually takes under a minute."}
       />
-      {startError && <Problem text={startError} action={<button type="button" onClick={onRetry} className={solidBtn}>Try again</button>} />}
-      {failed && <Problem text={shoot?.error || "The shoot failed. Your credits were returned."} action={<button type="button" onClick={onRetry} className={solidBtn}>Try again</button>} />}
+      {startError && <Problem text={startError} action={<button type="button" onClick={onRetry} className={btnPrimary}>Try again</button>} />}
+      {failed && <Problem text={shoot?.error || "The shoot failed. Your credits were returned."} action={<button type="button" onClick={onRetry} className={btnPrimary}>Try again</button>} />}
       {!!shootError && <Problem text={shootError instanceof Error ? shootError.message : "Could not load the shoot."} />}
 
       {working && (
@@ -1044,7 +1043,7 @@ function ResultStep({ starting, startError, shoot, shootError, count, summary, o
 
       {done && shoot && (
         shoot.images.length === 0 ? (
-          <Problem text="No photo passed our quality checks. Try again with a different scene." action={<button type="button" onClick={onRetry} className={solidBtn}>Try again</button>} />
+          <Problem text="No photo passed our quality checks. Try again with a different scene." action={<button type="button" onClick={onRetry} className={btnPrimary}>Try again</button>} />
         ) : (
           <>
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-4">

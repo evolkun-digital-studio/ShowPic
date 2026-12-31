@@ -1,7 +1,7 @@
 // Content for the ShowPic studio screens. Swap image paths for real assets (local /public paths or full URLs).
-import { Eraser, Gem, Mountain, Palette, PersonStanding, RotateCw, Shirt, Sparkles, User, UserRoundPlus, type LucideIcon } from "lucide-react";
+import { Eraser, Gem, Mountain, PersonStanding, RotateCw, Shirt, Sparkles, User, UserRoundPlus, type LucideIcon } from "lucide-react";
 import type { SiteImageId } from "@/config/site-images";
-import type { Angle, ApparelCategory, Pose, Scene, ToolId } from "@/lib/types";
+import type { AiModel, Angle, ApparelCategory, Pose, Scene, ToolId } from "@/lib/types";
 
 export const CATEGORIES: ApparelCategory[] = ["Dress", "Top", "Bottom", "Set", "Outerwear"];
 export const SCENES: Scene[] = ["Studio", "Street", "Beach", "Café", "Runway"];
@@ -12,8 +12,6 @@ export const CREDITS_PER_SHOT = 1;
 export const MAX_UPLOAD_MB = Number(process.env.NEXT_PUBLIC_MAX_UPLOAD_MB || 20);
 export const ACCEPTED_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
-<<<<<<< HEAD
-=======
 /** The upload step's photos. Nothing is uploaded until the user presses Continue, so a back photo can be added
  *  after the front without the flow jumping ahead. */
 export type UploadPhotos<F> = { front: F | null; back: F | null };
@@ -44,7 +42,6 @@ export function removeUploadPhoto<F>(photos: UploadPhotos<F>, side: "front" | "b
 export const canContinueUpload = (category: ApparelCategory | null, photos: UploadPhotos<unknown>): boolean =>
   category !== null && photos.front !== null;
 
->>>>>>> 8e0be7a167ee03e61cba9e868f5c62afb028fe2f
 /** Maps UI categories to the back end's garment categories. */
 export const BACKEND_CATEGORY: Record<ApparelCategory, string> = {
   Dress: "dress", Top: "top", Bottom: "trousers", Set: "other", Outerwear: "jacket",
@@ -67,7 +64,6 @@ export const TOOLS: { id: ToolId; label: string; icon: LucideIcon }[] = [
   { id: "model-changer", label: "Model changer", icon: UserRoundPlus },
   { id: "photo-angle", label: "Photo angle", icon: RotateCw },
   { id: "change-scene", label: "Change scene", icon: Mountain },
-  { id: "colour-changer", label: "Colour changer", icon: Palette },
   { id: "remove-background", label: "Remove background", icon: Eraser },
   { id: "enhance-image", label: "Enhance image", icon: Sparkles },
   { id: "flat-lay", label: "Flat-lay", icon: Shirt },
@@ -84,6 +80,24 @@ export const RECOMMENDED_TOOLS: { label: string; href: string; image: SiteImageI
 export const HOME_IMAGES = {
   steps: ["home-step-1", "home-step-2", "home-step-3"] as SiteImageId[],
 };
+
+const P = "/images/homepage";
+
+/** Sample models and results for the in-browser demo flow. */
+export const MOCK_MODELS: AiModel[] = [
+  "denim", "track", "jersey", "leather", "workwear", "graphic-tee", "heritage-denim", "y2k",
+].map((m, i) => ({
+  id: `mock-model-${i + 1}`,
+  name: ["Ava", "Kai", "Mira", "Leo", "Noor", "Sol", "Jun", "Isla"][i],
+  thumbnailUrl: `${P}/models/${m}.webp`,
+}));
+
+/** Results the mock back end hands out, in order. */
+export const MOCK_RESULTS = [
+  `${P}/product/denim-model.webp`, `${P}/product/denim-pose.webp`, `${P}/models/denim.webp`,
+  `${P}/models/heritage-denim.webp`, `${P}/product/workwear-model.webp`, `${P}/product/workwear-pose.webp`,
+  `${P}/models/jersey.webp`, `${P}/models/sweatshirt.webp`,
+];
 
 export type ExampleImage = { slot: SiteImageId; label: string; inset?: SiteImageId };
 export type ExamplePanel = { title: string; text: string; kind: "apparel" | "shoot"; images: ExampleImage[] };

@@ -16,7 +16,7 @@ const referenceDir = new URL("../../../backend/app/ai/style_library/", import.me
 const { entries } = JSON.parse(await readFile(new URL("library.json", referenceDir), "utf8"));
 const models = entries.map(({ id, subject_gender }) => ({ id, name: id.replaceAll("_", " ").replace(/^./, (letter) => letter.toUpperCase()), subject_gender, preview_url: "/v1/style-library/" + id + "/preview" }));
 const sessionToken = "drapecam-browser-test";
-const me = { user_id: "fixture", email: "test@example.com", name: "Taylor", workspace_id: "fixture-workspace", workspace_name: "Browser test workspace", role: "owner", plan: "trial" };
+const me = { user_id: "fixture", email: "test@example.com", name: "Taylor", workspace_id: "fixture-workspace", workspace_name: "Browser test workspace", role: "owner", member_count: 1, plan: "trial" };
 const now = "2026-12-30T08:00:00Z";
 const garment = (id, name, category, image, status = "ready") => ({
   id, name, category, status, confirmed: false, Apparel_json: {}, input_quality: {}, image_url: "/api/test-media/" + image, clean_url: null, created_at: now,
@@ -35,7 +35,7 @@ const output = (id, position, status, accepted) => ({
 });
 const examples = [output("verified", 0, "ready", true), { ...output("unknown", 1, "needs_review"), accepted: true }, output("failed", 2, "failed", false)];
 const shoot = (id, status = "done", outputs = examples) => ({
-  id, status, Apparel_id: "denim", source_url: garments[0].image_url, tool: "try_on",
+  id, status, Apparel_id: "denim", source_url: garments[0].image_url, tool: "photoshoot",
   params: { reference_locked: true, style_id: reference.id }, warnings: [], preset_id: "studio", preset_name: "Studio",
   brand_model_id: null, num_images: outputs.length, prompt_mode: "realistic", custom_prompt: null, look: {},
   references: [], model_ref_mode: "same_person", credits_held: outputs.length, error: null, finalized: false, created_at: now, outputs,
@@ -47,9 +47,17 @@ let uploadBody;
 let uploadCalls = 0;
 let downloadCalls = 0;
 let expire = false;
+let failCredits = false;
+let failShoot = false;
+let signed = 0;
+let mediaRequests = 0;
+let postDelay = 0;
 let failGarments = false;
 let empty = false;
 let slowGarments = false;
+let missingMedia = true;
+let previewBatches = 0;
+const missingImages = new Set();
 const previews = new Map();
 
 async function previewFor(id) {
@@ -105,6 +113,11 @@ try {
     }
     if (route.startsWith("/test-media/")) {
       const asset = route.split("/").at(-1);
+      if (url.searchParams.has("signed")) mediaRequests++;
+      if (missingMedia) {
+        missingImages.add(asset);
+        return send(404, {});
+      }
       return send(200, asset.endsWith(".webp") ? await readFile(new URL("../public/images/homepage/product/" + asset, import.meta.url)) : await previewFor(asset), "image/webp");
     }
     if (route === "/upload-test") {
@@ -114,16 +127,28 @@ try {
     }
     if (headers.authorization !== "Bearer " + sessionToken && !route.endsWith("/events")) return send(401, {});
     if (route === "/v1/auth/me") return send(200, me);
-    if (route === "/v1/credits") return expire ? send(401, {}) : send(200, { balance: credits, entries: [] });
+    if (route === "/v1/credits") return expire ? send(401, {}) : failCredits ? send(400, {}) : send(200, { balance: credits, entries: [] });
     if (route === "/v1/workspace/ml-consent") return send(200, { ml_consent: false });
+    if (route === "/v1/tools") return send(200, [
+      { name: "colour_changer", label: "Colour changer", credits_per_image: 1, max_images: 1 },
+      { name: "remove_background", label: "Remove background", credits_per_image: 1, max_images: 1,
+        needs_garment: false, accepts_garment: false, needs_source_photo: true, params: { properties: {} } },
+    ]);
+    if (route === "/v1/tools/remove_background/jobs") return send(200, { items: [], next_cursor: null });
     if (route === "/v1/style-library") return send(200, models);
+    if (route === "/v1/style-library/previews") {
+      const ids = url.searchParams.getAll("ids");
+      assert.ok(ids.length > 1 && ids.length <= 8);
+      previewBatches++;
+      return send(200, Object.fromEntries(await Promise.all(ids.map(async (id) => [id, (await previewFor(id)).toString("base64")]))));
+    }
     if (route.startsWith("/v1/style-library/")) return send(200, await previewFor(route.split("/")[3]), "image/webp");
     if (route === "/v1/presets") return send(200, [{ id: "studio", slug: "studio-grey", kind: "studio", credits_per_image: 1 }]);
     if (route === "/v1/reference-compatibility") return send(200, models.map((entry) => ({ style_id: entry.id, compatible: entry.id === reference.id, message: entry.id === reference.id ? null : "This reference requires a different garment view." })));
     if (route === "/v1/uploads/sign") return send(200, JSON.parse(request.postData).files.map((file) => ({ key: "test-upload-" + file.content_type, url: origin + "/api/upload-test", content_type: file.content_type })));
     if (route === "/v1/Apparels" && request.method === "POST") {
       uploadBody = JSON.parse(request.postData);
-      const uploaded = garment("new", uploadBody.name, uploadBody.category, "denim-flat.webp", "analysing");
+      const uploaded = garment(uploadBody.source_keys.length === 1 ? "new" : "new-with-back", uploadBody.name, uploadBody.category, "denim-flat.webp", "analysing");
       garments.push({ ...uploaded, status: "ready" });
       return send(201, uploaded);
     }
@@ -137,14 +162,15 @@ try {
       assert.ok(headers["idempotency-key"]);
       record = shoot("started", "queued", [output("queued", 0, "pending")]);
       credits--;
+      await delay(postDelay);
       return send(201, record);
     }
     if (route === "/v1/shoots") return send(200, empty ? [] : [shoot("example"), ...(record ? [record] : [])]);
     if (route.endsWith("/events")) return send(200, Buffer.from("event: ready\ndata: {}\n\n"), "text/event-stream");
     if (route === "/v1/shoots/started") {
-      const result = record;
-      record = shoot("started", "done", [examples[0]]);
-      return send(200, result);
+      if (failShoot) return send(503, {});
+      // Like the real API, every response signs a new link to the same image.
+      return send(200, { ...record, outputs: record.outputs.map((o) => o.image_url ? { ...o, image_url: o.image_url + "?signed=" + ++signed } : o) });
     }
     if (route === "/v1/shoots/example") return send(200, shoot("example"));
     if (route === "/v1/download-test") {
@@ -198,10 +224,68 @@ try {
     await cdp("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 768 });
   }
 
+  async function profileMenu(id) {
+    const trigger = `document.querySelector('[popovertarget="${id}"]')`;
+    const card = `document.getElementById("${id}")`;
+    const press = async (x, y) => {
+      for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+    };
+    const isOpen = (open) => check(`${card}.matches(":popover-open") === ${open} && ${trigger}.getAttribute("aria-expanded") === "${open}"`, id + (open ? " opens" : " closes"));
+    const saved = credits;
+    credits = 1000;
+    const at = await evaluate(`(() => { const r = ${trigger}.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    await press(at.x, at.y);
+    await isOpen(true);
+    await check(`${card}.textContent.includes("1,000 left") && ${card}.textContent.includes("Owner · 1 member") && ${card}.textContent.includes("test@example.com")`, "account and credits shown");
+    await check(`(() => {
+      const c = ${card}.getBoundingClientRect(), t = ${trigger}.getBoundingClientRect();
+      return Math.abs(c.left - t.left) < 1 && c.top >= t.bottom && c.right <= innerWidth && c.bottom <= innerHeight
+        && ${card}.contains(document.elementFromPoint(c.right - 20, c.top + 20)) && ${card}.scrollHeight <= ${card}.clientHeight;
+    })()`, "card sits unclipped below its button");
+    if (screenshotDir) {
+      await mkdir(screenshotDir, { recursive: true });
+      await delay(250);
+      const shot = await cdp("Page.captureScreenshot", { format: "jpeg", quality: 88 });
+      await writeFile(path.join(screenshotDir, id + ".jpg"), Buffer.from(shot.data, "base64"));
+    }
+    await press(at.x, at.y);
+    await isOpen(false);
+    await press(at.x, at.y);
+    await isOpen(true);
+    await evaluate(`${card}.querySelector("a").focus()`);
+    await escape();
+    await isOpen(false);
+    await check(`document.activeElement === ${trigger}`, "Esc returns focus to the account button");
+    failCredits = true;
+    await press(at.x, at.y);
+    await check(`${card}.textContent.includes("Couldn't load credits") && !${card}.textContent.includes(" left")`, "credits error");
+    failCredits = false;
+    await evaluate(`${card}.querySelector(".dc-profile-retry").click()`);
+    await check(`${card}.matches(":popover-open") && ${card}.textContent.includes("1,000 left")`, "credits retry");
+    const { x, y } = await evaluate(`(() => { const r = ${card}.getBoundingClientRect(); return { x: r.left + 20, y: r.bottom + 20 }; })()`);
+    await press(x, y);
+    await isOpen(false);
+    credits = saved;
+  }
+
   await viewport(1440, 960);
   await cdp("Page.navigate", { url: origin + "/" });
   await check('location.pathname === "/dashboard"', "signed-in home redirects to the redesigned dashboard");
   await title("Welcome, Taylor");
+  await profileMenu("desktop-account");
+  for (const label of ["Home", "Garments", "Photoshoots", "Gallery", "Image tools"]) {
+    const item = '[...document.querySelectorAll(".dc-sidebar .dc-nav > :is(a, button)")].find(node => node.textContent.trim() === ' + JSON.stringify(label) + ')';
+    const point = await evaluate(`(() => { const { x, y, width, height } = (${item}).getBoundingClientRect(); return { x: x + width / 2, y: y + height / 2 }; })()`);
+    await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+    await check(`getComputedStyle(${item}).backgroundColor === "rgb(255, 255, 255)"`, label + " has a white hover background");
+  }
+  await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
+  await check('(() => { const button = document.querySelector(".dc-create"); return button && parseFloat(getComputedStyle(button).borderTopLeftRadius) > button.offsetHeight && getComputedStyle(button).backgroundImage.includes("radial-gradient"); })()', "photoshoot action uses the glossy pill");
+  await until(() => missingImages.size === 4, "dashboard requests unavailable garment and result images");
+  assert.equal(await evaluate('[...document.querySelectorAll("h2")].some(h => ["Recent garments", "Recent results"].includes(h.textContent))'), false);
+  missingMedia = false;
+  await cdp("Page.reload", { ignoreCache: true });
+  await check('[...document.querySelectorAll("h2")].filter(h => ["Recent garments", "Recent results"].includes(h.textContent)).length === 2 && document.querySelector(".dc-card img")?.naturalWidth > 0 && !!document.querySelector(".protected-image__pic")', "dashboard shows both sections when images become available");
   await evaluate('document.querySelector(".dc-sidebar").dataset.testPersistent = "yes"');
   await click(".dc-sidebar button[aria-controls=desktop-collections]");
   await click(".dc-sidebar a[href='/gallery/male']");
@@ -211,23 +295,103 @@ try {
   await click(".dc-tabs a[href='/gallery/female']");
   await check('location.pathname === "/gallery/female" && document.querySelectorAll(".dc-card").length === ' + models.filter((item) => item.subject_gender === "woman").length, "female collection");
   await check('[...document.querySelectorAll(".dc-card img")].some(img => img.naturalWidth > 0 && img.src.startsWith("blob:") && getComputedStyle(img).objectFit === "contain")', "authenticated images contained");
+  assert.ok(previewBatches > 0, "visible reference photos were requested in batches");
   await evaluate("history.back()");
   await check('location.pathname === "/gallery/male"', "browser back");
   await evaluate("history.forward()");
   await check('location.pathname === "/gallery/female"', "browser forward");
+  await visit("/model-shoot", "Image tools");
+  await check('getComputedStyle(document.querySelector(".dc-sidebar .dc-image-tools[aria-current=page]")).backgroundColor === "rgba(0, 0, 0, 0)"', "current Image tools link has no persistent highlight");
+  await check("!!" + selector('.dc-content a[href="/model-shoot/remove-background"]'), "other image tools remain available");
+  assert.equal(await evaluate('document.querySelector(".dc-content").textContent.includes("Colour changer")'), false);
+  await visit("/model-shoot/remove-background", "Remove background");
+  await check(`(() => {
+    const form = document.querySelector("form.tool-form");
+    const upload = document.querySelector("form .dropzone");
+    const preview = [...document.querySelectorAll("#results p")].find(p => p.textContent.includes("compare the result"))?.parentElement;
+    return form && upload && preview && getComputedStyle(form).backgroundColor === "rgb(255, 255, 255)"
+      && getComputedStyle(preview).backgroundColor === getComputedStyle(upload).backgroundColor
+      && getComputedStyle(preview.parentElement).backgroundColor === "rgb(255, 255, 255)";
+  })()`, "tool form is neutral and the preview matches the photo upload surface");
+  await cdp("Page.navigate", { url: origin + "/model-shoot/colour-changer" });
+  await check('location.pathname === "/model-shoot"', "old Colour changer link redirects to Image tools");
+  await title("Image tools");
   await visit("/gallery", "Model library");
   await check('!!document.querySelector(".dc-card a[href=\\"/shoot?reference=red_studio\\"]")', "library selection");
+  assert.equal(await evaluate('(() => { const style = button => { const css = getComputedStyle(button); return [css.backgroundImage, css.borderTopLeftRadius, css.boxShadow].join("|"); }; return style(document.querySelector(".dc-card .dc-primary")) === style(document.querySelector(".dc-create")); })()'), true);
   await click('.dc-card a[href="/shoot?reference=red_studio"]');
   await title("Create photoshoot");
   await check('!!document.querySelector("[aria-pressed=true]") && location.search.includes("red_studio")', "preselected model");
   await check('!!document.querySelector(".dc-section select option[value=denim]")', "garment selector");
   await evaluate('(() => {const select = document.querySelector(".dc-section select"); select.value = "denim"; select.dispatchEvent(new Event("change", { bubbles: true }));})()');
   await check('document.querySelector(".dc-flow-footer button.dc-primary:not(:disabled)")?.textContent.includes("1 credit")', "compatible model and credit quote");
+  const loaders = (n) => `document.querySelectorAll(".dc-generating:not([data-leaving])").length === ${n}`;
+  const capture = async (name) => {
+    if (!screenshotDir) return;
+    await mkdir(screenshotDir, { recursive: true });
+    await evaluate('document.querySelector(".dc-generating, #output-verified")?.scrollIntoView({ block: "center" })');
+    await delay(500);
+    const shot = await cdp("Page.captureScreenshot", { format: "jpeg", quality: 88 });
+    await writeFile(path.join(screenshotDir, name + ".jpg"), Buffer.from(shot.data, "base64"));
+  };
+  postDelay = 1200;
   await click(".dc-flow-footer button.dc-primary");
+  await check(`location.pathname === "/shoot" && ${loaders(1)}`, "loading screen appears before the server answers");
   await check('location.pathname === "/shoots/started" && document.body.innerText.includes("Queued")', "generation progress");
+  await check(`${loaders(1)} && document.querySelector(".dc-generating").textContent === "GENERATING"`, "queued loading screen invents no stage");
+  await check(`!!document.querySelector(".dc-generating [data-loaded] img") && (() => {
+    const frame = document.querySelector(".dc-generating").getBoundingClientRect(), roller = document.querySelector(".dc-roller");
+    const css = getComputedStyle(roller), blur = parseFloat(getComputedStyle(document.querySelector("[data-loaded] .dc-generating-photo")).filter.slice(5));
+    const model = document.querySelector(".dc-generating [src]");
+    return roller.children.length === 12 && css.animationDuration === "1.2s" && css.filter === "none" && blur >= 25 && blur <= 35
+      && model.src.startsWith("blob:") && model.naturalWidth > 0 && Math.abs(roller.offsetLeft + roller.offsetWidth / 2 - frame.width / 2) < 1 && Math.abs(roller.offsetTop + roller.offsetHeight / 2 - frame.height / 2) < 1;
+  })()`, "real model photo is blurred behind a sharp 12 segment spinner");
+  record = shoot("started", "processing", [output("one", 0, "generating"), output("two", 1, "pending")]);
+  await check(`${loaders(2)} && document.querySelector("#output-one").textContent.includes("Generating your photoshoot…") && !document.querySelector("#output-two").textContent.includes("Generating your photoshoot…")`, "each photo shows its own reported stage");
+  await capture("generating-desktop");
+  await cdp("Page.reload");
+  await check(loaders(2), "loading screen survives a refresh");
+  failShoot = true;
+  await check(`document.body.innerText.includes("Connection interrupted") && ${loaders(2)}`, "a lost connection keeps the loading screen");
+  failShoot = false;
+  await check('document.body.innerText.includes("refreshing every") || document.body.innerText.includes("live")', "connection recovered");
+  await viewport(390, 844);
+  await capture("generating-mobile");
+  assert.equal(await evaluate("document.documentElement.scrollWidth <= window.innerWidth"), true);
+  await viewport(1440, 960);
+  // Sample every frame of the reveal: the loading screen may only start fading once the photo is painted.
+  await evaluate(`(() => {
+    window.emptyFrames = 0; window.crossfade = false;
+    const card = document.querySelector("#output-one .dc-output-image"), height = card.offsetHeight;
+    (function frame() {
+      const cover = card.querySelector(".dc-generating"), photo = card.querySelector(".protected-image__pic");
+      const opacity = cover ? +getComputedStyle(cover).opacity : 0;
+      if ((opacity < 1 && !photo) || card.offsetHeight !== height) window.emptyFrames++;
+      if (opacity > 0 && opacity < 1 && photo) window.crossfade = true;
+      requestAnimationFrame(frame);
+    })();
+  })()`);
+  record = shoot("started", "processing", [{ ...examples[0], id: "one" }, output("two", 1, "generating")]);
+  await check(`${loaders(1)} && !document.querySelector("#output-one .dc-generating") && window.crossfade`, "finished photo is revealed while the other continues");
+  assert.equal(await evaluate("window.emptyFrames"), 0, "the reveal has no empty frame or layout shift");
+  const shown = mediaRequests, polled = signed;
+  await until(() => signed >= polled + 2, "two more polls");
+  assert.equal(mediaRequests, shown, "a finished photo is not downloaded again on every poll");
+  record = shoot("started", "failed", [output("one", 0, "failed", false), output("two", 1, "failed", false)]);
+  record.error = "No image could be generated";
+  await check(`${loaders(0)} && document.body.innerText.includes("No image could be generated") && !!document.querySelector('.dc-content a[href="/shoot?garment=denim&reference=red_studio"]')`, "failure ends loading and offers a retry");
+  record = { ...shoot("started", "processing", [output("one", 0, "generating")]), tool: "remove_background", params: {} };
+  await visit("/model-shoot/remove-background?shoot=started", "Remove background");
+  await check(`${loaders(1)} && document.querySelector(".dc-generating [data-loaded] img")?.src.includes("denim-flat") === true`, "an image tool job in the address reopens to its loading screen");
+  record = shoot("started", "done", [examples[0]]);
+  await cdp("Page.navigate", { url: origin + "/shoots/started" });
   await check('document.body.innerText.includes("Generation complete")', "generation completion");
   assert.deepEqual(requestBody, { Apparel_id: "denim", preset_id: "studio", num_images: 1, prompt_mode: "realistic", style_id: reference.id, reference_locked: true });
-  await check('document.querySelector(".dc-balance").textContent.includes("7 credits")', "balance refreshed");
+  await visit("/settings", "Account settings");
+  await check('document.querySelector(".dc-content a[href=\\"/credits\\"]")?.textContent.trim() === "7 credits"', "balance refreshed in Account settings");
+  await click('.dc-content a[href="/credits"]');
+  await title("Credits");
+  await check('[...document.querySelectorAll(".dc-content p")].some(p => p.textContent.trim() === "7")', "balance refreshed on the Credits page");
   await visit("/shoots/example", "Denim jacket");
   await check('document.querySelector("#output-verified").textContent.includes("Verified") && document.querySelector("#output-unknown").textContent.includes("Verification unknown") && document.querySelector("#output-failed").textContent.includes("Not verified")', "verification states");
   assert.equal(await evaluate('!!document.querySelector("#output-unknown button") && [...document.querySelectorAll("#output-unknown button")].some(b => /^(Keep|Download)$/.test(b.textContent))'), false);
@@ -247,9 +411,34 @@ try {
   assert.equal(uploadCalls, 1);
   assert.deepEqual(uploadBody, { name: "test", category: "top", source_keys: ["test-upload-image/jpeg"] });
 
+  await visit("/shoot", "Create photoshoot");
+  await evaluate('[...document.querySelectorAll("button")].find(b => b.textContent === "Upload garment").click()');
+  await check('document.querySelectorAll("form input[type=file]").length === 2 && document.querySelector("form").textContent.includes("Back photo (optional)")', "both garment photo slots are visible");
+  assert.equal(await evaluate('getComputedStyle(document.querySelector("form")).backgroundColor'), "rgb(255, 255, 255)");
+  assert.equal(await evaluate('document.querySelector("form").textContent.includes("Add a back photo")'), false);
+  await evaluate(`(() => {
+    const addPhoto = (label, filename, type) => {
+      const input = document.querySelector('input[aria-label="' + label + '"]');
+      const selection = new DataTransfer();
+      selection.items.add(new File(["fixture"], filename, { type }));
+      input.files = selection.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    addPhoto("Back photo (optional)", "back.png", "image/png");
+    if (!document.querySelector("form button[type=submit]").disabled) throw Error("Back photo alone can submit");
+    addPhoto("Front photo", "front.jpg", "image/jpeg");
+  })()`);
+  await check('!!document.querySelector("form button[type=submit]:not(:disabled)")', "front and optional back selected");
+  await click("form button[type=submit]");
+  await check('location.search.includes("garment=new-with-back")', "new two-photo garment selected in photoshoot");
+  assert.equal(uploadCalls, 3);
+  assert.deepEqual(uploadBody, { name: "front", category: "top", source_keys: ["test-upload-image/jpeg", "test-upload-image/png"] });
+
   await viewport(390, 844);
   await click('[aria-label="Open navigation"]');
   await check('document.querySelector("#workspace-nav").open && document.activeElement.getAttribute("aria-label") === "Close navigation"', "mobile drawer focus");
+  await profileMenu("mobile-account");
+  assert.equal(await evaluate('document.querySelector("#workspace-nav").open'), true, "Esc closes the account card before the drawer");
   await escape();
   await check('!document.querySelector("#workspace-nav").open && document.activeElement.getAttribute("aria-label") === "Open navigation"', "mobile drawer Escape and focus restoration");
   await click('[aria-label="Open navigation"]');
@@ -300,6 +489,18 @@ try {
   expire = true;
   await cdp("Page.navigate", { url: origin + "/credits" });
   await check('location.pathname === "/login" && new URLSearchParams(location.search).get("expired") === "1"', "401 session expiration");
+  for (const width of [390, 1440]) {
+    await viewport(width, 900);
+    await visit("/admin/login", "Admin Login");
+    await check(`(() => {
+      const email = document.querySelector("#admin-email").getBoundingClientRect();
+      const password = document.querySelector("#admin-password").getBoundingClientRect();
+      const submit = document.querySelector("form button[type=submit]").getBoundingClientRect();
+      return Math.abs(email.left + email.width / 2 - innerWidth / 2) < 1
+        && email.left === password.left && email.left === submit.left
+        && email.width === password.width && email.width === submit.width;
+    })()`, "admin login fields and submit button align at " + width + "px");
+  }
   console.log("Browser checks passed for routing, collections, image framing, creation, uploads, credits, verification, downloads, drawer focus and session expiry.");
 } finally {
   socket?.close();

@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient, useInfiniteQuery } from "@tansta
 import { WORKSPACE_TOOLS } from "@/lib/workspace";
 import { TOOLS, toolSlug } from "@/config/studio";
 import { api, uploadFiles, newIdempotencyKey, type ToolSpec, type Job } from "@/lib/api";
+import { GenerationLoading } from "@/components/GenerationLoading";
 import { OutputCard, busy, useShootEvents } from "@/components/OutputCard";
 import { Img, btnPrimary, cx } from "@/components/studio/StudioShell";
 import { ErrorNote } from "@/components/ui";
@@ -211,7 +212,7 @@ function ToolHistory({ name, select }: { name: string; select: (id: string) => v
     getNextPageParam: (r) => r.next_cursor ?? undefined,
   });
   return (
-    <div className="card-glow shrink-0 rounded-[20px] border border-sp-border p-4 lg:max-h-[180px]">
+    <div className="content-surface shrink-0 rounded-[20px] border p-4 lg:max-h-[180px]">
       <h2 className="text-base font-semibold">Recent jobs</h2>
       <div className="mt-2 flex max-h-[110px] gap-3 overflow-auto text-[13px] text-sp-secondary" data-lenis-prevent>
         {history.data?.pages
@@ -255,7 +256,7 @@ function ResultsGrid({ id, refresh }: { id: string; refresh: () => void }) {
   const finish = useMutation({ mutationFn: () => api.finalize(id), onSuccess: refresh });
   if (!s) return <ErrorNote error={job.error} />;
   return (
-    <div className="card-glow min-h-[280px] rounded-[20px] border border-sp-border p-5 lg:flex lg:min-h-0 lg:flex-1 lg:flex-col">
+    <div className="content-surface min-h-[280px] rounded-[20px] border p-5 lg:flex lg:min-h-0 lg:flex-1 lg:flex-col">
       <h2 className="text-base font-semibold" aria-live="polite">
         Preview · {s.status}
       </h2>
@@ -265,6 +266,7 @@ function ResultsGrid({ id, refresh }: { id: string; refresh: () => void }) {
         </Link>
       )}
       {s.error && <p role="alert">{s.error}</p>}
+      {job.isError && <p role="status">Connection interrupted. Retrying…</p>}
       {s.warnings?.length > 0 && <p>Input warnings · {s.warnings.join(", ").replaceAll("_", " ")}</p>}
       <div className="mt-3 grid gap-3 overflow-auto rounded-xl border border-dashed border-sp-border p-3 sm:grid-cols-2 lg:min-h-0 lg:flex-1" data-lenis-prevent>
         {s.source_url && (
@@ -296,7 +298,13 @@ function Workspace({ spec }: { spec: ToolSpec }) {
   );
   const [values, update] = useState<Values>(defaults);
   const [count, setCount] = useState(1);
-  const [id, display] = useState(query.get("shoot") ?? "");
+  // The open job lives in the URL, so a refresh returns to it while it is still generating.
+  const id = query.get("shoot") ?? "";
+  const display = (next: string) => {
+    const params = new URLSearchParams(window.location.search);
+    params.set("shoot", next);
+    window.history.replaceState(null, "", "?" + params);
+  };
   const [key, renew] = useState(newIdempotencyKey);
   const pick = useCallback((next: Input) => {
     select(next);
@@ -324,6 +332,7 @@ function Workspace({ spec }: { spec: ToolSpec }) {
   const run = useMutation({
     mutationFn: (body: Job) => api.runTool(name, body, key),
     onSuccess: (s) => {
+      qc.setQueryData(["shoot", s.id], s);
       display(s.id);
       renew(newIdempotencyKey());
       refresh();
@@ -335,7 +344,7 @@ function Workspace({ spec }: { spec: ToolSpec }) {
   return (
     <>
       <form
-        className="card-glow tool-form flex min-w-0 flex-col rounded-[20px] border border-sp-border text-sm lg:min-h-0 lg:overflow-hidden"
+        className="content-surface tool-form flex min-w-0 flex-col rounded-[20px] border text-sm lg:min-h-0 lg:overflow-hidden"
         onSubmit={(e) => {
           e.preventDefault();
           if (params && !disabled && !run.isPending) run.mutate({ ...input, num_images: count, params });
@@ -383,18 +392,23 @@ function Workspace({ spec }: { spec: ToolSpec }) {
         )}
         <ErrorNote error={run.error || credits.error} />
         </div>
-        <div className="sticky bottom-0 z-20 space-y-2 rounded-b-[20px] border-t border-sp-border bg-sp-card px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3">
+        <div className="sticky bottom-0 z-20 space-y-2 rounded-b-[20px] border-t border-line bg-white px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3">
         <CreditsSummary count={count} price={price} balance={credits.data?.balance} />
         <RunButton disabled={disabled} pending={run.isPending} />
         </div>
       </form>
       <section id="results" className="flex min-w-0 scroll-mt-20 flex-col gap-5 lg:min-h-0">
-        {id ? (
+        {run.isPending ? (
+          <div className="content-surface rounded-[20px] border p-5">
+            <h2 className="text-base font-semibold" aria-live="polite">Preview · starting</h2>
+            <div className="dc-output-image relative mt-3 aspect-[4/5] max-w-sm overflow-hidden rounded-[10px]"><GenerationLoading active /></div>
+          </div>
+        ) : id ? (
           <ResultsGrid key={id} id={id} refresh={refresh} />
         ) : (
-          <div className="card-glow flex min-h-[280px] flex-col rounded-[20px] border border-sp-border p-5 lg:min-h-0 lg:flex-1">
+          <div className="content-surface flex min-h-[280px] flex-col rounded-[20px] border p-5 lg:min-h-0 lg:flex-1">
             <h2 className="text-base font-semibold">Preview</h2>
-            <div className="mt-3 flex min-h-[180px] flex-1 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-sp-border p-5 text-center text-[13px] text-sp-secondary">
+            <div className="mt-3 flex min-h-[180px] flex-1 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-sp-border bg-sp-page p-5 text-center text-[13px] text-sp-secondary">
               <ImageIcon size={24} aria-hidden />
               <p>Run {spec.label} to compare the result with your original.</p>
             </div>
@@ -409,11 +423,13 @@ function Studio() {
   const slug = useParams<{ tool: string }>().tool;
   const query = useSearchParams();
   const specs = useQuery({ queryKey: ["tools"], queryFn: api.tools });
-  if (!TOOLS.some((t) => toolSlug(t.id) === slug)) notFound();
   const name = slug.replaceAll("-", "_");
+  const retired = name === "colour_changer";
+  if (!retired && !TOOLS.some((t) => toolSlug(t.id) === slug)) notFound();
   if (!WORKSPACE_TOOLS.includes(name)) {
     const id = query.get("shoot");
-    redirect(id && !id.startsWith("mock-") ? "/shoots/" + encodeURIComponent(id) : "/shoot");
+    if (id && !id.startsWith("mock-")) redirect("/shoots/" + encodeURIComponent(id));
+    redirect(retired ? "/model-shoot" : "/shoot");
   }
   const spec = specs.data?.find((t) => t.name === name);
   return (
@@ -421,7 +437,7 @@ function Studio() {
       <Link href="/model-shoot" className="dc-textlink dc-crumb">&larr; Image tools</Link>
       <div className="grid min-w-0 gap-5 xl:grid-cols-[minmax(0,1.4fr)_minmax(260px,1fr)]">
         {spec ? (
-          <Workspace key={slug + query.toString()} spec={spec} />
+          <Workspace key={slug + (query.get("source") ?? "")} spec={spec} />
         ) : specs.error ? (
           <ErrorNote error={specs.error} />
         ) : (

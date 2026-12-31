@@ -1,11 +1,11 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import { Camera, ChevronDown, Coins, House, Images, Menu, Plus, Settings, Shirt, Wand2, X } from "lucide-react";
+import { Camera, ChevronDown, House, Images, Menu, Plus, Shirt, Wand2, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { api, type Me } from "@/lib/api";
+import type { Me } from "@/lib/api";
+import { ProfileMenu } from "@/components/ProfileMenu";
 import { activePath, collections } from "@/lib/workspace";
 
 export function AppShell({ me, children }: { me: Me; children: React.ReactNode }) {
@@ -14,7 +14,6 @@ export function AppShell({ me, children }: { me: Me; children: React.ReactNode }
   const [expanded, setExpanded] = useState<boolean | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const credits = useQuery({ queryKey: ["credits"], queryFn: api.credits, refetchInterval: 20_000 });
   useEffect(() => {
     dialog.current?.close();
   }, [path]);
@@ -25,11 +24,12 @@ export function AppShell({ me, children }: { me: Me; children: React.ReactNode }
     return () => desktop.removeEventListener("change", onResize);
   }, []);
 
-  function nav(id: string) {
+  function nav(id: string, menuId: string) {
     const open = expanded ?? gallery;
     return (
       <>
         <Link href="/dashboard" className="dc-wordmark">Drapecam<span>.</span></Link>
+        <ProfileMenu me={me} id={menuId} />
         <Link href="/shoot" className="dc-primary dc-create" aria-current={path === "/shoot" ? "page" : undefined}>
           <Plus size={18} aria-hidden /> Create Photoshoot
         </Link>
@@ -46,18 +46,8 @@ export function AppShell({ me, children }: { me: Me; children: React.ReactNode }
               return <Link key={label} href={href} aria-current={path === href ? "page" : undefined}>{label}</Link>;
             })}
           </div>
-          <Link href="/model-shoot" aria-current={activePath(path, "/model-shoot") ? "page" : undefined}><Wand2 size={18} aria-hidden /> Image tools</Link>
+          <Link href="/model-shoot" className="dc-image-tools" aria-current={activePath(path, "/model-shoot") ? "page" : undefined}><Wand2 size={18} aria-hidden /> Image tools</Link>
         </nav>
-        <div className="dc-account">
-          <Link href="/credits" className="dc-balance" aria-current={path === "/credits" ? "page" : undefined}>
-            <Coins size={17} aria-hidden /><span>{credits.data && path !== "/credits" ? credits.data.balance + " credits" : "Credits"}</span>
-          </Link>
-          <Link href="/settings" className="dc-user" aria-current={path === "/settings" ? "page" : undefined}>
-            <span className="dc-avatar" aria-hidden>{(me.name || me.email).slice(0, 1).toUpperCase()}</span>
-            <span className="min-w-0 flex-1"><strong className="block truncate">{me.name || me.email}</strong><small className="block truncate">{me.workspace_name}</small></span>
-            <Settings size={17} aria-hidden />
-          </Link>
-        </div>
       </>
     );
   }
@@ -65,7 +55,7 @@ export function AppShell({ me, children }: { me: Me; children: React.ReactNode }
   return (
     <div className="dc-shell">
       <a className="dc-skip" href="#workspace-content">Skip to content</a>
-      <aside className="dc-sidebar">{nav("desktop-collections")}</aside>
+      <aside className="dc-sidebar">{nav("desktop-collections", "desktop-account")}</aside>
       <div className="dc-workspace">
         <header className="dc-mobile-header">
           <button ref={trigger} type="button" aria-label="Open navigation" aria-haspopup="dialog" aria-controls="workspace-nav" className="dc-icon" onClick={() => dialog.current?.showModal()}><Menu size={22} aria-hidden /></button>
@@ -78,7 +68,7 @@ export function AppShell({ me, children }: { me: Me; children: React.ReactNode }
         onClose={() => { if (trigger.current?.getClientRects().length) trigger.current.focus(); }}>
         <div className="dc-drawer-content">
           <button type="button" aria-label="Close navigation" className="dc-icon dc-close" onClick={() => dialog.current?.close()}><X size={21} aria-hidden /></button>
-          {nav("mobile-collections")}
+          {nav("mobile-collections", "mobile-account")}
         </div>
       </dialog>
     </div>

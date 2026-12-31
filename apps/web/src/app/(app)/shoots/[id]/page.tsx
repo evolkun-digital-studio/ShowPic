@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { use } from "react";
 import Link from "next/link";
 import { FramedImage, LoadingCards, ReferenceImage, useLibrary, WorkspaceError, WorkspaceHeading, WorkspaceSection } from "@/components/workspace/Workspace";
-import { outputActionAllowed } from "@/lib/workspace";
+import { outputActionAllowed, shootHref } from "@/lib/workspace";
 import { useGarment } from "@/components/workspace/GarmentDetail";
 import { Badge, Button, ErrorNote, statusTone } from "@/components/ui";
 import { api, type LookOptions, type Shoot } from "@/lib/api";
@@ -99,7 +99,8 @@ export default function ShootPage({ params }: { params: Promise<{ id: string }> 
   // the server cleans any missing copies first, so this can take a few seconds
   const zip = useMutation({ mutationFn: () => api.downloadKeptZip(id), onSettled: refresh });
 
-  if (shoot.isError) return <WorkspaceError retry={shoot.refetch}>{shoot.error.message}</WorkspaceError>;
+  // A failed poll keeps the last known state on screen; polling goes on until the connection is back.
+  if (shoot.isError && !s) return <WorkspaceError retry={shoot.refetch}>{shoot.error.message}</WorkspaceError>;
   if (!s) return <LoadingCards label="Loading photoshoot" />;
   const historicalLook = locked ? [] : lookBadges(s.look ?? {}, lookOptions.data);
   const kept = s.outputs.filter((o) => o.kept).length;
@@ -111,20 +112,24 @@ export default function ShootPage({ params }: { params: Promise<{ id: string }> 
       <Link href="/shoots" className="dc-textlink dc-crumb">&larr; Photoshoots</Link>
       <WorkspaceHeading
         title={locked ? garment.data?.name ?? "Reference photoshoot" : s.preset_name ?? "Photoshoot"}
+        titleClassName={locked ? "!text-[clamp(1.5rem,2.5vw,2rem)]" : undefined}
         description={new Date(s.created_at).toLocaleString() + " \u00b7 " + kept + " of " + s.num_images + " kept"}
         action={
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <span role="status"><Badge tone={statusTone(s.status)}>{{ queued: "Queued", processing: "Generating", done: "Generation complete", failed: "Generation failed" }[s.status]}</Badge></span>
-              {busy(s) && <span className="text-xs text-ink-mute">{live ? "live" : "refreshing every 3 s"}</span>}
+              {busy(s) && <span className="text-xs text-ink-mute">{shoot.isError ? "Connection interrupted. Retrying…" : live ? "live" : "refreshing every 3 s"}</span>}
               {s.finalized && (
                 <span className="flex sm:order-last">
                   <Badge>finalised</Badge>
                 </span>
               )}
             </div>
+            {s.status === "failed" && locked && (
+              <Link className="dc-primary" href={shootHref(s.Apparel_id ?? undefined, referenceId ?? undefined)}>Try again</Link>
+            )}
             {zipAllowed && (
-              <Button className="dc-primary !min-h-11 !rounded-lg !px-3" loading={zip.isPending} onClick={() => zip.mutate()}>
+              <Button className="dc-primary !min-h-11 !px-3" loading={zip.isPending} onClick={() => zip.mutate()}>
                 Download all kept ({kept})
               </Button>
             )}
@@ -145,8 +150,8 @@ export default function ShootPage({ params }: { params: Promise<{ id: string }> 
       )}
       {locked && <WorkspaceSection title="Shoot inputs">
         <div className="dc-inputs">
-          <div className="dc-card"><FramedImage src={garment.data?.image_url ?? s.source_url} alt={garment.data?.name ?? "Uploaded garment"} /><div className="dc-card-body"><h3>Garment</h3>{garment.data && <p>{garment.data.name}</p>}</div></div>
-          <div className="dc-card">
+          <div className="dc-card content-surface"><FramedImage src={garment.data?.image_url ?? s.source_url} alt={garment.data?.name ?? "Uploaded garment"} /><div className="dc-card-body"><h3>Garment</h3>{garment.data && <p>{garment.data.name}</p>}</div></div>
+          <div className="dc-card content-surface">
             {reference ? <ReferenceImage entry={reference} /> : <div className="dc-frame"><span className="dc-missing">{library.isPending ? "Loading reference\u2026" : "Reference unavailable"}</span></div>}
             <div className="dc-card-body"><h3>Model reference</h3>{reference && <p>{reference.name}</p>}</div>
           </div>
@@ -154,7 +159,7 @@ export default function ShootPage({ params }: { params: Promise<{ id: string }> 
       </WorkspaceSection>}
       <References shoot={s} />
       {s.prompt_mode === "custom" && s.custom_prompt && (
-        <p className="mb-6 break-words rounded-lg border border-line bg-white px-4 py-3 text-sm text-ink-soft">
+        <p className="mb-6 break-words dc-card content-surface px-4 py-3 text-sm">
           <span className="font-medium text-ink">Your prompt: </span>
           {s.custom_prompt}
         </p>
@@ -162,7 +167,7 @@ export default function ShootPage({ params }: { params: Promise<{ id: string }> 
       {s.error && <ErrorNote error={new Error(s.error)} />}
       <ErrorNote error={finalize.error || zip.error} />
       <WorkspaceSection title="Photos">
-        <div className="grid gap-4 min-[400px]:grid-cols-2 sm:gap-5 xl:grid-cols-3">
+        <div className="dc-output-grid">
           {s.outputs.map((o) => <OutputCard key={o.id} shoot={s} output={o} onChange={refresh} reference={locked ? reference : undefined} />)}
         </div>
       </WorkspaceSection>

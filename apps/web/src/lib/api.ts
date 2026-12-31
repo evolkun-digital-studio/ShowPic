@@ -24,6 +24,7 @@ export type Me = {
   workspace_id: string;
   workspace_name: string;
   role: string;
+  member_count: number;
   plan: string;
 };
 
@@ -219,14 +220,71 @@ export type Job = {
  *  session, never from /public: the full-resolution reference stays admin-only. */
 export type StyleLibraryEntry = { id: string; name: string; subject_gender: string; preview_url: string };
 
+async function fetchStylePreview(previewUrl: string): Promise<Blob> {
+  const res = await authFetch(session, `${API_URL}${previewUrl}`);
+  if (!res.ok) throw new ApiError(res.status, "preview_failed", `Could not load the reference preview (${res.status})`);
+  return res.blob();
+}
+
+type PreviewRequest = {
+  entry: StyleLibraryEntry;
+  token: ReturnType<typeof session.getToken>;
+  resolve: (image: Blob | Promise<Blob>) => void;
+  reject: (error: unknown) => void;
+};
+
+const queuedPreviews: PreviewRequest[] = [];
+
+async function loadPreviewBatch(batch: PreviewRequest[]) {
+  try {
+    if (batch.length === 1) {
+      batch[0].resolve(fetchStylePreview(batch[0].entry.preview_url));
+      return;
+    }
+    const params = new URLSearchParams(batch.map(({ entry }) => ["ids", entry.id]));
+    const images = await request<Record<string, string>>(`/v1/style-library/previews?${params}`);
+    for (const { entry, resolve, token, reject } of batch) {
+      if (session.getToken() !== token) {
+        reject(new DOMException("Session changed", "AbortError"));
+        continue;
+      }
+      const encoded = images[entry.id];
+      if (typeof encoded === "string") {
+        const bytes = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
+        resolve(new Blob([bytes], { type: "image/webp" }));
+      } else {
+        resolve(fetchStylePreview(entry.preview_url));
+      }
+    }
+  } catch (error) {
+    for (const item of batch) item.reject(error);
+  }
+}
+
+function queueStylePreview(entry: StyleLibraryEntry): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    if (!queuedPreviews.length) {
+      setTimeout(() => {
+        const token = session.getToken();
+        const current = queuedPreviews.splice(0).filter((item) => {
+          if (item.token === token) return true;
+          item.reject(new DOMException("Session changed", "AbortError"));
+          return false;
+        });
+        for (let index = 0; index < current.length; index += 8) {
+          void loadPreviewBatch(current.slice(index, index + 8));
+        }
+      }, 24);
+    }
+    queuedPreviews.push({ entry, token: session.getToken(), resolve, reject });
+  });
+}
+
 export const api = {
   styleLibrary: () => request<StyleLibraryEntry[]>("/v1/style-library"),
   /** Fetch the authorized preview bytes. Rendering components own their object URLs. */
-  styleReferencePreview: async (previewUrl: string): Promise<Blob> => {
-    const res = await authFetch(session, `${API_URL}${previewUrl}`);
-    if (!res.ok) throw new ApiError(res.status, "preview_failed", `Could not load the reference preview (${res.status})`);
-    return res.blob();
-  },
+  styleReferencePreview: fetchStylePreview,
+  galleryReferencePreview: queueStylePreview,
   tools: () => request<ToolSpec[]>("/v1/tools"),
   toolHistory: (name:string,cursor?:string) => request<{items:Shoot[];next_cursor:string|null}>(
     "/v1/tools/"+name+"/jobs"+(cursor?"?cursor="+cursor:"")),

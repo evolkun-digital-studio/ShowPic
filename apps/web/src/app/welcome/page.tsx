@@ -6,7 +6,7 @@ import { homepageImages as images } from "@/config/homepage-images";
 
 // Shared horizontal shell — full-width backgrounds, aligned inner content.
 const SHELL = "px-4 sm:px-6 md:px-8 lg:px-10 xl:px-16";
-const BTN = "inline-flex h-11 items-center rounded-full bg-[#171717] px-4 text-[13px] font-medium text-white transition hover:bg-black/80 sm:h-9";
+const BTN = "btn-dark inline-flex h-11 items-center rounded-full px-4 text-[13px] font-medium sm:h-9";
 const BTN2 = "inline-flex h-11 items-center rounded-full border border-[var(--site-border)] bg-white px-4 text-[13px] font-medium text-[#171717] transition hover:border-[#171717] sm:h-9";
 
 const [denim, jersey, sweat, track, leather, chore, band, y2k] = ApparelS;
@@ -171,9 +171,9 @@ const FEATURES = [
 
 export default function Landing() {
   return (
-    <div className="scroll-smooth bg-[#F8FAFC] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] text-[#171717] antialiased [font-family:Inter,'Helvetica_Neue',Helvetica,Arial,sans-serif]">
+    <div className="scroll-smooth bg-sp-page pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] text-[#171717] antialiased [font-family:Inter,'Helvetica_Neue',Helvetica,Arial,sans-serif]">
       {/* Nav */}
-      <header className={`sticky top-0 z-30 border-b border-[var(--site-border)] bg-[#F8FAFC]/95 pt-[env(safe-area-inset-top)] backdrop-blur ${SHELL}`}>
+      <header className={`sticky top-0 z-30 border-b border-[var(--site-border)] bg-[color-mix(in_srgb,var(--bg-page)_95%,transparent)] pt-[env(safe-area-inset-top)] backdrop-blur ${SHELL}`}>
         <nav className="flex h-16 items-center justify-between gap-3 sm:gap-6">
           <Link href="/" className="flex min-h-[44px] items-center gap-2 text-[17px] font-medium tracking-tight sm:min-h-0">
             <img src="/icon.svg" alt="" className="h-6 w-6" />
@@ -230,7 +230,7 @@ export default function Landing() {
       </section>
 
       {/* Feature showcase */}
-      <section id="product" className="scroll-mt-16 bg-[var(--site-section)]">
+      <section id="product" className="scroll-mt-16 bg-sp-page">
         {FEATURES.map((f, n) => (
           <div key={f.id} className={`${SHELL} py-12 lg:py-20 ${n ? "border-t border-black/[0.04]" : ""}`}>
             <div className="grid gap-8 lg:grid-cols-[1fr_2fr] lg:gap-16 xl:px-[4%]">
@@ -254,7 +254,7 @@ export default function Landing() {
       </section>
 
       {/* Model gallery */}
-      <section id="models" className={`scroll-mt-16 bg-[#F8FAFC] ${SHELL} py-14 lg:py-20`}>
+      <section id="models" className={`scroll-mt-16 bg-sp-page ${SHELL} py-14 lg:py-20`}>
         <div className="grid items-center gap-8 lg:grid-cols-[1fr_2fr] lg:gap-16 xl:px-[4%]">
           <div>
             <h2 className="text-[26px] font-normal tracking-[-0.01em] lg:text-[30px]">Find your brand&apos;s face.</h2>
@@ -298,12 +298,12 @@ export default function Landing() {
       </section>
 
       {/* How to start */}
-      <section id="how" className={`scroll-mt-16 bg-[var(--site-section)] ${SHELL} py-14 lg:py-20`}>
+      <section id="how" className={`scroll-mt-16 bg-sp-page ${SHELL} py-14 lg:py-20`}>
         <div className="text-center">
           <h2 className="text-[26px] font-normal tracking-[-0.01em] lg:text-[30px]">Create your next fashion campaign.</h2>
         </div>
         <div className="mt-10 grid gap-3 md:grid-cols-2">
-          <Reveal className="flex flex-col overflow-hidden bg-white">
+          <Reveal className="flex flex-col overflow-hidden rounded-xl bg-sp-card">
             <div className="grid grid-cols-4 visual-demo">
               {[denim, jersey, leather, sweat].map((g, i) => (
                 <StudioImage key={g.name} image={images.campaign[i]} className="aspect-[3/5] w-full" />
@@ -311,11 +311,11 @@ export default function Landing() {
             </div>
             <div className="flex flex-1 flex-col items-center px-6 py-8 text-center">
               <h3 className="text-[20px] font-normal">Build your next collection campaign.</h3>
-              <p className="mt-3 max-w-sm text-[14px] leading-relaxed text-[#686868]">Create cohesive fashion visuals for new collections, brand launches and advertising.</p>
+              <p className="mt-3 max-w-sm text-[14px] leading-relaxed text-sp-secondary">Create cohesive fashion visuals for new collections, brand launches and advertising.</p>
               <Link href="/shoot" className={`${BTN} mt-6`}>Explore studio</Link>
             </div>
           </Reveal>
-          <Reveal className="flex flex-col overflow-hidden bg-white">
+          <Reveal className="flex flex-col overflow-hidden rounded-xl bg-sp-card">
             <div className="grid grid-cols-4 items-center gap-2 visual-demo p-4">
               <StudioImage image={images.howApparel} className="aspect-[3/5] w-full rounded-md border border-[var(--site-border)]" />
               {[0, 1, 2].map((p) => (
@@ -324,14 +324,14 @@ export default function Landing() {
             </div>
             <div className="flex flex-1 flex-col items-center px-6 py-8 text-center">
               <h3 className="text-[20px] font-normal">Upload your Apparels and see the results.</h3>
-              <p className="mt-3 max-w-sm text-[14px] leading-relaxed text-[#686868]">Choose your models, backgrounds and creative direction to generate professional fashion images.</p>
+              <p className="mt-3 max-w-sm text-[14px] leading-relaxed text-sp-secondary">Choose your models, backgrounds and creative direction to generate professional fashion images.</p>
               <Link href="/signup" className={`${BTN} mt-6`}>Get started</Link>
             </div>
           </Reveal>
         </div>
       </section>
 
-      <footer className={`${SHELL} bg-[var(--site-section)] flex flex-wrap items-center justify-between gap-4 border-t border-[var(--site-border)] py-8 text-[12px] text-[#686868]`}>
+      <footer className={`${SHELL} bg-sp-page flex flex-wrap items-center justify-between gap-4 border-t border-[var(--site-border)] py-8 text-[12px] text-[#686868]`}>
         <span>© {new Date().getFullYear()} Studio — AI fashion photography</span>
         <div className="flex gap-5">
           <Link href="/login" className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center hover:text-[#171717] sm:inline sm:min-h-0 sm:min-w-0">Log in</Link>

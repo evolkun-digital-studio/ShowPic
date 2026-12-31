@@ -8,6 +8,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Badge, Button, ErrorNote, Spinner, statusTone } from "@/components/ui";
 import { ImageLightbox, PreviewCaption, ProtectedImage } from "@/components/ProtectedImage";
+import { GenerationLoading } from "@/components/GenerationLoading";
 import { ReferenceImage } from "@/components/workspace/Workspace";
 import { api, type Me, type Output, type RedoReason, type Shoot, type StyleLibraryEntry } from "@/lib/api";
 const REASONS: { value: RedoReason; label: string }[] = [
@@ -50,7 +51,8 @@ export function OutputCard({ shoot, output, onChange, reference }: { shoot: Shoo
   const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState(false);
-  const account = useQueryClient().getQueryData<Me>(["me"]);
+  const qc = useQueryClient();
+  const account = qc.getQueryData<Me>(["me"]);
   useEffect(() => setSaved(getSavedLooks().some((look) => look.imageId === output.id)), [output.id]);
   const keep = useMutation({ mutationFn: () => api.keep(shoot.id, output.id), onSuccess: onChange });
   // Keep answers with the clean display copy: swap to it at once instead of waiting for the refetch
@@ -59,18 +61,33 @@ export function OutputCard({ shoot, output, onChange, reference }: { shoot: Shoo
   const download = useMutation({ mutationFn: () => api.downloadOutput(o), onSettled: onChange });
   const redo = useMutation({
     mutationFn: (r: RedoReason) => api.redo(shoot.id, o.id, r),
-    onSuccess: () => {
+    onSuccess: (next) => {
       setAskReason(false);
+      // Show the new attempt at once instead of flashing the old image until the refetch
+      qc.setQueryData<Shoot>(["shoot", shoot.id], (s) => s && { ...s, outputs: s.outputs.map((item) => (item.id === next.id ? next : item)) });
       onChange();
     },
   });
   const accepted = outputActionAllowed(o.accepted, o.status, o.qa_details.quality_report, shoot.params.reference_locked === true);
   const qa = verification(o.accepted, o.status, o.qa_details.quality_report);
   const generating = ["pending", "generating"].includes(o.status);
+  // The loading screen stays until the finished image is decoded, then fades out over it.
+  const [awaiting, setAwaiting] = useState(generating);
+  if (generating && !awaiting) setAwaiting(true);
+  const covered = generating || redo.isPending || (awaiting && !!o.image_url);
+  // Every poll signs a new link to the same image: keep one per version so finished photos do not reload.
+  const version = [o.status, o.preview, o.redo_count].join();
+  const [link, setLink] = useState({ version, url: o.image_url });
+  if (link.version !== version || (!link.url && o.image_url)) setLink({ version, url: o.image_url });
+  const renewLink = async () => {
+    const fresh = await qc.fetchQuery({ queryKey: ["shoot", shoot.id], queryFn: () => api.shoot(shoot.id) });
+    setLink({ version, url: fresh.outputs.find((item) => item.id === o.id)?.image_url ?? null });
+  };
   const canAct = !shoot.finalized && !o.kept && ["ready", "needs_review", "failed"].includes(o.status);
+  const canShowRedo = shoot.tool !== "colour_changer";
 
   return (
-    <article id={"output-" + o.id} className="dc-card">
+    <article id={"output-" + o.id} className="dc-card content-surface">
       <div
         className="dc-output-image relative aspect-[4/5]"
         style={
@@ -79,14 +96,15 @@ export function OutputCard({ shoot, output, onChange, reference }: { shoot: Shoo
             : undefined
         }
       >
-        {o.image_url && !generating && (
+        {link.url && !generating && (
           <ProtectedImage
-            src={o.image_url}
+            src={link.url}
             alt={`Output ${o.position + 1}${o.preview ? " (preview)" : ""}`}
             preview={o.preview}
             fit="contain"
             fill
-            onRefresh={onChange}
+            onRefresh={renewLink}
+            onSettled={() => setAwaiting(false)}
           >
             {shoot.tool === "enhance_image" && shoot.source_url && (
               <>
@@ -123,15 +141,21 @@ export function OutputCard({ shoot, output, onChange, reference }: { shoot: Shoo
             comparison={reference && <ReferenceImage entry={reference} />}
           />
         )}
-        {generating && (
-          <div className="absolute inset-0 flex animate-pulse items-center justify-center text-sm text-ink-mute">
-            Generating…
-          </div>
+        {!o.image_url && !generating && (
+          <p className="absolute inset-0 grid place-items-center p-4 text-center text-sm text-ink-mute">
+            {o.status === "failed" ? "This photo could not be generated" : "Preview unavailable"}
+          </p>
         )}
+        <GenerationLoading
+          active={covered}
+          reference={reference}
+          src={shoot.params.reference_locked === true ? null : shoot.source_url}
+          message={o.status === "generating" && !WORKSPACE_TOOLS.includes(shoot.tool) ? "Generating your photoshoot…" : undefined}
+        />
         {o.kept && (
           <span className="absolute left-2 top-2 rounded-full bg-ink px-2 py-0.5 text-xs text-white">Kept</span>
         )}
-        {o.image_url && !generating && (
+        {o.image_url && !covered && (
           <button type="button" className="dc-icon absolute right-2 top-2 bg-white" onClick={() => setOpen(true)} aria-label={"Preview photo " + (o.position + 1)}><Maximize2 size={17} aria-hidden /></button>
         )}
       </div>
@@ -149,7 +173,7 @@ export function OutputCard({ shoot, output, onChange, reference }: { shoot: Shoo
             Low accuracy score - compare colour and logo with your product before keeping.
           </p>
         )}
-        {askReason ? (
+        {askReason && canShowRedo ? (
           <div className="space-y-1">
             <p className="text-xs font-medium">What&apos;s wrong?</p>
             {REASONS.map((r) => (
@@ -170,14 +194,14 @@ export function OutputCard({ shoot, output, onChange, reference }: { shoot: Shoo
             </button>
           </div>
         ) : (
-          canAct && (
+          canAct && (accepted || canShowRedo) && (
             <div className="flex flex-wrap gap-2">
               {accepted && (
-                <Button className="dc-primary min-w-[4.5rem] flex-1 !rounded-lg px-2" loading={keep.isPending} onClick={() => keep.mutate()}>
+                <Button className="dc-primary min-w-[4.5rem] flex-1 px-2" loading={keep.isPending} onClick={() => keep.mutate()}>
                   Keep
                 </Button>
               )}
-              <Button
+              {canShowRedo && <Button
                 variant="secondary"
                 className="min-w-[4.5rem] flex-1 whitespace-nowrap !rounded-lg px-2"
                 disabled={o.redos_left === 0}
@@ -185,7 +209,7 @@ export function OutputCard({ shoot, output, onChange, reference }: { shoot: Shoo
                 onClick={() => setAskReason(true)}
               >
                 Redo ({o.redos_left})
-              </Button>
+              </Button>}
             </div>
           )
         )}
@@ -219,7 +243,7 @@ function DownloadRow({ output: o, pending, onDownload }: { output: Output; pendi
   const failed = o.clean_status === "failed";
   return (
     <div className="space-y-1.5">
-      <Button variant={failed ? "danger" : "primary"} className={`w-full !rounded-lg px-2 ${failed ? "" : "dc-primary"}`} loading={pending} onClick={onDownload}>
+      <Button variant={failed ? "danger" : "primary"} className={`w-full px-2 ${failed ? "!rounded-lg" : "dc-primary"}`} loading={pending} onClick={onDownload}>
         {failed ? "Retry download" : "Download"}
       </Button>
       <p className="flex items-center gap-1.5 text-xs" aria-live="polite">

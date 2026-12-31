@@ -36,6 +36,7 @@ from app.workers import previews
 router = APIRouter(prefix="/v1", tags=["shoots"])
 # Tool params that uploaded reference photos before the style library replaced them
 LEGACY_REFERENCE_KEYS = ("pose_reference_key", "model_reference_key", "scene_reference_key")
+RETIRED_TOOLS = frozenset({"colour_changer"})
 log = logging.getLogger("shoots")
 
 RedoReason = Literal["colour", "logo", "print", "fit", "face", "pose", "background", "other"]
@@ -703,6 +704,8 @@ async def redo_output(
 ):
     """Regenerate one image. Free up to MAX_FREE_REDOS_PER_OUTPUT; the reason is stored as a labelled failure."""
     shoot, out = await _get_output_locked(db, user, shoot_id, output_id)
+    if shoot.tool in RETIRED_TOOLS:
+        raise AppError("tool_retired", "This image tool is no longer available", 410)
     if shoot.finalized_at is not None:
         raise AppError("shoot_finalised", "This shoot is finalised", 409)
     if out.kept_at is not None:
@@ -788,6 +791,7 @@ async def list_tools(user: CurrentUser = Depends(current_user)):
             params=t.Params.model_json_schema(),
         )
         for t in registry.values()
+        if t.name not in RETIRED_TOOLS
     ]
 
 
@@ -852,6 +856,8 @@ async def start_job(
     previous = await db.scalar(select(Shoot).where(Shoot.workspace_id == ws, Shoot.idempotency_key == key))
     if previous:
         return await shoot_out(db, previous)
+    if tool in RETIRED_TOOLS:
+        raise AppError("tool_retired", "This image tool is no longer available", 410)
     if body.num_images > engine.max_images:
         raise AppError("too_many_images", "Image limit exceeded", 422)
     if (body.source_keys and body.source_output_id) or (

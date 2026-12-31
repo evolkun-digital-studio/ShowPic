@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useSession } from "@/lib/use-session";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Camera, ChevronRight, CloudUpload, Download } from "lucide-react";
-import { Card, IconBadge, SiteImg, StudioShell, TwoTone, cx } from "@/components/studio/StudioShell";
+import { btnPrimary, Card, IconBadge, SiteImg, StudioShell, TwoTone, cx } from "@/components/studio/StudioShell";
 import { EXAMPLES, HOME_IMAGES, RECOMMENDED_TOOLS, type ExamplePanel } from "@/config/studio";
 
 const STEPS = [
@@ -18,7 +18,7 @@ function FeatureCard() {
   return (
     <div className="home-hero-card home-hero-intro card-glow card-light">
       <h1 className="home-hero-title font-normal leading-[1.15]">
-        <span className="block text-white">Turn Apparel Into</span>
+        <span className="block">Turn Apparel Into</span>
         <span className="block text-sp-text3">Social-media ready Shoots</span>
       </h1>
       <p className="home-hero-description text-sp-text2">Upload your clothes, pick an AI model, and see exactly how every piece looks when worn.</p>
@@ -77,9 +77,6 @@ function ExampleRow({ panel }: { panel: ExamplePanel }) {
   );
 }
 
-const lightCardBtn =
-  "inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-[#2C2C2C] px-6 py-3.5 text-sm font-semibold !text-[#FFFFFF] transition hover:bg-[#3A3A3A] active:bg-[#1F1F1F] focus-visible:!outline focus-visible:!outline-2 focus-visible:!outline-offset-2 focus-visible:!outline-[#2C2C2C]";
-
 export default function HomePage() {
   const status = useSession();
   const router = useRouter();
@@ -93,13 +90,13 @@ export default function HomePage() {
           <div className="home-hero-card home-quick-card card-glow card-light">
             <div className="home-quick-visuals">
               <SiteImg slot="home-quick-garment" alt="Garment packshot" fit="contain" loading="eager" className="home-quick-garment !bg-sp-apparel" sizes="(max-width: 767px) 62px, 80px" />
-              <ArrowRight size={16} className="home-quick-arrow text-[#8A929C]" aria-hidden />
+              <ArrowRight size={16} className="home-quick-arrow text-sp-secondary" aria-hidden />
               <SiteImg slot="home-quick-result" alt="On-model result" loading="eager" className="home-quick-result" sizes="(max-width: 767px) 78px, 100px" />
             </div>
             <div className="home-quick-copy">
-              <h2 className="text-[20px] font-semibold text-[#0F1113]">Quick Shoot</h2>
-              <p className="home-quick-description text-[#5B6470]">Upload one garment, pick a model, get a full on-model shoot.</p>
-              <Link href="/shoot" className={cx(lightCardBtn, "home-quick-button")}>Start shooting</Link>
+              <h2 className="text-[20px] font-semibold text-sp-primary">Quick Shoot</h2>
+              <p className="home-quick-description text-sp-secondary">Upload one garment, pick a model, get a full on-model shoot.</p>
+              <Link href="/shoot" className={cx(btnPrimary, "home-quick-button w-full")}>Start shooting</Link>
             </div>
           </div>
         </div>
@@ -127,18 +124,18 @@ export default function HomePage() {
           <TwoTone a="Recommended" b="tools" className="mb-4 max-md:mb-3 max-md:!text-[20px]" />
           <div className="flex flex-col gap-2.5 md:hidden">
             {RECOMMENDED_TOOLS.map((t) => (
-              <Link key={t.label} href={t.href} className="flex h-[72px] items-center gap-3 overflow-hidden rounded-[16px] border border-[#E3E7EA] bg-[#F5F7F8] pr-3 transition-colors active:bg-[var(--tile-hover-bg)]">
+              <Link key={t.label} href={t.href} className="flex h-[72px] items-center gap-3 overflow-hidden rounded-[16px] border border-sp-border bg-sp-card pr-3 transition-colors active:bg-[var(--tile-hover-bg)]">
                 <SiteImg slot={t.image} alt="" ratio="4/3" className="h-full w-[96px] shrink-0 !rounded-[12px]" sizes="96px" />
-                <span className="min-w-0 flex-1 text-[15px] font-semibold text-[#0F1113]">{t.label}</span>
-                <ChevronRight size={18} className="shrink-0 text-[#5B6470]" aria-hidden />
+                <span className="min-w-0 flex-1 text-[15px] font-semibold text-sp-primary">{t.label}</span>
+                <ChevronRight size={18} className="shrink-0 text-sp-secondary" aria-hidden />
               </Link>
             ))}
           </div>
           <div className="hidden grid-cols-2 gap-3 sm:gap-[18px] md:grid lg:grid-cols-4">
             {RECOMMENDED_TOOLS.map((t) => (
-              <Link key={t.label} href={t.href} className="group flex flex-col gap-3 card-glow card-light rounded-[22px] !border-0 p-3">
+              <Link key={t.label} href={t.href} className="flex flex-col gap-3 card-glow card-light rounded-[22px] !border-0 p-3">
                 <SiteImg slot={t.image} alt="" sizes="260px" />
-                <p className="px-1 pb-1 text-[14px] font-semibold group-hover:text-white sm:text-[15px]">{t.label}</p>
+                <p className="px-1 pb-1 text-[14px] font-semibold sm:text-[15px]">{t.label}</p>
               </Link>
             ))}
           </div>

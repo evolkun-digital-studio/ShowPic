@@ -7,10 +7,6 @@ export function buildParams(name: string, v: Values, upload: boolean): Record<st
   if (upload && name !== "remove_background" && real_person && !consent_confirmed) return null;
   const isHex = (s: string) => /^#[a-f0-9]{6}$/i.test(s);
   switch (name) {
-    case "colour_changer":
-      return isHex(v.target_hex)
-        ? { ...photo, item: v.item, target_hex: v.target_hex, colour_name: v.colour_name }
-        : null;
     case "remove_background":
       return v.background === "solid_hex" && !isHex(v.solid_hex)
         ? null

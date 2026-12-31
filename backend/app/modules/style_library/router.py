@@ -11,11 +11,14 @@ import asyncio
 import json
 import mimetypes
 import uuid
+from base64 import b64encode
 from concurrent.futures import ThreadPoolExecutor
+from typing import Annotated
 
-from fastapi import APIRouter, Body, Depends, File, Form, UploadFile
-from fastapi.responses import Response
+from fastapi import APIRouter, Body, Depends, File, Form, Query, UploadFile
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -33,6 +36,7 @@ admin_router = APIRouter(prefix="/v1/admin/style-library", tags=["style-library"
 # The picker requests every preview at once. Two threads of their own bound the memory (full-size decodes) and the
 # sync DB connections that burst can take, and leave the event loop and the shared threadpool free for other requests.
 _preview_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="style-preview")
+_preview_headers = {"Cache-Control": "private, no-cache", "X-Robots-Tag": "noindex, noimageindex"}
 
 
 def display_name(entry: dict) -> str:
@@ -89,29 +93,47 @@ def _full(entry: dict) -> EntryFull:
 
 
 @router.get("", response_model=list[EntryName])
-async def list_entries(user: CurrentUser = Depends(current_user)):
+async def list_entries(user: CurrentUser = Depends(current_user), db: AsyncSession = Depends(get_db)):
     """Website sessions only receive picker metadata; full entries use the admin API."""
-    entries = style_library.load_library()
+    rows = await db.scalars(select(StyleLibraryEntry).order_by(StyleLibraryEntry.id))
+    entries = style_library.merge_entries(rows)
     return [_name(e) for e in entries]
+
+
+async def preview_entries(db: AsyncSession, ids: list[str]) -> dict[str, dict]:
+    rows = await db.scalars(select(StyleLibraryEntry).where(StyleLibraryEntry.id.in_(ids)))
+    entries = {entry["id"]: entry for entry in style_library.merge_entries(rows, include_retired=True)}
+    await db.rollback()  # release the auth/listing connection before the previews enter the CPU queue
+    return {entry_id: entries[entry_id] for entry_id in ids if entry_id in entries}
+
+
+async def build_preview(entry: dict) -> bytes:
+    return await asyncio.get_running_loop().run_in_executor(_preview_pool, style_library.preview_webp, entry)
+
+
+@router.get("/previews", response_model=dict[str, str])
+async def entry_previews(ids: Annotated[list[str], Query(min_length=1, max_length=8)],
+                         user: CurrentUser = Depends(current_user), db: AsyncSession = Depends(get_db)):
+    """Fetch visible picker thumbnails with one session check and one metadata query."""
+    entries = await preview_entries(db, list(dict.fromkeys(ids)))
+    images = await asyncio.gather(*(build_preview(entry) for entry in entries.values()), return_exceptions=True)
+    # A missing photo should not hold up its neighbors. The caller can retry it individually.
+    previews = {entry_id: b64encode(image).decode("ascii")
+                for entry_id, image in zip(entries, images, strict=True) if isinstance(image, bytes)}
+    return JSONResponse(previews, headers=_preview_headers)
 
 
 @router.get("/{entry_id}/preview")
 async def entry_preview(entry_id: str, user: CurrentUser = Depends(current_user), db: AsyncSession = Depends(get_db)):
     """The downscaled preview, for any signed-in customer. entry_id is matched against the loaded library before
     any file is touched, so a caller cannot reach a path of their own choosing."""
-    await db.commit()  # frees the connection the auth check used, so waiting previews cannot starve the pool
-
-    def build() -> bytes | None:
-        entry = style_library.get_entry(entry_id)
-        return style_library.preview_webp(entry) if entry else None
-
-    content = await asyncio.get_running_loop().run_in_executor(_preview_pool, build)
-    if content is None:
+    entry = (await preview_entries(db, [entry_id])).get(entry_id)
+    if entry is None:
         raise AppError("not_found", "Unknown style library entry", 404)
     return Response(
-        content=content,
+        content=await build_preview(entry),
         media_type="image/webp",
-        headers={"Cache-Control": "private, no-cache", "X-Robots-Tag": "noindex, noimageindex"},
+        headers=_preview_headers,
     )
 
 

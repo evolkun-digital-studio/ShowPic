@@ -1,4 +1,4 @@
-import { API_URL, api } from "@/lib/api";
+import { API_URL, api, newIdempotencyKey, uploadFiles, type RedoReason, type Shoot } from "@/lib/api";
 import { session } from "@/lib/session";
 import { isDemoId, readPath, shootPath, uploadPath, type StudioMode } from "@/lib/studio-mode";
 import { ANGLES, MOCK_MODELS, MOCK_RESULTS, POSES, toBackendCategory } from "@/config/studio";
@@ -268,6 +268,10 @@ export function getSavedLooks(): SavedLook[] {
   } catch {
     return [];
   }
+}
+
+export function isLookSaved(imageId: string) {
+  return getSavedLooks().some((l) => l.imageId === imageId);
 }
 
 /** Adds the look, or removes it if already saved. Returns true when it is now saved. */

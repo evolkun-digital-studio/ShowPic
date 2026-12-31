@@ -30,6 +30,7 @@ export function ProtectedImage({
   style,
   onOpen,
   onRefresh,
+  onSettled,
   children,
 }: {
   src: string;
@@ -47,6 +48,8 @@ export function ProtectedImage({
   onOpen?: () => void;
   /** fetch fresh image URLs (refetch the shoot); called once when the image fails to load */
   onRefresh?: () => unknown;
+  /** the image is decoded and shown, or gave up loading */
+  onSettled?: () => void;
   /** Overlays drawn above the shield (badges, a before/after slider) */
   children?: ReactNode;
 }) {
@@ -54,10 +57,12 @@ export function ProtectedImage({
   const [attempt, setAttempt] = useState(0);
   const refreshed = useRef(false);
   const refresh = useRef(onRefresh);
+  const settled = useRef(onSettled);
   // Keep the latest callback without re-running the load effect (refs may only be written outside render)
   useEffect(() => {
     refresh.current = onRefresh;
-  }, [onRefresh]);
+    settled.current = onSettled;
+  }, [onRefresh, onSettled]);
 
   useEffect(() => registerProtectedImage(preview), [preview]);
 
@@ -65,13 +70,18 @@ export function ProtectedImage({
     let alive = true;
     setState("loading");
     const img = new Image();
-    img.onload = () => alive && setState("ok");
+    const settle = (next: "ok" | "error") => {
+      if (!alive) return;
+      setState(next);
+      settled.current?.();
+    };
+    img.onload = () => void img.decode().catch(() => {}).then(() => settle("ok"));
     img.onerror = () => {
       if (!alive) return;
       if (!refreshed.current && refresh.current) {
         refreshed.current = true; // the signed link may have expired: get a fresh one, once
         Promise.resolve(refresh.current()).finally(() => alive && setAttempt((a) => a + 1));
-      } else setState("error");
+      } else settle("error");
     };
     img.src = src;
     return () => {

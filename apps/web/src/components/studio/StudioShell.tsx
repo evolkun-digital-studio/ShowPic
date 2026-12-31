@@ -189,7 +189,7 @@ function NavItem({ href, active, icon, children }: { href: string; active?: bool
     <Link
       href={href}
       aria-current={active ? "page" : undefined}
-      className={cx("flex min-h-[44px] w-full items-center gap-3 rounded-full py-1 pl-1 pr-4 text-sm font-medium transition-colors", active ? "bg-sp-sidebar-active !text-sp-sidebar-active-text" : "text-sp-sidebar-text hover:bg-sp-sidebar-hover hover:!text-sp-sidebar-active-text")}
+      className={cx("flex min-h-[44px] w-full items-center gap-3 rounded-full py-1 pl-1 pr-4 text-sm font-medium transition-colors", active ? "bg-sp-sidebar-active !text-sp-sidebar-active-text" : "text-sp-sidebar-text hover:bg-sp-sidebar-hover")}
     >
       <IconBadge icon={icon} size={34} />
       {children}
@@ -209,14 +209,14 @@ function NavList() {
   );
 }
 
-/** Desktop sidebar (md and up): floating dark panel, sticky, full height minus 16px margins. */
+/** Desktop sidebar (md and up): floating panel, sticky, full height minus 16px margins. */
 function Sidebar() {
   return (
     <nav
       aria-label="Main"
       className="sticky top-4 my-4 ml-4 mr-8 hidden h-[calc(100dvh-32px)] w-60 shrink-0 flex-col overflow-y-auto rounded-[24px] bg-sp-sidebar p-3 [box-shadow:var(--sidebar-shadow)] md:flex"
     >
-      <Link href="/" className="block px-3 pb-6 pt-3 text-[22px] font-bold tracking-[2px] !text-sp-sidebar-active-text">ShowPic</Link>
+      <Link href="/" className="block px-3 pb-6 pt-3 text-[22px] font-bold tracking-[2px] text-sp-sidebar-text">ShowPic</Link>
       <NavList />
     </nav>
   );
@@ -286,7 +286,7 @@ function MobileNav({ signedIn }: { signedIn: boolean }) {
           )}
         >
           <div className="flex items-center justify-between">
-            <span className="pl-2 text-[22px] font-bold tracking-[2px] text-sp-sidebar-active-text">ShowPic</span>
+            <span className="pl-2 text-[22px] font-bold tracking-[2px] text-sp-sidebar-text">ShowPic</span>
             <button type="button" aria-label="Close menu" onClick={() => setOpen(false)} className="flex h-11 w-11 items-center justify-center rounded-full">
               <IconBadge icon={X} size={40} />
             </button>
@@ -334,7 +334,7 @@ export function StudioShell({ children, sidebar = true, breadcrumb, fit = false 
           // Mobile: sticky 56px app bar that frosts once the page scrolls under it. md+: the original static header.
           "sticky top-0 z-30 flex h-14 items-center gap-x-2 px-4 pt-[env(safe-area-inset-top)] transition-[background-color,backdrop-filter] duration-200 [box-sizing:content-box]",
           "md:static md:h-auto md:min-h-16 md:flex-wrap md:gap-x-6 md:gap-y-2 md:bg-transparent md:px-6 md:py-3 md:pt-3 md:backdrop-blur-none",
-          scrolled && "max-md:bg-[rgba(255,255,255,0.88)] max-md:backdrop-blur-[12px]",
+          scrolled && "max-md:bg-[color-mix(in_srgb,var(--bg-page)_88%,transparent)] max-md:backdrop-blur-[12px]",
         )}
       >
         <MobileNav signedIn={!!me.data} />

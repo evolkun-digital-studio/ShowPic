@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Check } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { GarmentDetail, useGarment } from "@/components/workspace/GarmentDetail";
+import { GenerationLoading } from "@/components/GenerationLoading";
 import { GarmentUpload } from "@/components/workspace/GarmentUpload";
 import { EmptyState, LoadingCards, ReferenceImage, useGarments, useLibrary, WorkspaceError, WorkspaceHeading, WorkspaceSection } from "@/components/workspace/Workspace";
 import { PHOTO_COUNTS, referencePreset } from "@/config/shoot-flow";
@@ -58,6 +59,8 @@ export function ShootFlow() {
   const id = submit.data?.id;
   useEffect(() => { if (id) router.replace(`/shoots/${id}`); }, [id, router]);
 
+  const starting = submit.isPending || submit.isSuccess;
+
   function chooseGarment(id: string) {
     setUpload(false);
     window.history.replaceState(null, "", shootHref(id || undefined, referenceId ?? undefined));
@@ -65,7 +68,13 @@ export function ShootFlow() {
 
   return <>
     <WorkspaceHeading title="Create photoshoot" description="Choose a garment and a compatible Drapecam model reference." />
-    <fieldset disabled={submit.isPending || submit.isSuccess} className="min-w-0">
+    {starting && <WorkspaceSection title="Photos">
+      <p role="status" className="sr-only">Starting photoshoot</p>
+      <div className="dc-output-grid">
+        {Array.from({ length: count }, (_, i) => <div key={i} className="dc-card content-surface"><div className="dc-output-image relative aspect-[4/5]"><GenerationLoading active reference={reference} /></div></div>)}
+      </div>
+    </WorkspaceSection>}
+    <fieldset disabled={starting} hidden={starting} className="min-w-0">
       <WorkspaceSection title="Garment">
         <div className="mb-3 flex flex-wrap items-center gap-3">
           {garments.data && garments.data.length > 0 && (
@@ -92,7 +101,7 @@ export function ShootFlow() {
               {library.data.map((entry) => {
                 const result = compatibility.data?.find((item) => item.style_id === entry.id);
                 const selected = entry.id === referenceId;
-                return <button key={entry.id} type="button" aria-pressed={selected} disabled={ready && result?.compatible === false && !selected} className="dc-card dc-picker"
+                return <button key={entry.id} type="button" aria-pressed={selected} disabled={ready && result?.compatible === false && !selected} className="dc-card dc-picker content-surface"
                   onClick={() => window.history.replaceState(null, "", shootHref(garmentId ?? undefined, entry.id))}>
                   <ReferenceImage entry={entry} />
                   <div className="dc-card-body"><span className="flex items-start justify-between gap-1 font-semibold">{entry.name}{selected && <Check size={17} className="shrink-0" aria-hidden />}</span>
@@ -116,8 +125,8 @@ export function ShootFlow() {
           {reference && presets.isSuccess && !preset && <WorkspaceError>Generation pricing is unavailable for this reference.</WorkspaceError>}
           {submit.isError && <WorkspaceError>{submit.error.message}</WorkspaceError>}
         </div>
-        <button className="dc-primary" type="button" disabled={!valid || submit.isPending || submit.isSuccess} onClick={() => submit.mutate()}>
-          {submit.isPending || submit.isSuccess ? "Starting photoshoot…" : cost === undefined ? "Generate" : `Generate · ${cost} ${cost === 1 ? "credit" : "credits"}`}
+        <button className="dc-primary" type="button" disabled={!valid || starting} onClick={() => submit.mutate()}>
+          {starting ? "Starting photoshoot…" : cost === undefined ? "Generate" : `Generate · ${cost} ${cost === 1 ? "credit" : "credits"}`}
         </button>
       </div>
     </fieldset>

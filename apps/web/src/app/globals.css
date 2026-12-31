@@ -4,19 +4,63 @@
 
 :root {
   color-scheme: light;
-  --site-background: #FFFFFF;
-  --site-section: #F0F5FA;
+  --site-background: #F3F6F4;
+  /* Sidebars and cards on every page. Text on them is --panel-text (see "Text on panels"). */
+  --panel: #FFD6DB;
+  --panel-hover: #FFC9D1;
+  --panel-active: #FFBBC6;
+  --panel-border: #CF6F7D;
+  --panel-text: #3A1420;
+  --panel-muted: #6B3946;
+  --site-section: var(--site-background);
   --site-border: #E2E8F0;
   --visual-soft-blue: #E6F2FF;
   --visual-ice-blue: #F0F8FF;
   --visual-powder-blue: #D6EBFF;
   --visual-frosted-white: rgba(255, 255, 255, 0.75);
 }
-.visual-demo { background: linear-gradient(180deg, var(--visual-ice-blue) 0%, var(--visual-powder-blue) 100%); }
-.visual-card { background: var(--visual-soft-blue); }
+.visual-demo { background: var(--panel); }
+.visual-demo > :not(.visual-frosted) :is(.text-\[\#686868\], .text-\[\#171717\]), .visual-demo > :is(.text-\[\#686868\], .text-\[\#171717\]) { color: var(--panel-text); }
+.visual-card { background: var(--site-background); }
 .visual-frosted { background: var(--visual-frosted-white); }
 .visual-monochrome g { filter: grayscale(1); }
 body { @apply text-ink antialiased; background: var(--site-background); }
+/* Workspace pages share the site background. "body" makes this win over workspace.css. */
+body .dc-shell { --dc-paper: var(--site-background); }
+/* Panel text follows the pink theme. Nested fields and light surfaces use neutral text. */
+body :is(.card-glow, .ui-card, .dc-card, .dc-empty, .dc-sidebar, .dc-drawer-content, .dc-mobile-header, .visual-demo, .bg-sp-sidebar, .bg-sp-card) {
+  --text-primary: var(--panel-text); --text-secondary: var(--panel-muted);
+  --tone-1: var(--panel-text); --tone-2: var(--panel-muted); --dc-muted: var(--panel-text);
+  --sidebar-text: var(--panel-text); --sidebar-divider: rgba(58, 20, 32, 0.18);
+  color: var(--panel-text);
+}
+body :is(.card-glow, .ui-card, .dc-card, .dc-empty, .dc-sidebar, .dc-drawer-content, .dc-mobile-header, .visual-demo, .bg-sp-sidebar, .bg-sp-card)
+  :is(.bg-white:not(.text-red-700), .bg-white\/90, .bg-sp-inset, .bg-sp-sidebar-active, .bg-\[\#f5f3ef\], .dropzone, .dc-secondary, .dc-frame, .dc-output-image, .dc-error, .visual-frosted, .visual-card, select, textarea, input:not([type="file"])) {
+  --text-primary: #0A0A0A; --text-secondary: #3A1420; --panel-muted: #3A1420;
+  --tone-1: #0A0A0A; --tone-2: #3A1420; --dc-muted: #3A1420;
+  color: #0A0A0A;
+}
+body :is(.content-surface, .dc-empty) {
+  --panel-text: #16151a;
+  --panel-muted: #4a4852;
+  --panel-border: var(--site-border);
+  --card-border: var(--site-border);
+  --text-primary: var(--panel-text);
+  --text-secondary: var(--panel-muted);
+  --tone-1: var(--panel-text);
+  --tone-2: var(--panel-muted);
+  --dc-muted: var(--panel-muted);
+  --dc-border: var(--site-border);
+  background-color: #fff;
+  border-color: var(--site-border);
+  color: var(--panel-text);
+}
+body :is(.dc-card, .dc-empty, .dc-sidebar, .dc-drawer-content, .dc-mobile-header) :is(.dc-textlink, .dc-wordmark) { color: var(--panel-text); }
+:is(.dc-card, .ui-card) :is(.text-ink-soft, .text-ink-mute):not(.hover\:bg-paper:hover) { color: var(--panel-muted); }
+.ui-card .text-ink { color: var(--panel-text); }
+:is(.dc-card, .ui-card) :is(.text-red-600, .text-red-700) { color: #6B0000; }
+:is(.dc-card, .ui-card) .text-amber-700 { color: #4A2800; }
+:is(.dc-card, .ui-card) .text-emerald-700 { color: var(--panel-text); }
 body { overscroll-behavior-y: none; }
 [role="dialog"], [role="menu"] { overscroll-behavior: contain; }
 
@@ -37,14 +81,14 @@ body { overscroll-behavior-y: none; }
 
 /* ShowPic theme tokens (shared by every page). */
 :root {
-  --bg-page: #FFFFFF;
+  --bg-page: var(--site-background);
   --text-on-page: #0A0A0A;
   --text-on-page-muted: #6B6B6B;
   --text-on-page-2: var(--text-on-page-muted);
-  --card-bg: #F5F5F3;
-  --card-border: #EBEBE8;
+  --card-bg: var(--panel);
+  --card-border: var(--panel-border);
   --text-primary: #0A0A0A;
-  --text-secondary: #6B6B6B;
+  --text-secondary: var(--panel-muted);
   --surface-inset: #EDEDEA;
   --badge-bg: #EDEDEA;
   --badge-icon: #2B2F33;
@@ -54,9 +98,9 @@ body { overscroll-behavior-y: none; }
   /* The one supporting colour: used sparingly for progress, selection marks and live status. */
   --accent: #E5482A;
   --tile-hover-bg: var(--accent-active);
-  --btn-bg: #0A0A0A;
+  --btn-bg: #D6003D;
   --btn-text: #FFFFFF;
-  --btn-hover: #2A2A2A;
+  --btn-hover: #E00043;
   --sidebar-bg: var(--card-bg);
   --sidebar-text: var(--text-secondary);
   --sidebar-hover: rgba(10, 10, 10, 0.05);
@@ -83,13 +127,50 @@ body { overscroll-behavior-y: none; }
 .sp-scroll { scrollbar-width: none; }
 .sp-scroll::-webkit-scrollbar { display: none; }
 
-/* Dark pill button (PrimaryButton). */
-.sp .btn-dark, .sp .btn-dark:visited { background-color: var(--btn-bg); color: var(--btn-text); }
-.sp .btn-dark:hover:not(:disabled) { background-color: var(--btn-hover); color: var(--btn-text); }
-.sp .btn-dark:disabled, .sp .btn-dark[aria-disabled="true"] { opacity: 0.4; cursor: not-allowed; }
+/* Shared primary buttons use a reflected highlight and a raised lower edge. */
+:is(.btn-dark, .dc-primary) {
+  border-radius: 9999px;
+  background-color: var(--btn-bg);
+  background-image:
+    radial-gradient(ellipse 72% 96% at 32% -58%, rgb(255 255 255 / .75), transparent 100%),
+    linear-gradient(180deg, rgb(255 255 255 / .3), rgb(255 255 255 / .07) 43%, transparent 45%, rgb(99 0 29 / .28));
+  color: var(--btn-text);
+  box-shadow:
+    inset 0 1px 1px rgb(255 255 255 / .56),
+    inset 0 0 0 1px rgb(110 0 34 / .25),
+    0 3px 0 #97002c,
+    0 5px 9px rgb(118 0 34 / .25);
+  transition: background-color 160ms ease, box-shadow 160ms ease, translate 160ms ease;
+}
+:is(.btn-dark, .dc-primary):focus-visible { outline: 2px solid #79002c; outline-offset: 4px; }
+@media (hover: hover) {
+  :is(.btn-dark, .dc-primary):hover:not(:disabled, [aria-disabled="true"]) {
+    background-color: var(--btn-hover);
+    box-shadow:
+      inset 0 1px 1px rgb(255 255 255 / .65),
+      inset 0 0 0 1px rgb(110 0 34 / .25),
+      0 4px 0 #97002c,
+      0 7px 12px rgb(118 0 34 / .28);
+    translate: 0 -1px;
+  }
+}
+:is(.btn-dark, .dc-primary):active:not(:disabled, [aria-disabled="true"]) {
+  background-color: #bc0038;
+  box-shadow: inset 0 1px 3px rgb(96 0 29 / .38), 0 1px 0 #97002c;
+  translate: 0 2px;
+}
+:is(.btn-dark, .dc-primary):is(:disabled, [aria-disabled="true"]) { box-shadow: none; }
+.btn-dark:disabled, .btn-dark[aria-disabled="true"] { opacity: 0.4; cursor: not-allowed; }
+@media (prefers-reduced-motion: reduce) {
+  :is(.btn-dark, .dc-primary) { transition: none; }
+  :is(.btn-dark, .dc-primary):is(:hover, :active):not(:disabled, [aria-disabled="true"]) { translate: none; }
+}
+@media (forced-colors: active) {
+  :is(.btn-dark, .dc-primary) { border: 1px solid ButtonText; }
+}
 
 /* Upload dropzone (shared by /shoot, /apparel, /models). */
-.dropzone { background: var(--card-bg); border: 1.5px dashed transparent; color: var(--text-secondary); transition: border-color 150ms ease; }
+.dropzone { background: var(--site-background); border: 1.5px dashed var(--panel-border); color: var(--text-secondary); transition: border-color 150ms ease; }
 .dropzone:hover, .dropzone[data-dragging="true"] { border-color: var(--text-primary); }
 
 /* Shared ShowPic card: light surface; a lime glow fades in from the bottom on hover (or keyboard focus inside).
@@ -105,18 +186,17 @@ body { overscroll-behavior-y: none; }
   inset: 0;
   z-index: -1;
   border-radius: inherit;
-  background: #EFEFEC;
+  background: var(--panel-hover);
   opacity: 0;
   transition: opacity 250ms ease;
   pointer-events: none;
 }
 .card-glow:hover::before, .card-glow:focus-within::before { opacity: 1; }
 .card-glow.no-glow::before { display: none; }
-.card-glow .text-white, .card-light .group:hover .group-hover\:text-white, .card-light.group:hover .group-hover\:text-white { color: var(--text-primary); }
 /* Home feature card: its white dots/borders flip dark on the light surface. */
 .card-light .bg-white:not(.icon-circle) { background-color: #0F1113; }
 .card-light .border-white { border-color: #0F1113; }
-.card-light .text-sp-text3 { color: #8A929C; }
+.card-light .text-sp-text3 { color: var(--panel-muted); }
 @media (prefers-reduced-motion: reduce) { .card-glow::before { transition: none; } }
 
 /* Home hero follows the space left after the sidebar, not the viewport width. */
