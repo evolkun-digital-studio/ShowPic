@@ -129,7 +129,8 @@ export function Pill({ active, onClick, children }: { active?: boolean; onClick?
       onClick={onClick}
       className={cx(
         "min-h-[44px] rounded-full border px-4 text-[13px] font-medium transition",
-        active ? "border-transparent bg-[#0A0A0A] text-white" : "border-transparent bg-sp-inset hover:bg-[#E4E4E0]",
+        // "!": inside cards globals.css turns plain .text-white dark, which made a selected pill unreadable
+        active ? "border-transparent bg-[#0A0A0A] !text-white" : "border-transparent bg-sp-inset hover:bg-[#E4E4E0]",
       )}
     >
       {children}

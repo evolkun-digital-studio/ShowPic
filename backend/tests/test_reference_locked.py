@@ -587,6 +587,49 @@ def test_a_mask_bundle_turns_scene_variation_off(monkeypatch, tmp_path):
     lp = locked_engine.plan(style_library.get_entry(FULL_FRONT), "top", {}, b"garment-bytes")
     assert lp.bundle is not None
     assert lp.meta["scene_variation"] is False and "SCENE VARIATION" not in lp.prompt
+    assert lp.meta["physique"] is None and "PHYSIQUE" not in lp.prompt  # the original body is copied back too
+
+
+# ---------------------------------------------------------------- a slightly more athletic build
+
+
+@pytest.mark.parametrize("face", [False, True])
+@pytest.mark.parametrize("scene", [False, True])
+@pytest.mark.parametrize("who", ["man", "woman"])
+def test_the_physique_prompt_never_calls_the_old_body_final(who, scene, face):
+    kw = {"face_refresh": face, "face_variation": face, "scene_variation": scene}
+    text = locked_prompt.build("upper", physique=who, **kw)
+    assert "PHYSIQUE: make" in text and "GARMENT ON THIS BUILD:" in text and "{" not in text
+    for conflict in ("every pixel", "one other area", "Nothing below the chin", "existing pose and body",
+                     "that is not that garment stays"):
+        assert conflict not in text
+    assert ("Below the chin only" in text) is face  # the sentence was really swapped
+    assert "the build described under PHYSIQUE" in text
+    assert ("SCENE VARIATION:" in text) is scene and ("repaint their face" in text) is face
+    assert ("fuller chest" in text) is (who == "man")
+    low = _without_face_blocks(text).lower()
+    assert [w for w in locked_prompt.forbidden_terms() if w in low] == []
+    assert "PHYSIQUE" not in locked_prompt.build("upper", **kw)
+
+
+def test_the_physique_follows_the_setting_the_slot_and_the_person(monkeypatch):
+    monkeypatch.setattr(settings, "locked_physique", True)
+    choose = locked_engine.physique_for
+    assert choose({"subject_gender": "man"}, "upper") == "man"
+    for gender in ("woman", "androgynous"):
+        assert choose({"subject_gender": gender}, "full") == "woman"
+    assert choose({"subject_gender": "none"}, "upper") is None
+    assert choose({"subject_gender": "man"}, "lower") is None  # the visible top stays as photographed
+    entry = {**style_library.get_entry(FULL_FRONT), "subject_gender": "man"}
+    lp = locked_engine.plan(entry, "top", {}, b"garment-bytes")
+    assert lp.meta["physique"] == "man" and "fuller chest" in lp.prompt
+    rep = locked_engine.quality_report(
+        lp, locked_engine.finish(lp, lp.base_png), expected_master_png=lp.master_png,
+        expected_garment_png=b"garment-bytes",
+    )  # fmt: skip
+    assert not next(c for c in rep.checks if c.name == "physique").mandatory
+    monkeypatch.setattr(settings, "locked_physique", False)
+    assert choose({"subject_gender": "man"}, "upper") is None
 
 
 # ---------------------------------------------------------------- garment category is an explicit choice

@@ -12,11 +12,13 @@ skin and real photographic texture. They still describe no look: no age, ethnici
 
 With scene variation (settings.locked_scene_variation) the surroundings are rebuilt as a closely related place.
 SCENE_RULES describe no particular place either: type, mood, light and viewpoint are "the same as image 1".
+
+With a physique (settings.locked_physique) the build becomes slightly more athletic: PHYSIQUE_RULES, relative to image 1.
 """
 
 from app.ai import prompts
 
-PROMPT_VERSION = "locked-2026-12-30.1"
+PROMPT_VERSION = "locked-2026-12-30.2"
 
 LIBRARY = "LIBRARY PHOTOGRAPH"
 PRODUCT = "PRODUCT"
@@ -53,6 +55,31 @@ TASK_SCENE_VARIATION = (
     "the person, the framing, the viewpoint and the light, not about the surroundings."
 )
 TASK_SCENE_FACE = "repaint their face as described below, "
+
+# The same reason again: with a physique the body may not be called final either
+TASK_PHYSIQUE = (
+    "Image 1 is the {library}. Image 2 is the {product}: a photo of the customer's garment on its own. "
+    "Edit image 1 so the person in it wears the {product} in place of {slot}, {face}and give them the slightly "
+    "fitter build described under PHYSIQUE. Everything else about the person and the photograph is final: keep it "
+    "exactly as it is, including the surroundings and the light, and keep the image size and framing."
+)
+TASK_SCENE_PHYSIQUE = "give them the slightly fitter build described under PHYSIQUE, "
+
+PHYSIQUE_CHANGE = {
+    "man": "subtly broader shoulders, a slightly fuller chest and naturally developed upper arms",
+    # A fuller chest or broader shoulders would change a woman's figure, not her fitness
+    "woman": "slightly firmer, more toned shoulders and upper arms, with the bust, waist and hips unchanged",
+}
+PHYSIQUE_RULES = (
+    "PHYSIQUE: make the person slightly fitter than in image 1 - {change}. This is a 5-10% difference, just visible "
+    "side by side: a naturally fit fashion model, never a bodybuilder. Keep their height, skeleton, head size, "
+    "stance, body orientation, limb and hand positions and place in the frame, and show no more of the body than "
+    "image 1 shows. Anatomy stays natural and balanced: no exaggerated or sharply defined muscles, no prominent "
+    "veins, no oversized shoulders, no artificial abs.",
+    "GARMENT ON THIS BUILD: the {product} keeps its own cut and size. An oversized or relaxed garment stays oversized "
+    "or relaxed, never slim or tight, and may hide most of the difference. It drapes with believable tension, folds "
+    "and shadows; logos, prints and text are never stretched, bent or blurred to fit the body.",
+)
 
 # Why: the library photograph is an existing picture. Without this every customer's image shows its exact location.
 SCENE_RULES = (
@@ -95,6 +122,10 @@ FACE_RULE = (
     "below the chin changes except the garment being replaced."
 )
 
+# FACE_RULE's last sentence, and what it says when the build changes too
+BELOW_CHIN = "Nothing below the chin changes except the garment being replaced."
+BELOW_CHIN_PHYSIQUE = "Below the chin only the garment being replaced and the build described under PHYSIQUE change."
+
 GARMENT_RULES = (
     "GARMENT FIDELITY: reproduce the {product} exactly - colour and shade, fabric, texture and sheen, print and "
     "pattern with their scale and placement, every external logo and piece of branding at its true position and "
@@ -129,6 +160,8 @@ FACE_TASK_SCENE = (
     "The face changes as well: see FACE. Everything else about the person that is not that garment stays exactly as "
     "it is."
 )
+
+FACE_TASK_PHYSIQUE = "The face changes as well: see FACE. So does the build: see PHYSIQUE. Nothing else about them does."
 
 FACE_RULES = (
     "FACE: the person in image 1 must become a different individual - someone who knows them would not recognise "
@@ -166,19 +199,28 @@ def build(
     face_refresh: bool = False,
     face_variation: bool = False,
     scene_variation: bool = False,
+    physique: str | None = None,
     remove_reference_upper_layers: bool = False,
 ) -> str:
+    """physique: a PHYSIQUE_CHANGE key, None = the body stays as photographed."""
     fmt = {"library": LIBRARY, "product": PRODUCT, "slot": SLOT_TEXT[slot]}
+    face_part = TASK_SCENE_FACE if face_variation or face_refresh else ""
     if scene_variation:
-        lines = [TASK_SCENE_VARIATION.format(**fmt, face=TASK_SCENE_FACE if face_variation or face_refresh else "")]
+        body_part = TASK_SCENE_PHYSIQUE if physique else ""
+        lines = [TASK_SCENE_VARIATION.format(**fmt, face=face_part + body_part)]
+    elif physique:
+        lines = [TASK_PHYSIQUE.format(**fmt, face=face_part)]
     else:
         lines = [(TASK_FACE_VARIATION if face_variation else TASK).format(**fmt)]
     if face_variation:
-        lines += [FACE_RULE]
+        lines += [FACE_RULE.replace(BELOW_CHIN, BELOW_CHIN_PHYSIQUE) if physique else FACE_RULE]
     if face_refresh:
-        lines += [FACE_TASK_SCENE if scene_variation else FACE_TASK]
+        lines += [FACE_TASK_PHYSIQUE if physique else FACE_TASK_SCENE if scene_variation else FACE_TASK]
     complementary = SINGLE_UPPER_GARMENT_RULE if remove_reference_upper_layers else COMPLEMENTARY_RULE
-    lines += [GARMENT_RULES.format(**fmt), HALLUCINATION_RULES.format(**fmt), complementary]
+    garment = GARMENT_RULES.replace("existing pose and body", "existing pose and the build described under PHYSIQUE")
+    lines += [(garment if physique else GARMENT_RULES).format(**fmt), HALLUCINATION_RULES.format(**fmt), complementary]
+    if physique:
+        lines += [rule.format(**fmt, change=PHYSIQUE_CHANGE[physique]) for rule in PHYSIQUE_RULES]
     if face_refresh:
         lines += [FACE_RULES, SKIN_MATCH_RULES, PHOTO_REAL_RULES]
     if scene_variation:
@@ -192,7 +234,7 @@ FACE_ALLOWED_TERMS = {"expression"}
 
 
 def face_blocks() -> tuple[str, ...]:
-    return (FACE_TASK, FACE_TASK_SCENE, FACE_RULES, SKIN_MATCH_RULES, PHOTO_REAL_RULES)
+    return (FACE_TASK, FACE_TASK_SCENE, FACE_TASK_PHYSIQUE, FACE_RULES, SKIN_MATCH_RULES, PHOTO_REAL_RULES)
 
 
 def forbidden_terms() -> set[str]:

@@ -29,6 +29,22 @@ class Base(DeclarativeBase):
     pass
 
 
+class LearningSettings(Base):
+    """Application-wide administrator intent; enabling this does not imply a learning worker is running."""
+
+    __tablename__ = "learning_settings"
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_learning_settings_singleton"),
+        CheckConstraint("revision >= 1", name="ck_learning_settings_revision"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, server_default="false", nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, server_default="1", nullable=False)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    worker_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    worker_revision: Mapped[int | None] = mapped_column(Integer)
+
+
 class StyleLibraryEntry(Base):
     __tablename__ = "style_library_entries"
     id: Mapped[str] = mapped_column(String(100), primary_key=True)
@@ -382,6 +398,111 @@ class ProviderCall(Base):
     success: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = created_at_col()
+
+
+class GenerationFeedback(Base):
+    __tablename__ = "generation_feedback"
+    __table_args__ = (
+        UniqueConstraint("output_id", "image_version", "source", name="uq_generation_feedback_version_source"),
+        Index("ix_generation_feedback_workspace", "workspace_id", "updated_at"),
+        Index("ix_generation_feedback_output", "output_id", "created_at"),
+        CheckConstraint("source IN ('explicit', 'keep', 'redo')", name="ck_generation_feedback_source"),
+    )
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    output_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("outputs.id", ondelete="CASCADE"), nullable=False)
+    garment_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("garments.id", ondelete="CASCADE"), nullable=False)
+    image_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    source: Mapped[str] = mapped_column(String(20), nullable=False)
+    signals: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    features: Mapped[list] = mapped_column(JSONB, nullable=False)
+    label: Mapped[bool | None] = mapped_column(Boolean)
+    settings_revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    created_at: Mapped[datetime] = created_at_col()
+    # Written feedback (migration 0025). The comment is untrusted text: it is only ever read by the interpreter
+    # (app.learning.interpret), and only the validated `corrections` reach an image request.
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    shoot_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("shoots.id", ondelete="CASCADE"))
+    attempt_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("output_attempts.id", ondelete="SET NULL"))
+    reference_model_id: Mapped[str | None] = mapped_column(String(100))  # the library photo used
+    comment: Mapped[str | None] = mapped_column(Text)
+    corrections: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
+    corrections_status: Mapped[str] = mapped_column(String(20), default="none", server_default="none", nullable=False)
+    generation_config: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}", nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
+    undo: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))  # deleted content, until it is purged
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class CorrectionOutcome(Base):
+    """One regeneration that carried a customer's corrections: what was asked, measured and answered."""
+
+    __tablename__ = "correction_outcomes"
+    __table_args__ = (
+        UniqueConstraint("after_attempt_id", name="uq_correction_outcomes_after"),
+        Index("ix_correction_outcomes_workspace", "workspace_id", "created_at"),
+        CheckConstraint("answer IN ('yes', 'partially', 'no')", name="ck_correction_outcomes_answer"),
+    )
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    output_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("outputs.id", ondelete="CASCADE"), nullable=False)
+    feedback_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("generation_feedback.id", ondelete="CASCADE"), nullable=False
+    )
+    before_attempt_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("output_attempts.id", ondelete="SET NULL"))
+    after_attempt_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("output_attempts.id", ondelete="CASCADE"), nullable=False
+    )
+    issues: Mapped[list] = mapped_column(JSONB, nullable=False)
+    checks: Mapped[dict] = mapped_column(JSONB, nullable=False)  # {dimension: {verdict, method, before, after}}
+    answer: Mapped[str | None] = mapped_column(String(20))
+    answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = created_at_col()
+
+
+class GlobalWeakness(Base):
+    """A problem reported independently by several workspaces. Counts only; never applied until an admin enables it."""
+
+    __tablename__ = "global_weaknesses"
+    __table_args__ = (UniqueConstraint("garment_category", "category", "problem", name="uq_global_weaknesses"),)
+    id: Mapped[uuid.UUID] = uuid_pk()
+    garment_category: Mapped[str] = mapped_column(String(50), nullable=False)
+    category: Mapped[str] = mapped_column(String(30), nullable=False)
+    problem: Mapped[str] = mapped_column(String(30), nullable=False)
+    images: Mapped[int] = mapped_column(Integer, nullable=False)
+    workspaces: Mapped[int] = mapped_column(Integer, nullable=False)
+    rated_images: Mapped[int] = mapped_column(Integer, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
+    created_at: Mapped[datetime] = created_at_col()
+    updated_at: Mapped[datetime] = created_at_col()
+
+
+class TrainingConsent(Base):
+    """The owner also allows uploaded garment photos and written feedback in training sets (view
+    v_correction_pair_v1). Separate from workspaces.ml_consent, whose text promises uploads are never used."""
+
+    __tablename__ = "training_consents"
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True)
+    granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    policy_version: Mapped[str] = mapped_column(String(40), nullable=False)
+
+
+class LearningRun(Base):
+    __tablename__ = "learning_runs"
+    __table_args__ = (Index("ix_learning_runs_workspace", "workspace_id", "created_at"),)
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    settings_revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    dataset_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    feature_version: Mapped[str] = mapped_column(String(40), nullable=False)
+    coefficients: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    feedback_ids: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    metrics: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    reason: Mapped[str] = mapped_column(String(500), nullable=False)
+    created_at: Mapped[datetime] = created_at_col()
+    checked_at: Mapped[datetime] = created_at_col()
 
 
 class AuditLog(Base):

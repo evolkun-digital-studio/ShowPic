@@ -131,6 +131,31 @@ ATTEMPT_COLUMNS: list[tuple[str, str]] = [
 ]
 
 
+# --unit correction: one record per corrected regeneration (before, feedback, after, was it better)
+CORRECTION_COLUMNS: list[tuple[str, str]] = [
+    ("correction_id", "uuid"),
+    *[(n, "uuid") for n in ("output_id", "shoot_id", "garment_id", "root_shoot_id", "root_garment_id")],
+    ("workspace_hash", "str"),
+    ("created_at", "ts"),
+    *[(n, "str") for n in ("tool", "preset_slug", "prompt_mode", "garment_category", "reference_id")],
+    ("before_attempt_id", "uuid"),
+    ("after_attempt_id", "uuid"),
+    ("before_image_sha256", "str"),
+    ("image_sha256", "str"),
+    ("image_phash", "bigint"),
+    *[(n, "str") for n in ("before_prompt", "after_prompt", "provider", "model_name")],
+    ("signals", "json"),
+    ("feedback_text", "str"),
+    ("issues", "json"),
+    ("checks", "json"),
+    ("customer_answer", "str"),
+    ("preferred", "str"),
+    ("verified_improvement", "bool"),
+    ("label", "str"),
+    ("split", "str"),
+]
+
+
 @dataclass(frozen=True)
 class Unit:
     name: str
@@ -150,6 +175,10 @@ UNITS = {
     # attempts carry no signature (only the current image has one), so no semantic tier
     "attempt": Unit(
         "attempt", "v_generation_attempt_v1", "attempt_id", ATTEMPT_COLUMNS, "-attempts", ("off", "exact", "phash")
+    ),  # fmt: skip
+    # Needs the separate training consent. Two versions of one image are meant to look alike: no near-duplicate tier
+    "correction": Unit(
+        "correction", "v_correction_pair_v1", "correction_id", CORRECTION_COLUMNS, "-corrections", ("off", "exact")
     ),  # fmt: skip
 }
 
@@ -202,6 +231,19 @@ def fetch_records(
 def count_privacy_excluded(db: Session, since: date, until: date, unit: str = "output") -> dict:
     """Records that pass every other filter of the view but are dropped by its privacy gates (same rules,
     inverted): the consent gates, and tool runs whose input is not a ShowPic-generated, consented image."""
+    if unit == "correction":
+        row = db.execute(
+            text("""
+            SELECT count(*) FILTER (WHERE NOT w.ml_consent) AS ml,
+                   count(*) FILTER (WHERE w.ml_consent AND (t.granted_at IS NULL OR t.granted_at < w.ml_consent_at)) AS tr
+            FROM correction_outcomes c
+            JOIN workspaces w ON w.id = c.workspace_id
+            LEFT JOIN training_consents t ON t.workspace_id = c.workspace_id
+            WHERE c.created_at >= :start AND c.created_at < :end
+            """),
+            _window(since, until),
+        ).one()
+        return {"ml_consent_gate": row.ml, "training_consent_gate": row.tr, "total": row.ml + row.tr}
     attempts = "JOIN output_attempts a ON a.output_id = o.id AND a.image_key IS NOT NULL" if unit == "attempt" else ""
     created = "a.created_at" if unit == "attempt" else "o.created_at"
     row = db.execute(
@@ -666,7 +708,11 @@ def run_export(args: argparse.Namespace) -> dict:
         (write_parquet if args.format == "parquet" else write_jsonl)(records, rows, unit.columns)
         (tmp / "manifest.json").write_text(json.dumps(manifest, indent=2, default=str) + "\n", encoding="utf-8")
         (tmp / "bias_report.json").write_text(json.dumps(bias, indent=2, default=str) + "\n", encoding="utf-8")
-        what = "generated image" if unit.name == "output" else "generation attempt (incl. images replaced by a redo)"
+        what = {
+            "output": "generated image",
+            "attempt": "generation attempt (incl. images replaced by a redo)",
+            "correction": "corrected regeneration: the version before, the feedback, the version after and the answer",
+        }[unit.name]
         (tmp / "README.md").write_text(
             README.format(
                 version=args.version,
@@ -714,7 +760,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--unit",
         choices=tuple(UNITS),
         default="output",
-        help="output: one record per output slot (default); attempt: one per stored image, incl. redo-replaced ones",
+        help="output: one record per output slot (default); attempt: one per stored image, incl. redo-replaced ones; "
+        "correction: one per corrected regeneration (use --dedup exact or off)",
     )
     p.add_argument(
         "--include-generated-tool-inputs",

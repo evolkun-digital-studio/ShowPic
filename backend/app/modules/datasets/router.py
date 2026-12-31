@@ -31,7 +31,7 @@ from app.workers.exports import build_dataset, build_lock_key
 router = APIRouter(prefix="/v1/admin/datasets", tags=["admin"])
 
 _SEMVER = r"^\d+\.\d+\.\d+$"
-_DIR_RE = re.compile(r"^showpic_v(\d+\.\d+\.\d+)(-attempts)?$")
+_DIR_RE = re.compile(r"^showpic_v(\d+\.\d+\.\d+)(-attempts|-corrections)?$")
 
 
 class DatasetFlags(BaseModel):
@@ -44,7 +44,7 @@ class DatasetFlags(BaseModel):
 
 class DatasetBuildIn(BaseModel):
     version: str = Field(pattern=_SEMVER, description="MAJOR.MINOR.PATCH; 0.x = pilot (SHOWPIC_DATASET_V1.md)")
-    unit: Literal["output", "attempt"] = "output"
+    unit: Literal["output", "attempt", "correction"] = "output"
     since: date
     until: date
     flags: DatasetFlags = Field(default_factory=DatasetFlags)
@@ -132,7 +132,7 @@ def _read_exports(root: Path) -> list[dict]:
             {
                 "directory": d.name,
                 "version": m.get("dataset_version", match.group(1)),
-                "unit": m.get("unit", "attempt" if match.group(2) else "output"),
+                "unit": m.get("unit", {"-attempts": "attempt", "-corrections": "correction"}.get(match.group(2), "output")),
                 "status": "ready",
                 "created_at": m.get("created_at"),
                 "row_count": m.get("row_count"),

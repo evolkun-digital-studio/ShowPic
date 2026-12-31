@@ -3,6 +3,7 @@
 
 // Relative by default: the Next.js server proxies /api/* to the API container (see next.config.mjs), so the
 // browser only ever talks to the origin it loaded the page from. Set NEXT_PUBLIC_API_URL only to bypass the proxy.
+import type { Feedback, FeedbackSignal, FixAnswer } from "@/lib/feedback";
 import { authFetch } from "./http";
 import type { LockedShootBody, ReferenceCompatibility } from "./locked-shoot";
 import { session } from "./session";
@@ -197,6 +198,9 @@ async function request<T>(path: string, init: RequestInit & { idempotencyKey?: s
 const post = <T>(path: string, data?: unknown, opts: { idempotencyKey?: string } = {}) =>
   request<T>(path, { method: "POST", body: data === undefined ? undefined : JSON.stringify(data), ...opts });
 
+/** The separate agreement for uploaded garment photos and written feedback. Ends with the general one. */
+export type TrainingConsent = { training_consent: boolean; granted_at: string | null; requires_ml_consent: boolean };
+
 export type MlConsent = {
   ml_consent: boolean;
   ml_consent_at: string | null;
@@ -239,6 +243,9 @@ export const api = {
   mlConsent: () => request<MlConsent>("/v1/workspace/ml-consent"),
   setMlConsent: (ml_consent: boolean) =>
     request<MlConsent>("/v1/workspace/ml-consent", { method: "PATCH", body: JSON.stringify({ ml_consent }) }),
+  trainingConsent: () => request<TrainingConsent>("/v1/workspace/training-consent"),
+  setTrainingConsent: (training_consent: boolean) =>
+    request<TrainingConsent>("/v1/workspace/training-consent", { method: "PATCH", body: JSON.stringify({ training_consent }) }),
 
   credits: () => request<Credits>("/v1/credits"),
   devGrant: (amount: number) => post<Credits>("/v1/credits/dev-grant", { amount }),
@@ -272,6 +279,19 @@ export const api = {
   keep: (shootId: string, outputId: string) => post<Output>(`/v1/shoots/${shootId}/outputs/${outputId}/keep`),
   redo: (shootId: string, outputId: string, reason: RedoReason) =>
     post<Output>(`/v1/shoots/${shootId}/outputs/${outputId}/redo`, { reason }),
+  feedback: (shootId: string, outputId: string) =>
+    request<Feedback>(`/v1/shoots/${shootId}/outputs/${outputId}/feedback`),
+  /** comment left out = the saved comment stays as it is; "" removes it. */
+  setFeedback: (shootId: string, outputId: string, signals: FeedbackSignal[], expectedRedoCount: number, comment?: string) =>
+    request<Feedback>(`/v1/shoots/${shootId}/outputs/${outputId}/feedback`,
+      { method: "PUT", body: JSON.stringify({ signals, comment, expected_redo_count: expectedRedoCount }) }),
+  deleteFeedback: (shootId: string, outputId: string) =>
+    request<Feedback>(`/v1/shoots/${shootId}/outputs/${outputId}/feedback`, { method: "DELETE" }),
+  restoreFeedback: (shootId: string, outputId: string) =>
+    post<Feedback>(`/v1/shoots/${shootId}/outputs/${outputId}/feedback/restore`),
+  answerFix: (shootId: string, outputId: string, answer: FixAnswer, expectedRedoCount: number) =>
+    request<Feedback>(`/v1/shoots/${shootId}/outputs/${outputId}/feedback/outcome`,
+      { method: "PUT", body: JSON.stringify({ answer, expected_redo_count: expectedRedoCount }) }),
   finalize: (shootId: string) => post<Shoot>(`/v1/shoots/${shootId}/finalize`),
   /** Saves the metadata-free copy of one kept image (the server cleans it first if needed). png: the lossless
    *  full-size master. jpeg: one high-quality (q95, 4:4:4) encode of it at the same size - a smaller file. */

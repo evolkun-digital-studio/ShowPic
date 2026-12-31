@@ -9,6 +9,30 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     environment: str = "local"
+    # Per-workspace preference ranking; uses existing QA numbers, never uploaded photographs or identity features.
+    learning_min_labels: int = Field(default=50, ge=20)
+    learning_min_per_class: int = Field(default=10, ge=4)
+    learning_min_garments: int = Field(default=10, ge=5)
+    learning_min_auc_gain: float = Field(default=0.03, ge=0.0, le=1.0)
+    learning_max_examples: int = Field(default=2000, ge=50, le=10000)
+    learning_workspaces_per_tick: int = Field(default=5, ge=1, le=20)
+    # A problem reported on this many of the latest rated images of a garment type is corrected in the next shoots
+    learning_correction_min_images: int = Field(default=2, ge=1)
+    learning_correction_window: int = Field(default=30, ge=5, le=200)
+    # Written feedback (app.learning.interpret): turns the comment into a fixed vocabulary of corrections. One short text
+    # call per saved comment (about $0.0002). Empty, or no OPENAI_API_KEY = the built-in keyword rules.
+    feedback_model: str = "gpt-6-luna"
+    feedback_rate_limit_per_minute: int = Field(default=60, ge=1)
+    feedback_undo_hours: int = Field(default=24, ge=1)  # a deleted comment can be restored this long, then is erased
+    # A regeneration with corrections also sends the previous version, as an extra input image to compare against
+    feedback_send_previous: bool = True
+    # Vision model that compares both versions with the garment after a corrected regeneration. Empty = off: logo,
+    # sleeves, fabric, fit and lighting are then recorded as unknown. Costs one extra call per corrected image.
+    feedback_judge_model: str = ""
+    # A problem counts as a general weakness only when this many separate workspaces and images report it
+    global_min_workspaces: int = Field(default=5, ge=3)
+    global_min_images: int = Field(default=20, ge=5)
+    global_min_share: float = Field(default=0.15, gt=0.0, le=1.0)  # of the rated images of that garment type
     jwt_secret: str = "dev-secret-change-me"
     jwt_expiry_minutes: int = 60 * 24
     cors_origins: str = "http://localhost:3000"
@@ -59,6 +83,10 @@ class Settings(BaseSettings):
     # showing the library photo's exact location. Ignored for a photo with an approved mask bundle, whose
     # compositor copies the original surroundings back. False = the background is kept as photographed.
     locked_scene_variation: bool = True
+    # A slightly more athletic build (5-10 %) than the library photo's, same height, stance and garment fit. Only when
+    # the garment covers the upper body, and never with an approved mask bundle, which copies the original body back.
+    # False = the body is kept as photographed.
+    locked_physique: bool = True
 
     image_quality: str = "high"  # the "final" route (every preset today)
     image_quality_preview: str = "medium"  # the "preview" route (no preset routes there yet: image_model_preview)
@@ -154,7 +182,8 @@ class Settings(BaseSettings):
 
     # Version of the "use my generated images to improve ShowPic's models" text shown in Settings. Raise it when the
     # wording changes; workspaces.consent_policy_version records which text an owner agreed to.
-    ml_consent_policy_version: str = "2026-12-22"
+    ml_consent_policy_version: str = "2026-12-30"
+    training_consent_policy_version: str = "2026-12-31"  # the separate text for uploaded photos + written feedback
     # Dataset exports (exports.build_dataset writes, GET /v1/admin/datasets lists); relative to the working dir (/app)
     dataset_dir: str = "datasets"
     # MLflow tracking server (app.ml.tracking); empty = MLflow's own default (MLFLOW_TRACKING_URI or ./mlruns)

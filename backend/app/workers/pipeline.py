@@ -26,6 +26,7 @@ from app.core.redis import publish_shoot_event
 from app.db.models import Apparel, BrandModel, Output, OutputAttempt, ProviderCall, Shoot
 from app.db.session import sync_session
 from app.locked import engine as locked_engine
+from app.learning import corrections, outcomes
 from app.locked import prompt as locked_prompt
 from app.modules.credits import output_credits
 from app.workers import previews
@@ -329,6 +330,19 @@ def apparel_inputs(clean_key: str) -> tuple[bytes, list[float]]:
     return png, Apparel_reference_signature(png)
 
 
+def previous_version(output, room: bool) -> tuple[bytes, str] | None:
+    """The image a redo replaces, prepared like every other input: something to compare against, never to edit."""
+    if not (settings.feedback_send_previous and room and output.redo_count and output.image_key):
+        return None
+    try:
+        return imaging.provider_image(
+            storage.get_bytes(output.image_key), settings.provider_input_max_side, settings.provider_reference_format
+        )
+    except Exception:  # the correction still works without it
+        log.warning("previous version of %s not available", output.id, exc_info=True)
+        return None
+
+
 MAX_INPUT_IMAGES = 8  # product + brand model photos + style reference sent to the provider
 MAX_BRAND_MODEL_REFS = 3  # upper bound; settings.max_brand_model_refs picks how many are sent
 
@@ -407,7 +421,9 @@ def image_size(png: bytes) -> list[int] | None:
         return None
 
 
-def record_attempt(db: Session, output_id: uuid.UUID, *, redo_count: int, redo_reasons: list, **fields) -> None:
+def record_attempt(
+    db: Session, output_id: uuid.UUID, *, redo_count: int, redo_reasons: list, **fields
+) -> OutputAttempt:
     """Append this generation to output_attempts. The attempt it replaces (if any) becomes 'replaced_by_redo' with
     the reason of the latest redo. Call inside the transaction that wrote outputs.image_key: that UPDATE holds the
     output's row lock, so attempt numbers cannot race."""
@@ -422,7 +438,10 @@ def record_attempt(db: Session, output_id: uuid.UUID, *, redo_count: int, redo_r
     last_no = db.scalar(
         select(func.coalesce(func.max(OutputAttempt.attempt_no), 0)).where(OutputAttempt.output_id == output_id)
     )
-    db.add(OutputAttempt(output_id=output_id, attempt_no=last_no + 1, outcome="current", **fields))
+    attempt = OutputAttempt(output_id=output_id, attempt_no=last_no + 1, outcome="current", **fields)
+    db.add(attempt)
+    db.flush()
+    return attempt
 
 
 def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid.UUID | None = None) -> str:
@@ -640,6 +659,9 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
         partial_keys.clear()
 
     best = None
+    base_prompt = prompt
+    corrected: dict[int, corrections.Applied] = {}  # per try: the prompt sent and the problems it addresses
+    previous = None if engine else previous_version(output, 2 + len(sent_refs) < MAX_INPUT_IMAGES)
     tries: list[dict] = []
     provider_ms = qa_ms = 0
     started = time.perf_counter()
@@ -662,11 +684,20 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
             else:
                 # locked: no streamed partials (a raw frame is padded and not composited yet)
                 partials = 0 if locked_plan else settings.provider_partial_images
+                # images before it: the library photograph (locked only), the product, the references
+                position_of_previous = (1 if locked_plan else 0) + 1 + len(sent_refs) + 1
+                fix = corrected[attempt] = corrections.apply(
+                    base_prompt, workspace_id=shoot.workspace_id, output_id=output_id, category=g_category,
+                    redo_reason=(output.redo_reasons[-1] or {}).get("reason") if output.redo_reasons else None,
+                    previous_image=position_of_previous if previous else None, legacy=locked_plan is None,
+                )  # fmt: skip
+                prompt = fix.prompt
+                refs_now = [*sent_refs, previous] if fix.shows_previous else sent_refs
                 req = GenerationRequest(
                     prompt=prompt,
                     Apparel_png=sent_product,
-                    reference_pngs=[b for b, _ in sent_refs],
-                    reference_mimes=[m for _, m in sent_refs],
+                    reference_pngs=[b for b, _ in refs_now],
+                    reference_mimes=[m for _, m in refs_now],
                     size=locked_plan.placement.size_str if locked_plan else settings.image_size,
                     quality=quality_for(shoot),
                     nonce=nonce,
@@ -723,6 +754,13 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
         raise
 
     score, result, report, nonce, attempt = best
+    fix = corrected.get(attempt)
+    addressed: list[str] = []
+    if fix:
+        prompt, addressed = fix.prompt, fix.problems
+    if fix and fix.shows_previous:
+        image_labels, input_sizes = [*image_labels, "PREVIOUS VERSION"], [*input_sizes, image_size(previous[0])]
+        input_bytes += len(previous[0])
     status = qa_status(score)
     if locked_plan and not gate_for_output(report).accepted:
         status = "needs_review"  # a mandatory check is FAIL or UNKNOWN: shown, but keep and download refuse it
@@ -791,6 +829,8 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
                         if locked_plan
                         else {}
                     ),
+                    **({"corrections": addressed, "corrections_version": corrections.VERSION} if addressed else {}),
+                    **({"correction_issues": fix.issues} if fix and fix.issues else {}),
                     "preview": shown["meta"],
                     **result.meta,
                 },
@@ -812,7 +852,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
         db.execute(text(f"UPDATE outputs SET {_CLEAR_LEASE} WHERE id = :id"), {"id": output_id})
         total_ms = int((time.perf_counter() - started) * 1000)
         # Same transaction as image_key: the attempt history can never disagree with the output
-        record_attempt(
+        stored = record_attempt(
             db,
             output_id,
             redo_count=row.redo_count,
@@ -848,6 +888,16 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
                 "task_ms": int((time.perf_counter() - task_started) * 1000),  # whole generate_output incl. prep
             },
         )
+        judge_job = None
+        if fix and fix.feedback_id:
+            judge_job = outcomes.open_outcome(
+                db, workspace_id=shoot.workspace_id, output_id=output_id, feedback_id=fix.feedback_id,
+                issues=fix.issues, after=stored,
+            )  # fmt: skip
+    if judge_job:
+        from app.workers import outbox
+
+        outbox.nudge(judge_job)
     drop_partials(restore=False)  # the final preview replaced them
     emit(shoot_id, type="output", output_id=str(output_id), status=status, qa_score=score)
     return status

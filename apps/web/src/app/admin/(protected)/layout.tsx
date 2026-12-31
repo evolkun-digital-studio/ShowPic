@@ -7,10 +7,11 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       <header className="border-b border-[#EBEBE8] px-4 sm:px-8">
         <div className="mx-auto flex max-w-[1120px] flex-wrap items-center gap-x-7 gap-y-3 py-4">
           <Link href="/admin" className="mr-auto text-[22px] font-bold tracking-[2px]">ShowPic</Link>
-          <nav aria-label="Admin" className="flex items-center gap-5 text-sm">
+          <nav aria-label="Admin" className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
             <Link href="/admin/style-library" className="hover:underline">Style Library</Link>
             <Link href="/admin/homepage" className="hover:underline">Homepage Images</Link>
             <Link href="/admin/blog" className="hover:underline">Blog</Link>
+            <Link href="/admin/settings" className="hover:underline">Settings</Link>
           </nav>
           <AdminLogout />
         </div>

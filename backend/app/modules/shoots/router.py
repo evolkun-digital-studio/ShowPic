@@ -219,6 +219,14 @@ async def shoot_out(db: AsyncSession, s: Shoot, with_outputs: bool = True) -> Sh
     if with_outputs:
         rows = (await db.scalars(select(Output).where(Output.shoot_id == s.id).order_by(Output.position))).all()
         outs = _mark_recommended(await _ensure_shown(db, list(rows)))
+        from app.learning.runtime import learned_best
+
+        eligible = [o for o, result in zip(rows, outs, strict=True)
+                    if o.status in FINISHED and result.accepted]
+        preferred = await db.run_sync(lambda session: learned_best(session, s.workspace_id, eligible))
+        if preferred is not None:
+            for result in outs:
+                result.recommended = result.id == preferred
     return ShootOut(
         id=s.id,
         status=s.status,
@@ -533,6 +541,9 @@ async def keep_output(
     cost = output_credits.per_image_cost(shoot.preset_snapshot)
     await db.run_sync(lambda s: output_credits.capture_kept(s, user.workspace_id, shoot.id, out.id, cost))
     out.kept_at = datetime.now(UTC)
+    from app.learning.runtime import record_implicit
+
+    await db.run_sync(lambda session: record_implicit(session, shoot, out, "keep"))
     await db.commit()
     _enqueue_clean(out.id)  # after the commit, so keeping stays instant; the sweep re-enqueues if this is lost
     if not out.display_key:  # made before previews existed: build its clean display copy now (one resize)
@@ -714,6 +725,9 @@ async def redo_output(
     await rate_limit(f"redo:{user.workspace_id}", settings.shoot_rate_limit_per_minute * 3)
     if not shoot.preset_snapshot.get("local"):
         await _check_spend_cap(db)
+    from app.learning.runtime import record_implicit
+
+    await db.run_sync(lambda session: record_implicit(session, shoot, out, "redo"))
     out.redo_count += 1
     out.redo_reasons = [
         *out.redo_reasons,
