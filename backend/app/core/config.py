@@ -155,6 +155,17 @@ class Settings(BaseSettings):
     # image model is unverified: turn on only after one authorised test call.
     locked_canvas: Literal["standard", "native"] = "standard"
 
+    # Shoot Option 2 (app.identity). Path of the SFace face comparison model (OpenCV zoo, Apache 2.0). Empty or missing
+    # file = every identity comparison is UNKNOWN; nothing is assumed to match.
+    identity_face_model: str = ""
+    # Similarity (cosine, 0-1) from which the generated face counts as the selected model. Leave empty until it was set
+    # on human-reviewed photos of authorised models: a high score is then recorded, but stays UNKNOWN.
+    identity_match_threshold: float | None = None
+    # Below this the face is clearly another person and the image is never delivered (OpenCV's published limit is 0.363).
+    identity_reject_threshold: float = 0.30
+    # Put the reference photograph's own background back around the person where the two line up (app.identity.protect)
+    identity_restore_background: bool = True
+
     qa_pass_threshold: float = 0.80
     qa_review_threshold: float = 0.65
     # A second provider call is made only when the first image scores below this (it still needs review below

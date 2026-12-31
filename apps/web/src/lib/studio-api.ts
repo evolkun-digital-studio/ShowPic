@@ -7,6 +7,7 @@ import { session } from "@/lib/session";
 import { isDemoId, readPath, shootPath, uploadPath, type StudioMode } from "@/lib/studio-mode";
 import { ANGLES, MOCK_MODELS, MOCK_RESULTS, POSES, toBackendCategory } from "@/config/studio";
 import { lockedShootBody, type ReferenceCompatibility } from "@/lib/locked-shoot";
+import { modelShootBody, type ModelCollection, type ModelIdentity } from "@/lib/model-shoot";
 import type {
   AiModel, ApparelCategory, ApparelCheck, Scene, ShootRequest, ShootResult, ShotImage, UploadedApparel,
 } from "@/lib/types";
@@ -153,6 +154,23 @@ export async function createShoot(req: ShootRequest, mode: StudioMode): Promise<
   }));
   writeMock({ ...req, id, createdAt: Date.now(), images });
   return { shootId: id, status: "processing" };
+}
+
+/** The approved models of one collection with their photo (object URLs: revoke them with revokeModels). */
+export async function getModelIdentities(collection: ModelCollection): Promise<(ModelIdentity & { photo: string })[]> {
+  const models = await api.modelIdentities(collection);
+  return Promise.all(models.map(async (m) => ({ ...m, photo: await api.styleReferencePreview(m.thumbnail_url).catch(() => "") })));
+}
+export const revokeModels = (models: { photo: string }[] | undefined) =>
+  models?.forEach((m) => { if (m.photo) URL.revokeObjectURL(m.photo); });
+
+/** Shoot Option 2. Live only: there is no sample version of it. The key makes a double click one shoot. */
+export async function createModelShoot(
+  req: { apparelId: string; modelId: string; styleId: string; presetSlug: string; shots: number }, idempotencyKey: string,
+): Promise<string> {
+  const preset = (await api.presets()).find((p) => p.slug === req.presetSlug);
+  if (!preset) throw new Error("This photo is not set up on the server.");
+  return (await api.createShoot(modelShootBody({ ...req, presetId: preset.id }), idempotencyKey)).id;
 }
 
 function fromLive(s: Shoot, apparel: { name: string; url: string | null; category: string }): ShootResult {

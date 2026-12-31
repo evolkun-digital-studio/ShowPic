@@ -51,7 +51,7 @@ def _workspace_of(key: str) -> str:
 @router.get("/{token}")
 async def get_file(token: str):
     key = read_file_claims(token, "get")["k"]
-    if storage.is_raw_output(key):  # raw generated files are only reachable through the kept-image download
+    if storage.is_raw_output(key) or storage.is_model_identity(key):  # each has its own, checked, endpoint
         raise not_found("File")
     try:
         obj = await run_in_threadpool(storage.internal.get_object, Bucket=settings.s3_bucket, Key=key)

@@ -9,6 +9,7 @@ const links = [
   { href: "/admin/blog", title: "Blog posts", text: "Draft, publish and manage articles." },
   { href: "/admin/homepage", title: "Homepage images", text: "Manage hero and studio imagery." },
   { href: "/admin/style-library", title: "Style Library", text: "Review and curate reusable styles." },
+  { href: "/admin/models", title: "Models", text: "Add and approve the people customers can choose." },
   { href: "/admin/settings", title: "Settings", text: "Turn self-learning on or off." },
 ];
 

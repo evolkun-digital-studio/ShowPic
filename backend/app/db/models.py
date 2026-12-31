@@ -516,3 +516,64 @@ class AuditLog(Base):
     before: Mapped[dict | None] = mapped_column(JSONB)
     after: Mapped[dict | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = created_at_col()
+
+
+class ModelIdentity(Base):
+    """A person customers can choose for Shoot Option 2 (app.identity). Managed by administrators only."""
+
+    __tablename__ = "model_identities"
+    __table_args__ = (
+        CheckConstraint("collection IN ('male', 'female')", name="ck_model_identities_collection"),
+        Index("ix_model_identities_picker", "collection", "sort_order", "created_at"),
+    )
+    id: Mapped[uuid.UUID] = uuid_pk()
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    collection: Mapped[str] = mapped_column(String(10), nullable=False)
+    primary_asset_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("model_identity_assets.id", ondelete="SET NULL", use_alter=True)
+    )
+    # processing | ready | needs_review | failed. ready = a version was approved; replacing photos never changes that
+    status: Mapped[str] = mapped_column(String(20), default="needs_review", nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    authorization_status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)
+    authorization_note: Mapped[str | None] = mapped_column(String(500))
+    authorized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    asset_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)  # approved version, 0 = none
+    draft_version: Mapped[int | None] = mapped_column(Integer)
+    draft_status: Mapped[str | None] = mapped_column(String(20))  # processing | needs_review | failed
+    draft_error: Mapped[str | None] = mapped_column(String(500))
+    processing_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = created_at_col()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class ModelIdentityAsset(Base):
+    """One stored picture of a model identity version: the private upload, or something cut from it."""
+
+    __tablename__ = "model_identity_assets"
+    __table_args__ = (Index("ix_model_identity_assets_model", "model_id", "version"),)
+    id: Mapped[uuid.UUID] = uuid_pk()
+    model_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("model_identities.id", ondelete="CASCADE"), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    storage_key: Mapped[str] = mapped_column(String(500), nullable=False)
+    asset_type: Mapped[str] = mapped_column(String(20), nullable=False)  # original | crop | thumbnail | head
+    viewing_angle: Mapped[str] = mapped_column(String(30), nullable=False)
+    source_asset_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("model_identity_assets.id", ondelete="CASCADE")
+    )
+    crop_box: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
+    confidence: Mapped[float | None] = mapped_column(Numeric(4, 3))
+    flags: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
+    quality: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    is_primary: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_thumbnail: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    review_decision: Mapped[str] = mapped_column(String(20), default="proposed", nullable=False)
+    validation_status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    width: Mapped[int] = mapped_column(Integer, nullable=False)
+    height: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = created_at_col()

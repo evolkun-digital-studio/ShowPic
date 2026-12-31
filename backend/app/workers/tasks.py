@@ -148,6 +148,14 @@ def regenerate_output(self, output_id: str):
     pipeline.emit(shoot_id, type="output", output_id=output_id)
 
 
+@app.task(name="identities.process")
+def process_model_identity(model_id: str, version: int):
+    """Cut the views out of the photos uploaded for a model identity (app.identity.store.process)."""
+    from app.identity import store
+
+    return store.process(uuid.UUID(model_id), version)
+
+
 # ---------------------------------------------------------------- exports
 @app.task(name="exports.clean_output", bind=True, max_retries=MAX_RETRIES)
 def clean_output(self, output_id: str):
@@ -291,6 +299,12 @@ def sweep():
         pipeline.fail_Apparel_analysis(gid, "timed out (analysis task lost)")
     for oid in cleaning.stuck_outputs():
         enqueue_clean(oid)
+    try:
+        from app.identity import store as identity_store
+
+        identity_store.requeue_stuck()
+    except Exception:  # its own feature: never stops the recovery of shoots
+        log.exception("could not requeue model identity processing")
     return {
         "reclaimed_outputs": reclaimed,
         "failed_outputs": failed,

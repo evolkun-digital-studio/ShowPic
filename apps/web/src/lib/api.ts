@@ -6,6 +6,7 @@
 import type { Feedback, FeedbackSignal, FixAnswer } from "@/lib/feedback";
 import { authFetch } from "./http";
 import type { LockedShootBody, ReferenceCompatibility } from "./locked-shoot";
+import type { ModelCollection, ModelIdentity, ModelReference, ModelShootBody } from "./model-shoot";
 import { session } from "./session";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL || "/api";
@@ -231,6 +232,10 @@ export const api = {
     if (!res.ok) throw new ApiError(res.status, "preview_failed", `Could not load the reference preview (${res.status})`);
     return URL.createObjectURL(await res.blob());
   },
+  modelIdentities: (collection: ModelCollection) =>
+    request<ModelIdentity[]>(`/v1/model-identities?collection=${collection}`),
+  modelReferences: (modelId: string, apparelId: string) =>
+    request<ModelReference[]>(`/v1/model-identities/${modelId}/references?apparel_id=${encodeURIComponent(apparelId)}`),
   tools: () => request<ToolSpec[]>("/v1/tools"),
   toolHistory: (name:string,cursor?:string) => request<{items:Shoot[];next_cursor:string|null}>(
     "/v1/tools/"+name+"/jobs"+(cursor?"?cursor="+cursor:"")),
@@ -273,7 +278,7 @@ export const api = {
   shoots: () => request<Shoot[]>("/v1/shoots"),
   shoot: (id: string) => request<Shoot>(`/v1/shoots/${id}`),
   /** Reference-locked shoots only (lib/locked-shoot.ts builds the body): no look, camera or light fields. */
-  createShoot: (d: LockedShootBody, idempotencyKey: string) => post<Shoot>("/v1/shoots", d, { idempotencyKey }),
+  createShoot: (d: LockedShootBody | ModelShootBody, idempotencyKey: string) => post<Shoot>("/v1/shoots", d, { idempotencyKey }),
   referenceCompatibility: (apparelId: string) =>
     request<ReferenceCompatibility[]>(`/v1/reference-compatibility?apparel_id=${encodeURIComponent(apparelId)}`),
   keep: (shootId: string, outputId: string) => post<Output>(`/v1/shoots/${shootId}/outputs/${outputId}/keep`),

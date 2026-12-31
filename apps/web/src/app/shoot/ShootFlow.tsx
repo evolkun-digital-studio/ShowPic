@@ -20,7 +20,7 @@ import { modeFromSearch, type StudioMode } from "@/lib/studio-mode";
 import { loginHref, useSession } from "@/lib/use-session";
 import type { ApparelCategory, ApparelCheck, UploadedApparel } from "@/lib/types";
 
-const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
+export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 // Upload -> the garment is checked and analysed (Details) -> choose a compatible library photo -> generate, check
 // and review. The library photo is the model, pose, background, camera and light: there is nothing else to pick.
 const STEPS = ["Upload", "Details", "Photo", "Results"] as const;
@@ -43,13 +43,13 @@ const ISSUE_TEXT: Record<string, string> = {
 const issueText = (code: string) => ISSUE_TEXT[code] ?? code.replaceAll("_", " ");
 
 const PATTERNS = ["solid", "stripes", "check", "print", "logo", "other"] as const;
-type Details = { colours: string; material: string; pattern: string; mustKeep: string[]; notes: string };
-const EMPTY_DETAILS: Details = { colours: "", material: "", pattern: "", mustKeep: [], notes: "" };
+export type Details = { colours: string; material: string; pattern: string; mustKeep: string[]; notes: string };
+export const EMPTY_DETAILS: Details = { colours: "", material: "", pattern: "", mustKeep: [], notes: "" };
 
 /* ------------------------------------------------------------------ building blocks */
 
 /** Photo choice: image fills a soft tile, the label sits under it. Selected = black ring + accent check. */
-function Tile({
+export function Tile({
   image, label, selected, onClick, ratio = "4/5", swatch, sub, position = "center 25%", className, icon, disabled,
 }: {
   image: string | null; label: string; selected: boolean; onClick: () => void; ratio?: string;
@@ -106,7 +106,7 @@ function Tile({
   );
 }
 
-function Segmented<T extends string | number>({ options, value, onChange, label }: {
+export function Segmented<T extends string | number>({ options, value, onChange, label }: {
   options: { id: T; label: string }[]; value: T | null; onChange: (v: T) => void; label: string;
 }) {
   return (
@@ -129,7 +129,7 @@ function Segmented<T extends string | number>({ options, value, onChange, label 
   );
 }
 
-function Section({ title, hint, children, action }: { title: string; hint?: string; children: React.ReactNode; action?: React.ReactNode }) {
+export function Section({ title, hint, children, action }: { title: string; hint?: string; children: React.ReactNode; action?: React.ReactNode }) {
   return (
     <section className="mt-10 first:mt-0">
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
@@ -144,7 +144,7 @@ function Section({ title, hint, children, action }: { title: string; hint?: stri
   );
 }
 
-function Heading({ title, text }: { title: string; text: string }) {
+export function Heading({ title, text }: { title: string; text: string }) {
   return (
     <header className="mb-8 md:mb-10">
       <h1 className="text-[28px] font-semibold leading-[1.1] tracking-[-0.03em] text-[#0A0A0A] md:text-[40px]">{title}</h1>
@@ -153,7 +153,7 @@ function Heading({ title, text }: { title: string; text: string }) {
   );
 }
 
-function Problem({ text, action }: { text: string; action?: React.ReactNode }) {
+export function Problem({ text, action }: { text: string; action?: React.ReactNode }) {
   return (
     <div role="alert" className="flex flex-wrap items-center gap-3 rounded-2xl bg-[#FDF0EC] px-4 py-3 text-[14px] text-[#8A2A14]">
       <span className="flex-1">{text}</span>
@@ -162,10 +162,29 @@ function Problem({ text, action }: { text: string; action?: React.ReactNode }) {
   );
 }
 
-const ghostBtn =
+export const ghostBtn =
   "inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full px-5 text-[14px] font-semibold text-[#0A0A0A] transition-colors hover:bg-[#F3F3F1] disabled:opacity-40";
-const solidBtn =
+export const solidBtn =
   "inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-[#0A0A0A] px-7 text-[14px] font-semibold text-white transition-colors hover:bg-[#2A2A2A] disabled:cursor-not-allowed disabled:bg-[#D6D6D2] disabled:text-white";
+
+/** The two kinds of shoot: the library photo as it is, or a chosen model placed in it (ModelShootFlow). */
+export function ShootModeSwitch({ current }: { current: "photo" | "model" }) {
+  const options = [
+    { id: "photo", href: "/shoot", label: "Use the photo's model" },
+    { id: "model", href: "/shoot/model", label: "Choose a model" },
+  ] as const;
+  return (
+    <nav aria-label="Kind of shoot" className="inline-flex flex-wrap gap-1 rounded-full bg-[#F3F3F1] p-1">
+      {options.map((o) => (
+        <Link key={o.id} href={o.href} aria-current={o.id === current ? "page" : undefined}
+          className={cx("inline-flex min-h-[36px] items-center rounded-full px-4 text-[13px] font-medium transition-colors",
+            o.id === current ? "bg-[#0A0A0A] text-white" : "text-[#4A4A4A] hover:text-[#0A0A0A]")}>
+          {o.label}
+        </Link>
+      ))}
+    </nav>
+  );
+}
 
 /* ------------------------------------------------------------------ the flow */
 
@@ -384,6 +403,7 @@ export function ShootFlow() {
       <main className="mx-auto w-full max-w-[1120px] flex-1 px-5 pb-40 pt-8 md:px-8 md:pt-12">
         {step === 0 && (
           <div className="space-y-6">
+          {!demo && <ShootModeSwitch current="photo" />}
           <UploadStep
             category={category}
             setCategory={setCategory}
@@ -515,7 +535,7 @@ export function ShootFlow() {
 
 /** Shown instead of the studio when there is no valid session. Never falls back to sample results: the demo is a
  * separate, labelled entry point (?demo=1). */
-function SessionGate({ status }: { status: "loading" | "unauthenticated" | "expired" }) {
+export function SessionGate({ status }: { status: "loading" | "unauthenticated" | "expired" }) {
   if (status === "loading") {
     return (
       <div className="flex min-h-[100dvh] items-center justify-center bg-white" aria-busy="true">
@@ -545,7 +565,9 @@ function SessionGate({ status }: { status: "loading" | "unauthenticated" | "expi
 
 /* ------------------------------------------------------------------ chrome */
 
-function TopBar({ step, onBack, credits, demo }: { step: Step; onBack?: () => void; credits?: number; demo: boolean }) {
+export function TopBar({ step, onBack, credits, demo, steps = STEPS }: {
+  step: number; onBack?: () => void; credits?: number; demo: boolean; steps?: readonly string[];
+}) {
   return (
     <header className="sticky top-0 z-30 bg-white/90 pt-[env(safe-area-inset-top)] backdrop-blur-md">
       <div className="mx-auto grid h-16 w-full max-w-[1120px] grid-cols-[1fr_auto_1fr] items-center gap-3 px-5 md:px-8">
@@ -563,7 +585,7 @@ function TopBar({ step, onBack, credits, demo }: { step: Step; onBack?: () => vo
         </div>
 
         <ol className="flex items-center gap-1.5 md:gap-2" aria-label="Steps">
-          {STEPS.map((label, i) => (
+          {steps.map((label, i) => (
             <li key={label} aria-current={i === step ? "step" : undefined} className="flex items-center gap-1.5 md:gap-2">
               <span
                 className={cx(
@@ -574,7 +596,7 @@ function TopBar({ step, onBack, credits, demo }: { step: Step; onBack?: () => vo
                 {i < step ? <Check size={13} strokeWidth={3} className="text-[var(--accent)]" aria-hidden /> : <span className={cx(i !== step && "hidden md:inline")}>{i + 1}</span>}
                 <span className={cx(i !== step && "hidden md:inline")}>{label}</span>
               </span>
-              {i < STEPS.length - 1 && <span aria-hidden className={cx("h-px w-3 md:w-6", i < step ? "bg-[#0A0A0A]" : "bg-[#E2E2DE]")} />}
+              {i < steps.length - 1 && <span aria-hidden className={cx("h-px w-3 md:w-6", i < step ? "bg-[#0A0A0A]" : "bg-[#E2E2DE]")} />}
             </li>
           ))}
         </ol>
@@ -594,13 +616,13 @@ function TopBar({ step, onBack, credits, demo }: { step: Step; onBack?: () => vo
         </div>
       </div>
       <div className="h-[2px] w-full bg-[#F3F3F1]">
-        <div className="h-full bg-[var(--accent)] transition-[width] duration-500 ease-out" style={{ width: `${((step + 1) / STEPS.length) * 100}%` }} />
+        <div className="h-full bg-[var(--accent)] transition-[width] duration-500 ease-out" style={{ width: `${((step + 1) / steps.length) * 100}%` }} />
       </div>
     </header>
   );
 }
 
-function BottomBar({ children }: { children: React.ReactNode }) {
+export function BottomBar({ children }: { children: React.ReactNode }) {
   return (
     <div className="fixed inset-x-0 bottom-0 z-30 bg-white/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-12px_32px_rgba(0,0,0,0.06)] backdrop-blur-md">
       <div className="mx-auto flex w-full max-w-[1120px] items-center gap-3 px-5 py-3 md:px-8 md:py-4">{children}</div>
@@ -645,7 +667,7 @@ function useEdgeFill(src: string | null): string | null {
 }
 
 /** A browser URL for a chosen file, revoked when the file changes or the component goes away. */
-function useObjectUrl(file: File | null): string | null {
+export function useObjectUrl(file: File | null): string | null {
   const url = useMemo(() => (file ? URL.createObjectURL(file) : null), [file]);
   useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
   return url;
@@ -655,7 +677,7 @@ function useObjectUrl(file: File | null): string | null {
 
 type Side = "front" | "back";
 
-function UploadStep({ category, setCategory, photos, frontUrl, backUrl, onPlace, onRemove, onSwap, onContinue, error }: {
+export function UploadStep({ category, setCategory, photos, frontUrl, backUrl, onPlace, onRemove, onSwap, onContinue, error }: {
   category: ApparelCategory | null; setCategory: (c: ApparelCategory) => void;
   photos: UploadPhotos<File>; frontUrl: string | null; backUrl: string | null;
   onPlace: (side: Side, files: File[]) => void; onRemove: (side: Side) => void; onSwap: () => void;
@@ -836,7 +858,7 @@ function GarmentCard({ preview, warnings, showOk }: { preview: string | null; wa
 }
 
 /** Shown in place of the details screen while the upload and garment check run, or when the check rejected it. */
-function CheckSkeleton({ preview, check, onUploadAnother, onRecheck }: {
+export function CheckSkeleton({ preview, check, onUploadAnother, onRecheck }: {
   preview: string | null; check: ApparelCheck | null; onUploadAnother: () => void; onRecheck: () => void;
 }) {
   if (check?.status === "rejected" && check.issues.includes("analysis_unavailable")) {
@@ -904,7 +926,7 @@ const fieldCls =
 const labelCls = "mb-1.5 block text-[13px] font-semibold text-[#3A3A3A]";
 
 /** Optional: the brand confirms what the photos must get right. Saved with "Confirm details" in the bottom bar. */
-function DetailsStep({ preview, warnings, details, setDetails, confirmed, error }: {
+export function DetailsStep({ preview, warnings, details, setDetails, confirmed, error }: {
   preview: string | null; warnings: string[]; details: Details; setDetails: (d: Details) => void;
   confirmed: boolean; error: string | null;
 }) {
@@ -995,7 +1017,7 @@ function DetailsStep({ preview, warnings, details, setDetails, confirmed, error 
   );
 }
 
-function ResultStep({ starting, startError, shoot, shootError, count, summary, onRetry }: {
+export function ResultStep({ starting, startError, shoot, shootError, count, summary, onRetry }: {
   starting: boolean; startError: string | null; shoot?: Awaited<ReturnType<typeof getShoot>>; shootError: unknown;
   count: number; summary: string; onRetry: () => void;
 }) {

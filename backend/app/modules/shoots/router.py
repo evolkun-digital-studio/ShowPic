@@ -28,6 +28,9 @@ from app.core.redis import async_redis, rate_limit, shoot_channel
 from app.core.security import CurrentUser, current_user, current_user_sse
 from app.db.models import Apparel, BrandModel, Output, Preset, ProviderCall, Shoot
 from app.db.session import get_db
+from app.identity import MODEL_IDENTITY_REFERENCE, is_identity
+from app.identity import scene as identity_scene
+from app.identity import store as identity_store
 from app.locked import preflight
 from app.modules.credits import ledger, output_credits
 from app.modules.shoots import cleaning
@@ -66,8 +69,18 @@ class OutputOut(BaseModel):
     blocked_reason: str | None = None
 
 
+class SelectedModel(BaseModel):
+    id: uuid.UUID
+    name: str
+
+
 class ShootOut(BaseModel):
     id: uuid.UUID
+    # Which /shoot workflow made it; None = the older ones. The next three are only set for the model shoot.
+    generation_mode: str | None = None
+    selected_model: SelectedModel | None = None
+    reference_image_id: str | None = None
+    identity_validation_status: str | None = None
     status: str
     Apparel_id: uuid.UUID | None
     tool: str
@@ -227,8 +240,13 @@ async def shoot_out(db: AsyncSession, s: Shoot, with_outputs: bool = True) -> Sh
         if preferred is not None:
             for result in outs:
                 result.recommended = result.id == preferred
+    chosen = await db.run_sync(lambda session: identity_store.selection(session, s.id)) if is_identity(s.params) else None
     return ShootOut(
         id=s.id,
+        generation_mode=MODEL_IDENTITY_REFERENCE if chosen else "REFERENCE_LOCKED" if s.params.get("reference_locked") else None,
+        selected_model=SelectedModel(id=chosen.model_id, name=chosen.name) if chosen else None,
+        reference_image_id=chosen.reference_image_id if chosen else None,
+        identity_validation_status=chosen.validation if chosen else None,
         status=s.status,
         Apparel_id=s.Apparel_id,
         tool=s.tool,
@@ -382,6 +400,18 @@ async def create_shoot(
                 "incompatible_reference", decision.message, 422,
                 {"reason": decision.reason, "rules_version": decision.rules_version},
             )  # fmt: skip
+    model = None
+    if body.generation_mode == MODEL_IDENTITY_REFERENCE:  # all refusals come before the credit hold
+        model = await db.run_sync(lambda s: identity_store.available_one(s, body.model_identity_id))
+        if model is None:
+            raise AppError("model_unavailable", "This model is not available. Choose another one.", 422)
+        entry = next((e for e in style_library.load_library() if e["id"] == body.style_id), None)
+        verdict = await run_in_threadpool(identity_scene.compatible, model.collection, apparel.category,
+                                          apparel.Apparel_json, entry, len(apparel.source_keys))  # fmt: skip
+        if not verdict.compatible:
+            raise AppError("incompatible_reference", verdict.message, 422, {"reason": verdict.reason})
+        if not await db.run_sync(lambda s: identity_store.heads(s, model.id, model.asset_version)):
+            raise AppError("model_needs_review", "This model's photos need a review first. Choose another one.", 409)
     preset = await db.get(Preset, body.preset_id)
     if not preset or not preset.active:
         raise not_found("Preset")
@@ -404,7 +434,7 @@ async def create_shoot(
         preset_id=preset.id,
         source_keys=[(apparel.Apparel_json or {}).get("back_source_key", apparel.clean_key)
                      if preflight.view(style_library.get_entry(body.style_id) or {}) == "back" else apparel.clean_key],
-        params=body.model_dump(mode="json", exclude={"Apparel_id", "num_images"}),
+        params=body.stored_params(exclude={"Apparel_id", "num_images"}),
         brand_model_id=body.brand_model_id,
         preset_snapshot={
             "slug": preset.slug,
@@ -425,16 +455,19 @@ async def create_shoot(
         credits_held=cost,
         status="queued",
     )
-    return await save_job(db, user, shoot)
+    return await save_job(db, user, shoot, model=model)
 
 
-async def save_job(db, user, shoot):
+async def save_job(db, user, shoot, model=None):
     cost, idempotency_key = shoot.credits_held, shoot.idempotency_key
     db.add(shoot)
     try:
         await db.flush()
         # hold + shoot + outputs commit together, or not at all
         await db.run_sync(lambda s: ledger.hold_for_shoot(s, user.workspace_id, shoot.id, cost))
+        if model is not None:
+            await db.run_sync(lambda s: identity_store.bind_shoot(s, shoot.id, model=model,
+                                                                  reference_id=shoot.params["style_id"]))  # fmt: skip
         db.add_all(
             [Output(workspace_id=user.workspace_id, shoot_id=shoot.id, position=i) for i in range(shoot.num_images)]
         )
@@ -720,6 +753,10 @@ async def redo_output(
         raise AppError("already_kept", "Kept images cannot be regenerated", 409)
     if out.status not in ("ready", "needs_review", "failed"):
         raise AppError("output_busy", "This image is still being generated", 409)
+    if is_identity(shoot.params):
+        chosen = await db.run_sync(lambda s: identity_store.selection(s, shoot.id))
+        if chosen is None or chosen.authorization_status != "authorized":
+            raise AppError("model_unavailable", "This model is no longer available for new images", 409)
     if out.redo_count >= settings.max_free_redos_per_output:
         raise AppError("redo_limit", "No free redos left for this image", 402)
     await rate_limit(f"redo:{user.workspace_id}", settings.shoot_rate_limit_per_minute * 3)

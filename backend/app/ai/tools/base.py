@@ -10,6 +10,7 @@ from app.ai.prompts import MAX_CUSTOM_PROMPT
 from app.ai.providers.base import GenerationRequest, GenerationResult
 from app.core.config import settings
 from app.core.errors import AppError
+from app.identity import MODEL_IDENTITY_REFERENCE, MODES, REFERENCE_LOCKED
 
 LEGACY_FIELDS = ("references", "reference_note", "model_ref_mode")
 REFERENCE_MODE_REMOVED = (
@@ -69,10 +70,28 @@ class TryParams(Params):
     # reset to its neutral default here, whatever the client sent, and the worker never reads them. Missing
     # (every shoot made before it) = the legacy path, unchanged.
     reference_locked: bool = False
+    # Which /shoot workflow this is. REFERENCE_LOCKED is the same as reference_locked = true;
+    # MODEL_IDENTITY_REFERENCE (app.identity) puts the selected model into the library photo. Missing = the older
+    # requests, unchanged. The two fields are left out of stored params when unused (stored_params).
+    generation_mode: Literal[MODES] | None = None  # type: ignore[valid-type]
+    model_identity_id: uuid.UUID | None = None
+
+    def stored_params(self, **kwargs) -> dict:
+        unused = {k for k in ("generation_mode", "model_identity_id") if getattr(self, k) is None}
+        return self.model_dump(mode="json", exclude={*kwargs.pop("exclude", ()), *unused}, **kwargs)
 
     @model_validator(mode="after")
     def _lock_to_reference(self):
-        if not self.reference_locked:
+        if self.generation_mode == MODEL_IDENTITY_REFERENCE:
+            if self.reference_locked:
+                raise AppError("mode_conflict", "Choose one generation mode", 422)
+            if self.model_identity_id is None:
+                raise AppError("model_required", "Choose a model", 422)
+        elif self.model_identity_id is not None:
+            raise AppError("mode_conflict", "A model can only be chosen in the model shoot", 422)
+        if self.generation_mode == REFERENCE_LOCKED:
+            self.reference_locked = True
+        if not self.reference_locked and self.generation_mode is None:
             return self
         if self.style_id in (None, "none"):
             raise AppError("reference_required", "Choose a library photo", 422)
