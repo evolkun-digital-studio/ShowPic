@@ -44,6 +44,19 @@ def database():
 
 
 @pytest.fixture(autouse=True)
+def _mock_garment_vision(monkeypatch):
+    """All integration tests use explicit vision fixtures and never call paid providers."""
+    from app.ai import garment_analysis
+    from app.workers import garment_analysis as worker
+    from tests.vision_fixtures import mock_infer
+    monkeypatch.setattr(settings, "garment_vision_model", "test-vision")
+    monkeypatch.setattr(garment_analysis, "infer", mock_infer)
+    # Do not let a cached observation cross a test's provider override.
+    monkeypatch.setattr(worker, "_infer_cached", lambda images, workspace, details=False:
+                        garment_analysis.infer(images, details=details))
+
+
+@pytest.fixture(autouse=True)
 def _no_real_metadata_cleaner(monkeypatch):
     """Keeping an image enqueues the clean task (inline in tests); never call a real cleaner service from tests.
     tests/test_cleaning.py overrides this per test."""

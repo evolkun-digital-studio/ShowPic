@@ -39,16 +39,13 @@ def publish_due_blogs():
 
 @app.task(name="Apparels.analyse", bind=True, max_retries=MAX_RETRIES)
 def analyse_Apparel(self, Apparel_id: str):
-    """Every way out ends the analysis (ready, rejected, or rejected with analysis_unavailable). It is never
-    left 'analysing', which would keep the upload screen waiting forever."""
+    """Classification failure is FAILED, never a verified garment. Retry is an explicit customer action."""
     gid = uuid.UUID(Apparel_id)
     try:
         pipeline.analyse_Apparel(gid)
     except PermanentProviderError as exc:  # expired API key, bad request: retrying will not help
         pipeline.fail_Apparel_analysis(gid, str(exc))
     except ProviderError as exc:
-        if self.request.retries < MAX_RETRIES:
-            raise self.retry(exc=exc, countdown=2**self.request.retries * 5) from exc
         pipeline.fail_Apparel_analysis(gid, f"provider unavailable: {exc}")
     except Exception as exc:
         log.exception("analysis of %s failed", gid)
@@ -379,6 +376,22 @@ def cleanup_uploads(days: int = 30):
         Apparels = db.scalars(select(Apparel).where(Apparel.created_at < cutoff, Apparel.clean_key.is_not(None))).all()
         pipeline.release_connection(db)  # the deletes are storage calls; the new source_keys commit at the end
         for g in Apparels:
+            if (g.Apparel_json or {}).get("verification"):
+                # Retain the proof and immutable masters. Raw-upload retirement must not rewrite
+                # source_keys or change the verification snapshot pinned to existing shoots.
+                from app.ai.garment_analysis import require_verified
+                try:
+                    proof = require_verified(g)
+                except Exception:
+                    continue  # never bless a changed source as part of housekeeping
+                g.Apparel_json = {**g.Apparel_json, "retired_source_hashes": proof["source_hashes"]}
+                db.commit()  # durable retirement record before removing any raw bytes
+                for key in g.source_keys:
+                    try:
+                        storage.internal.delete_object(Bucket=settings.s3_bucket, Key=key)
+                    except Exception:
+                        log.warning("could not delete %s", key)
+                continue
             raw = [k for k in g.source_keys if not k.endswith("-clean.png")]
             for key in raw:
                 try:

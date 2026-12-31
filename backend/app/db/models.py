@@ -210,7 +210,7 @@ class Apparel(Base):
     confirmed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     status: Mapped[str] = mapped_column(
         String(20), default="uploaded", nullable=False
-    )  # uploaded|analysing|ready|rejected
+    )  # UPLOADED|SCANNING|CLASSIFYING|ANALYSING|QUALITY_CHECK|VERIFIED|REJECTED|NEEDS_REVIEW|FAILED
     input_quality: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
     signature: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIM))
     created_at: Mapped[datetime] = created_at_col()

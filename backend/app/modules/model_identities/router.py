@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from app.ai import style_library
+from app.ai.garment_analysis import require_verified
 from app.core import storage
 from app.core.errors import AppError, not_found
 from app.core.security import CurrentAdmin, CurrentUser, current_user
@@ -94,6 +95,7 @@ async def references(model_id: uuid.UUID, apparel_id: uuid.UUID = Query(...), us
     apparel = await db.get(Apparel, apparel_id)
     if not apparel or apparel.workspace_id != user.workspace_id:
         raise not_found("Apparel")
+    await run_in_threadpool(require_verified, apparel, user.user_id)
     collection, category, meta, count = model.collection, apparel.category, apparel.Apparel_json, len(apparel.source_keys)
     await db.commit()
 

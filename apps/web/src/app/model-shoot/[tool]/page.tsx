@@ -12,6 +12,8 @@ import { OutputCard, busy, useShootEvents } from "@/components/OutputCard";
 import { StudioShell, IconBadge, Img, btnPrimary, cx } from "@/components/studio/StudioShell";
 import { ErrorNote } from "@/components/ui";
 import { ProtectedImage } from "@/components/ProtectedImage";
+import { failedScan, rejectionMessage, scanCheck, SCAN_LABEL, type ScanCheck } from "@/lib/garment-scan";
+import { waitForApparel } from "@/lib/studio-api";
 import { forms, defaults, type Values } from "./Forms";
 import { buildParams } from "./params";
 
@@ -72,27 +74,42 @@ function InputPicker({ spec, input, pick }: { spec: ToolSpec; input: Input; pick
   const [category, choose] = useState("dress");
   const [preview, show] = useState("");
   const [pending, watch] = useState("");
+  const [check, setCheck] = useState<ScanCheck | null>(null);
+  const [scanVersion, setScanVersion] = useState(0);
+  const uploading = useRef(false);
+  const scanAbort = useRef<AbortController | null>(null);
   const garments = useQuery({ queryKey: ["Apparels"], queryFn: api.Apparels, enabled: tab === "My garments" });
   const images = useQuery({ queryKey: ["shoots"], queryFn: api.shoots, enabled: tab === "My images" });
-  const analysis = useQuery({
-    queryKey: ["Apparel", pending],
-    queryFn: () => api.Apparel(pending),
-    enabled: !!pending,
-    refetchInterval: (q) => (["ready", "rejected"].includes(q.state.data?.status ?? "") ? false : 1200),
+  useEffect(() => {
+    if (!pending) return;
+    scanAbort.current?.abort();
+    const controller = new AbortController();
+    scanAbort.current = controller;
+    void waitForApparel(pending, controller.signal, setCheck).then((result) => {
+      if (!controller.signal.aborted) setCheck(result);
+    }).catch(() => { if (!controller.signal.aborted) setCheck(failedScan()); });
+    return () => controller.abort();
+  }, [pending, scanVersion]);
+  const retry = useMutation({
+    mutationFn: () => api.reanalyse(pending),
+    onSuccess: () => { scanAbort.current?.abort(); setCheck(null); setScanVersion((v) => v + 1); },
   });
   const upload = useMutation({
     mutationFn: async (file: File) => {
-      const source_keys = await uploadFiles([file]);
-      if (!garment) {
-        pick({ source_keys });
-        return;
+      try {
+        const source_keys = await uploadFiles([file]);
+        if (!garment) {
+          pick({ source_keys });
+          return;
+        }
+        const g = await api.createApparel({ name: file.name.slice(0, 200), category, source_keys });
+        watch(g.id);
+      } finally {
+        uploading.current = false;
       }
-      const g = await api.createApparel({ name: file.name.slice(0, 200), category, source_keys });
-      watch(g.id);
     },
   });
-  const g = analysis.data;
-  const selected = g?.status === "ready" ? g.id : "";
+  const selected = pending && check?.status === "ready" ? pending : "";
   useEffect(() => {
     if (selected) pick({ garment_id: selected });
   }, [selected, pick]);
@@ -119,9 +136,11 @@ function InputPicker({ spec, input, pick }: { spec: ToolSpec; input: Input; pick
             aria-pressed={t === tab}
             onClick={() => {
               if (t !== tab) {
+                scanAbort.current?.abort();
                 pick({});
                 change(t);
                 watch("");
+                setCheck(null);
                 show("");
                 upload.reset();
               }
@@ -140,8 +159,10 @@ function InputPicker({ spec, input, pick }: { spec: ToolSpec; input: Input; pick
                 value={category}
                 disabled={upload.isPending}
                 onChange={(e) => {
+                  scanAbort.current?.abort();
                   choose(e.target.value);
                   watch("");
+                  setCheck(null);
                   pick({});
                   show("");
                 }}
@@ -157,8 +178,11 @@ function InputPicker({ spec, input, pick }: { spec: ToolSpec; input: Input; pick
           )}
           <label className="dropzone block cursor-pointer rounded-xl p-3 text-center focus-within:outline focus-within:outline-2 focus-within:outline-offset-2">
             {preview ? (
-              /* eslint-disable-next-line @next/next/no-img-element */
-              <img src={preview} className="mx-auto h-10 max-w-full object-contain" alt="Selected input" />
+              <span className="relative block overflow-hidden">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={preview} className={cx("mx-auto max-w-full object-contain", garment ? "h-48" : "h-10")} alt="Selected input" />
+                {garment && pending && (!check || check.status === "pending") && <span aria-hidden className="scan-line absolute inset-x-0 h-12" />}
+              </span>
             ) : (
               "Choose a JPG, PNG or WebP"
             )}
@@ -171,9 +195,12 @@ function InputPicker({ spec, input, pick }: { spec: ToolSpec; input: Input; pick
               disabled={upload.isPending}
               onChange={(e) => {
                 const file = e.target.files?.[0];
-                if (file) {
+                if (file && !uploading.current) {
+                  scanAbort.current?.abort();
+                  uploading.current = true;
                   pick({});
                   watch("");
+                  setCheck(null);
                   show(URL.createObjectURL(file));
                   upload.mutate(file);
                 }
@@ -181,32 +208,27 @@ function InputPicker({ spec, input, pick }: { spec: ToolSpec; input: Input; pick
             />
           </label>
           {upload.isPending && "Uploading…"}
-          {pending && !selected && (
-            <p>{g?.status === "rejected" ? "Rejected: " + g.input_quality.issues?.join(", ") : "Checking garment…"}</p>
-          )}
-          {selected && "Garment selected"}
-          {g?.input_quality.warnings?.join(", ")}
         </>
       ) : (
         <div className="grid max-h-72 grid-cols-3 gap-2 overflow-auto p-1">
           {tab === "My garments" &&
             garments.data &&
             !garments.data.some(
-              (g) => g.status === "ready" && (spec.name !== "dress_tryon" || dresses.includes(g.category)),
+              (g) => scanCheck(g).status === "ready" && (spec.name !== "dress_tryon" || dresses.includes(g.category)),
             ) && <p className="col-span-3">Upload a garment to get started.</p>}
           {tab === "My images" && images.data && !images.data.some((s) => s.outputs.some((o) => o.image_url)) && (
             <p className="col-span-3">Your generated images will appear here.</p>
           )}
           {tab === "My garments"
             ? garments.data
-                ?.filter((g) => g.status === "ready" && (spec.name !== "dress_tryon" || dresses.includes(g.category)))
+                ?.filter((g) => scanCheck(g).status === "ready" && (spec.name !== "dress_tryon" || dresses.includes(g.category)))
                 .map((g) => (
                   <button
                     type="button"
                     className="rounded-xl aria-pressed:ring-2"
                     aria-pressed={input.garment_id === g.id}
                     key={g.id}
-                    onClick={() => pick({ garment_id: g.id })}
+                    onClick={() => { scanAbort.current?.abort(); pick({}); setCheck(null); watch(g.id); setScanVersion((v) => v + 1); }}
                   >
                     {(g.clean_url || g.image_url) && <Img src={(g.clean_url || g.image_url)!} alt={g.name} />}
                     <span className="block truncate">{g.name}</span>
@@ -234,8 +256,13 @@ function InputPicker({ spec, input, pick }: { spec: ToolSpec; input: Input; pick
                 ))}
         </div>
       )}
+      {pending && <p role="status">{check?.status === "rejected" ? rejectionMessage(check)
+        : selected ? "Garment verified" : check?.state ? SCAN_LABEL[check.state] : "Identifying object"}</p>}
+      {check?.state === "FAILED" && <button type="button" disabled={retry.isPending}
+        onClick={() => retry.mutate()} className="text-sm underline">Try again</button>}
+      {check?.warnings.join(", ")}
       {input.source_output_id && <p>Previous result selected</p>}
-      <ErrorNote error={upload.error || analysis.error || images.error || garments.error} />
+      <ErrorNote error={upload.error || retry.error || images.error || garments.error} />
     </div>
   );
 }

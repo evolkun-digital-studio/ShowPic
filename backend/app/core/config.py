@@ -70,6 +70,10 @@ class Settings(BaseSettings):
     max_upload_bytes: int = 20 * 1024 * 1024
 
     openai_api_key: str = ""
+    # Explicit opt-in: no billable scanning calls until an operator selects a vision-capable model.
+    garment_vision_model: str = ""
+    garment_vision_timeout_seconds: int = Field(default=20, ge=2, le=60)
+    garment_min_recognizable_side: int = Field(default=256, ge=128, le=400)
     image_model_final: str = "gpt-image-2.6-sunburst"
     image_model_preview: str = "gpt-image-2.6-flare"
     image_size: str = "1024x1536"

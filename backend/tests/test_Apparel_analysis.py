@@ -31,7 +31,7 @@ async def test_failed_analysis_rejects_instead_of_hanging(client, monkeypatch):
     monkeypatch.setattr(pipeline, "analyse_Apparel", expired_key)
     gid = await _create(client, h)
     g = (await client.get(f"/v1/Apparels/{gid}", headers=h)).json()
-    assert g["status"] == "rejected"
+    assert g["status"] == "FAILED"
     assert g["input_quality"]["issues"] == ["analysis_unavailable"]
 
 
@@ -40,7 +40,7 @@ async def test_unexpected_error_also_rejects(client, monkeypatch):
     monkeypatch.setattr(pipeline, "analyse_Apparel", lambda _id: 1 / 0)
     gid = await _create(client, h)
     g = (await client.get(f"/v1/Apparels/{gid}", headers=h)).json()
-    assert g["status"] == "rejected"
+    assert g["status"] == "FAILED"
     assert g["input_quality"]["issues"] == ["analysis_unavailable"]
 
 
@@ -56,5 +56,5 @@ async def test_sweep_ends_analysis_stuck_after_timeout(client, monkeypatch):
             .values(created_at=datetime.now(UTC) - timedelta(minutes=30))
         )
     tasks.sweep()
-    assert (await client.get(f"/v1/Apparels/{old}", headers=h)).json()["status"] == "rejected"
-    assert (await client.get(f"/v1/Apparels/{fresh}", headers=h)).json()["status"] == "analysing"
+    assert (await client.get(f"/v1/Apparels/{old}", headers=h)).json()["status"] == "FAILED"
+    assert (await client.get(f"/v1/Apparels/{fresh}", headers=h)).json()["status"] == "UPLOADED"

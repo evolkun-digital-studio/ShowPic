@@ -308,10 +308,12 @@ def test_legacy_params_are_unchanged_without_the_flag():
 async def _apparel(client, h, category: str) -> dict:
     key = await upload(client, h, Apparel_photo())
     body = {"name": "Garment", "category": category, "source_keys": [key]}
-    r = await client.post("/v1/Apparels", headers=h, json=body)
+    from tests.vision_fixtures import classified_as
+    with classified_as(category if category != "other" else "shirt"):
+        r = await client.post("/v1/Apparels", headers=h, json=body)
     assert r.status_code == 201, r.text
     g = (await client.get(f"/v1/Apparels/{r.json()['id']}", headers=h)).json()
-    assert g["status"] == "ready", g
+    assert g["status"] == "VERIFIED", g
     return g
 
 
@@ -632,8 +634,8 @@ def test_the_physique_follows_the_setting_the_slot_and_the_person(monkeypatch):
     assert choose({"subject_gender": "man"}, "upper") is None
 
 
-# ---------------------------------------------------------------- garment category is an explicit choice
-# Regression (audit 2026-12-28): the upload defaulted to "top", and jeans sent that way came back as a jacket.
+# ---------------------------------------------------------------- detected category controls generation
+# Upload hints remain valid API metadata, but visual classification is authoritative.
 
 
 @pytest.mark.asyncio(loop_scope="session")
@@ -656,17 +658,16 @@ WEB_CATEGORIES = {"top": "upper", "trousers": "lower", "jacket": "outer", "dress
 
 @pytest.mark.parametrize("category, slot", WEB_CATEGORIES.items())
 @pytest.mark.asyncio(loop_scope="session")
-async def test_each_chosen_category_is_stored_and_reaches_the_prompt_unchanged(client, category, slot):
+async def test_detected_category_reaches_the_prompt_independent_of_upload_hint(client, category, slot):
     h = await signup(client, f"cat-{category}-{uuid.uuid4().hex[:6]}@example.com")
     g = await _apparel(client, h, category)
-    assert g["category"] == category
+    detected = category if category != "other" else "shirt"
+    assert g["category"] == detected
     stored = (await client.get(f"/v1/Apparels/{g['id']}", headers=h)).json()["category"]
-    assert stored == category  # no normalising, no fallback
+    assert stored == detected
     entry = style_library.get_entry(FULL_FRONT)  # head to toe: every slot fits
-    if slot is None:  # "Set" in the web app: no single garment to place, refused before any provider call
-        with pytest.raises(locked_engine.LockedRefused, match="category_unsupported"):
-            locked_engine.plan(entry, stored, {}, b"garment")
-        return
+    if slot is None:  # The provider fixture saw a shirt despite the customer's generic "other" hint.
+        slot = "upper"
     lp = locked_engine.plan(entry, stored, {}, b"garment")
     assert lp.slot == slot and lp.meta["slot"] == slot
     assert locked_prompt.SLOT_TEXT[slot] in lp.prompt

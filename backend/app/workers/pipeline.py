@@ -11,12 +11,13 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from functools import lru_cache
 
-from sqlalchemy import column, func, select, text, update
+from sqlalchemy import DateTime, cast, column, func, select, text, update
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Session
 
 from app import identity, locked
 from app.ai import fingerprint, imaging, prompts, protection, qa, style_library
+from app.ai.garment_analysis import ACTIVE, require_verified
 from app.ai.providers.base import GenerationRequest, PermanentProviderError, ProviderError
 from app.ai.router import route
 from app.contracts.quality import REPORT_KEY, gate_for_output
@@ -181,46 +182,8 @@ def back_view_fields(source_key: str) -> dict:
 
 
 def analyse_Apparel(Apparel_id: uuid.UUID) -> None:
-    with sync_session() as db:
-        g = db.get(Apparel, Apparel_id)
-        if not g or g.status not in ("analysing", "uploaded"):
-            return
-        release_connection(db)  # download, processing, moderation and uploads below; the results commit at the end
-        raw = storage.get_bytes(g.source_keys[0])
-        try:
-            clean_png, img = imaging.reencode(raw)
-        except Exception:  # not a decodable image
-            g.status, g.input_quality = "rejected", {"ok": False, "issues": ["unreadable_image"]}
-            return
-        quality = imaging.input_quality(img)
-
-        if not settings.use_mock_ai:
-            from app.ai.providers.openai_provider import moderate_image
-
-            mod = moderate_image(clean_png)
-            if mod["flagged"]:
-                g.status = "rejected"
-                g.input_quality = {**quality, "ok": False, "issues": ["moderation"], "moderation": mod}
-                return
-
-        clean_key = g.source_keys[0].rsplit(".", 1)[0] + "-clean.png"
-        storage.put_bytes(clean_key, clean_png)
-        g.clean_key = clean_key
-        g.input_quality = quality
-        g.Apparel_json = {
-            "category": g.category,
-            "colours": imaging.dominant_colours(img, k=3),
-            "analysed_at": datetime.now(UTC).isoformat(),
-        }
-        if len(g.source_keys) > 1:
-            try:
-                g.Apparel_json = {**g.Apparel_json, **back_view_fields(g.source_keys[1])}
-            except BackPhotoRejected as exc:
-                g.status, g.input_quality = "rejected", {"ok": False, "issues": [str(exc)]}
-                return
-        g.signature = imaging.signature(img)
-        # Only hard issues reject; warnings are stored in input_quality and shown to the user
-        g.status = "rejected" if quality["issues"] else "ready"
+    from app.workers.garment_analysis import analyse
+    analyse(Apparel_id)
 
 
 ANALYSIS_UNAVAILABLE = "analysis_unavailable"  # the check itself failed (provider down, expired key): not the photo
@@ -228,15 +191,14 @@ ANALYSIS_TIMEOUT = timedelta(minutes=10)
 
 
 def fail_Apparel_analysis(Apparel_id: uuid.UUID, reason: str) -> bool:
-    """End an analysis that cannot finish, so the upload never stays 'analysing' (the web app waits on it).
-    Rejected with issue analysis_unavailable: the user can upload again, or re-analyse the same photo."""
+    """Fail closed if a task could not start or a scan timed out. Never publish provider errors to customers."""
     with sync_session() as db:
         res = db.execute(
             update(Apparel)
-            .where(Apparel.id == Apparel_id, Apparel.status.in_(("uploaded", "analysing")))
+            .where(Apparel.id == Apparel_id, Apparel.status.in_(ACTIVE))
             .values(
-                status="rejected",
-                input_quality={"ok": False, "issues": [ANALYSIS_UNAVAILABLE], "error": reason[:300]},
+                status="FAILED",
+                input_quality={"ok": False, "issues": [ANALYSIS_UNAVAILABLE]},
             )
             .execution_options(synchronize_session=False)
         )
@@ -251,7 +213,9 @@ def stuck_Apparels() -> list[uuid.UUID]:
     with sync_session() as db:
         return list(
             db.scalars(
-                select(Apparel.id).where(Apparel.status.in_(("uploaded", "analysing")), Apparel.created_at < cutoff)
+                select(Apparel.id).where(Apparel.status.in_(ACTIVE), func.coalesce(
+                    cast(Apparel.Apparel_json["stage_changed_at"].astext, DateTime(timezone=True)),
+                    Apparel.created_at) < cutoff)
             ).all()
         )
 
@@ -464,6 +428,14 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
     identity_plan = None  # Shoot Option 2 (app.identity): the selected model placed in the chosen photograph
     with sync_session() as db:
         shoot = db.get(Shoot, shoot_id)
+        if shoot.Apparel_id:
+            garment = db.get(Apparel, shoot.Apparel_id)
+            try:
+                proof = require_verified(garment)
+                if shoot.preset_snapshot.get("garment_verification") != proof:
+                    raise ValueError("Garment verification changed; create a new shoot")
+            except Exception as exc:
+                raise PermanentProviderError("garment_not_verified: scan the source image again") from exc
         from app.ai.tools import registry
 
         engine = registry[shoot.tool]() if shoot.tool != "photoshoot" else None

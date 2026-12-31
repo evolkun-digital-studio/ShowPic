@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from app.ai import export, imaging, prompts, style_library
+from app.ai.garment_analysis import require_verified
 from app.ai.tools import ReferenceOut, ShootIn, registry
 from app.ai.tools.base import REFERENCE_MODE_REMOVED
 from app.contracts.quality import AcceptanceDecision, QAVerdict, gate_for_output
@@ -358,6 +359,7 @@ async def reference_compatibility(
     apparel = await db.get(Apparel, apparel_id)
     if not apparel or apparel.workspace_id != user.workspace_id:
         raise not_found("Apparel")
+    await run_in_threadpool(require_verified, apparel, user.user_id)
     out = []
     for entry in style_library.load_library():
         d = preflight.decide(apparel.category, apparel.Apparel_json, entry, len(apparel.source_keys))
@@ -387,8 +389,7 @@ async def create_shoot(
     apparel = await db.get(Apparel, body.Apparel_id)
     if not apparel or apparel.workspace_id != user.workspace_id:
         raise not_found("Apparel")
-    if apparel.status != "ready":
-        raise AppError("Apparel_not_ready", "Apparel is not ready (still analysing or rejected)", 409)
+    proof = await run_in_threadpool(require_verified, apparel, user.user_id)
     if body.reference_locked:  # refused pairs: no shoot, no credit hold, no provider call
         if body.style_id not in {e["id"] for e in style_library.load_library()}:
             raise AppError("incompatible_reference", "This library photo is not available", 422,
@@ -437,6 +438,7 @@ async def create_shoot(
         params=body.stored_params(exclude={"Apparel_id", "num_images"}),
         brand_model_id=body.brand_model_id,
         preset_snapshot={
+            "garment_verification": proof,
             "slug": preset.slug,
             "name": preset.name,
             "kind": preset.kind,
@@ -747,6 +749,11 @@ async def redo_output(
 ):
     """Regenerate one image. Free up to MAX_FREE_REDOS_PER_OUTPUT; the reason is stored as a labelled failure."""
     shoot, out = await _get_output_locked(db, user, shoot_id, output_id)
+    if shoot.Apparel_id:
+        garment = await db.get(Apparel, shoot.Apparel_id)
+        proof = await run_in_threadpool(require_verified, garment, user.user_id)
+        if shoot.preset_snapshot.get("garment_verification") != proof:
+            raise AppError("garment_changed", "Verify this garment and create a new shoot", 409)
     if shoot.finalized_at is not None:
         raise AppError("shoot_finalised", "This shoot is finalised", 409)
     if out.kept_at is not None:
@@ -933,8 +940,9 @@ async def start_job(
         source_output_id = str(out.id)
         garment_id = garment_id or (await get_shoot(db, user, out.shoot_id)).Apparel_id
     garment = await db.get(Apparel, garment_id) if garment_id else None
-    if garment_id and (not garment or garment.workspace_id != ws or garment.status != "ready"):
-        raise not_found("Ready garment")
+    if garment_id and (not garment or garment.workspace_id != ws):
+        raise not_found("Garment")
+    proof = await run_in_threadpool(require_verified, garment, user.user_id) if garment else None
     if garment and not source and (engine.needs_garment or engine.accepts_garment):
         source = [garment.clean_key]
     brand = getattr(p, "brand_model_id", None)
@@ -954,6 +962,7 @@ async def start_job(
         warnings=[],
         local=engine.local,
         source_output_id=source_output_id,
+        garment_verification=proof,
     )
     shoot = Shoot(
         tool=tool,
@@ -978,8 +987,8 @@ async def start_job(
             clean_upload, source[0], ws, tool != "remove_background"
         )
     if garment and (getattr(p, "pose", None) == "back_view" or getattr(p, "angle", None) == "back"):
-        if len(garment.source_keys) > 1:
-            back, _ = await run_in_threadpool(clean_upload, garment.source_keys[1], ws, True)
+        if (garment.Apparel_json or {}).get("back_source_key"):
+            back = garment.Apparel_json["back_source_key"]
             source.append(back)
             snapshot["back"] = True
     return await save_job(db, user, shoot)

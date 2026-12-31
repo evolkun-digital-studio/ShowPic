@@ -19,6 +19,7 @@ import { selectableStyles } from "@/lib/locked-shoot";
 import { modeFromSearch, type StudioMode } from "@/lib/studio-mode";
 import { loginHref, useSession } from "@/lib/use-session";
 import type { ApparelCategory, ApparelCheck, UploadedApparel } from "@/lib/types";
+import { extractedDetails, rejectionMessage, SCAN_LABEL } from "@/lib/garment-scan";
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 // Upload -> the garment is checked and analysed (Details) -> choose a compatible library photo -> generate, check
@@ -29,7 +30,7 @@ const RESULT_STEP: Step = 3;
 
 /** Plain-language text for the garment input checks (issues reject the photo, warnings only lower accuracy). */
 const ISSUE_TEXT: Record<string, string> = {
-  too_small: "Image is too small (under 400 px). Upload a larger photo.",
+  too_small: "Image is too small to preserve product details. Upload a larger photo.",
   very_blurry: "Image is too blurry to read details.",
   low_resolution: "Image is smaller than 768 px; fine details like logos may be less accurate.",
   blurry: "Image looks blurry. Retake with the Apparel in focus.",
@@ -38,6 +39,10 @@ const ISSUE_TEXT: Record<string, string> = {
   clipped_exposure: "Large areas are pure black or white; details may be lost.",
   moderation: "This image was blocked by content moderation.",
   unreadable_image: "This file could not be read as an image.",
+  background_interference: "The background may make fine details harder to preserve.",
+  cropped: "Part of the product is cropped. A full view gives better results.",
+  occluded: "Part of the product is covered.",
+  compression_artifacts: "Image compression may hide fine details.",
   analysis_unavailable: "The garment check is unavailable right now (not a problem with your photo). Try again in a few minutes.",
 };
 const issueText = (code: string) => ISSUE_TEXT[code] ?? code.replaceAll("_", " ");
@@ -211,6 +216,9 @@ export function ShootFlow() {
   const [check, setCheck] = useState<ApparelCheck | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const uploadRun = useRef(0);
+  const scanAbort = useRef<AbortController | null>(null);
+  const uploading = useRef(false);
+  useEffect(() => () => { uploadRun.current++; scanAbort.current?.abort(); }, []);
 
   // 2 · details (optional: confirmed colours, pattern, material, must-keep items and notes)
   const [details, setDetails] = useState<Details>(EMPTY_DETAILS);
@@ -287,11 +295,16 @@ export function ShootFlow() {
   }
 
   async function handleFile(file: File, selectedBackFile: File | null) {
+    if (uploading.current) return;
     setUploadError(null);
     if (!category) return setUploadError(CATEGORY_REQUIRED);
     if (!ACCEPTED_TYPES.includes(file.type)) return setUploadError("Use a JPG, PNG or WebP photo.");
     if (file.size > MAX_UPLOAD_MB * 1024 * 1024) return setUploadError(`Photos must be under ${MAX_UPLOAD_MB} MB.`);
     const run = ++uploadRun.current;
+    uploading.current = true;
+    scanAbort.current?.abort();
+    const controller = new AbortController();
+    scanAbort.current = controller;
     setPreview(URL.createObjectURL(file));
     setApparel(null);
     setCheck(null);
@@ -303,27 +316,45 @@ export function ShootFlow() {
       const a = await uploadApparel(file, category, mode, selectedBackFile); // live without a session: StudioAuthError
       if (run !== uploadRun.current) return;
       setApparel(a);
-      const c = await waitForApparel(a.id);
-      if (run === uploadRun.current) setCheck(c);
+      const c = await waitForApparel(a.id, controller.signal, (progress) => {
+        if (run === uploadRun.current) setCheck(progress);
+      });
+      if (run === uploadRun.current) {
+        setCheck(c);
+        if (c.status === "ready") setDetails(extractedDetails(c.analysis));
+      }
     } catch (e) {
       if (run !== uploadRun.current) return;
       setUploadError(e instanceof Error ? e.message : "Upload failed. Try again.");
       setStep(0);
+    } finally {
+      if (run === uploadRun.current) uploading.current = false;
     }
   }
 
   /** "Check again": re-run the checks on the same upload (e.g. the check service was down), no new upload. */
   async function recheck() {
-    if (!apparel) return;
+    if (!apparel || uploading.current) return;
     const run = ++uploadRun.current;
+    uploading.current = true;
+    scanAbort.current?.abort();
+    const controller = new AbortController();
+    scanAbort.current = controller;
     setCheck(null);
     try {
-      const c = await recheckApparel(apparel.id);
-      if (run === uploadRun.current) setCheck(c);
+      const c = await recheckApparel(apparel.id, controller.signal, (progress) => {
+        if (run === uploadRun.current) setCheck(progress);
+      });
+      if (run === uploadRun.current) {
+        setCheck(c);
+        if (c.status === "ready") setDetails(extractedDetails(c.analysis));
+      }
     } catch (e) {
       if (run !== uploadRun.current) return;
       setUploadError(e instanceof Error ? e.message : "Could not check the photo again. Try again.");
       setStep(0);
+    } finally {
+      if (run === uploadRun.current) uploading.current = false;
     }
   }
 
@@ -370,6 +401,8 @@ export function ShootFlow() {
 
   function restart() {
     uploadRun.current++;
+    scanAbort.current?.abort();
+    uploading.current = false;
     setPhotos({ front: null, back: null }); setUploadError(null);
     setStep(0); setPreview(null); setApparel(null); setCheck(null); setShootId(null); setStartError(null);
     setDetails(EMPTY_DETAILS); setConfirmed(false); setDetailsError(null);
@@ -424,6 +457,7 @@ export function ShootFlow() {
             <CheckSkeleton preview={preview} check={check} onUploadAnother={restart} onRecheck={recheck} />
           ) : (
             <DetailsStep
+              detected={check.analysis?.object_detected}
               preview={preview}
               warnings={check.warnings}
               details={details}
@@ -861,13 +895,13 @@ function GarmentCard({ preview, warnings, showOk }: { preview: string | null; wa
 export function CheckSkeleton({ preview, check, onUploadAnother, onRecheck }: {
   preview: string | null; check: ApparelCheck | null; onUploadAnother: () => void; onRecheck: () => void;
 }) {
-  if (check?.status === "rejected" && check.issues.includes("analysis_unavailable")) {
+  if (check?.status === "rejected" && (check.state === "FAILED" || check.issues.includes("analysis_unavailable"))) {
     // the check itself failed (AI service down or misconfigured), not the photo: check the same upload again
     return (
       <>
-        <Heading title="We couldn't check your photo" text="Our garment check is unavailable right now. Your photo is fine; please try again in a few minutes." />
+        <Heading title="We couldn't complete the scan" text="Please try again." />
         <Problem
-          text={issueText("analysis_unavailable")}
+          text={rejectionMessage(check)}
           action={
             <>
               <button type="button" onClick={onUploadAnother} className={ghostBtn}>Upload another photo</button>
@@ -881,13 +915,12 @@ export function CheckSkeleton({ preview, check, onUploadAnother, onRecheck }: {
   if (check?.status === "rejected") {
     return (
       <>
-        <Heading title="Let's try another photo" text="We couldn't read this garment clearly enough to put it on a model." />
+        <Heading title="Let's try another photo" text={rejectionMessage(check)} />
         <Problem
-          text={check.issues.length ? check.issues.map(issueText).join(" ") : "The photo didn't pass our checks."}
+          text={check.analysis?.rejection_reason === "IMAGE_QUALITY" ? check.issues.map(issueText).join(" ") : ""}
           action={
             <>
-              <button type="button" onClick={onRecheck} className={ghostBtn}>Check again</button>
-              <button type="button" onClick={onUploadAnother} className={solidBtn}>Upload another photo</button>
+              <button type="button" onClick={onUploadAnother} className={solidBtn}>Upload another image</button>
             </>
           }
         />
@@ -905,16 +938,14 @@ export function CheckSkeleton({ preview, check, onUploadAnother, onRecheck }: {
           {preview && <Image src={preview} alt="Your garment" fill sizes="260px" className="object-contain p-4 opacity-80" />}
           <span aria-hidden className="scan-line absolute inset-x-0 h-16" />
           <span className="absolute bottom-3 left-3 flex items-center gap-2 rounded-full bg-white px-3 py-1.5 text-[12px] font-semibold">
-            <Loader2 size={13} className="animate-spin" aria-hidden /> Reading your garment…
+            <Loader2 size={13} className="animate-spin" aria-hidden /> {check?.state ? SCAN_LABEL[check.state] ?? "Identifying object" : "Uploading image"}
           </span>
         </div>
         <div className="max-w-[560px]">
-          {Array.from({ length: 4 }, (_, i) => (
-            <div key={i} className="mb-6">
-              <div className="sk mb-2 h-4 w-28 rounded-md" />
-              <div className="sk h-12 w-full rounded-2xl" />
-            </div>
-          ))}
+          <p role="status" className="text-[15px] text-[#4A4A4A]">
+            {check?.state ? SCAN_LABEL[check.state] ?? "Identifying object" : "Uploading image"}
+          </p>
+          <p className="mt-3 text-sm text-[#8A8A86]">Your photo will be checked before you continue.</p>
         </div>
       </div>
     </div>
@@ -926,9 +957,10 @@ const fieldCls =
 const labelCls = "mb-1.5 block text-[13px] font-semibold text-[#3A3A3A]";
 
 /** Optional: the brand confirms what the photos must get right. Saved with "Confirm details" in the bottom bar. */
-export function DetailsStep({ preview, warnings, details, setDetails, confirmed, error }: {
+export function DetailsStep({ preview, warnings, details, setDetails, confirmed, error, detected }: {
   preview: string | null; warnings: string[]; details: Details; setDetails: (d: Details) => void;
   confirmed: boolean; error: string | null;
+  detected?: string;
 }) {
   const [draft, setDraft] = useState("");
   const set = <K extends keyof Details>(key: K, value: Details[K]) => setDetails({ ...details, [key]: value });
@@ -944,6 +976,7 @@ export function DetailsStep({ preview, warnings, details, setDetails, confirmed,
       <div className="grid gap-10 lg:grid-cols-[260px_minmax(0,1fr)] lg:gap-14">
         <GarmentCard preview={preview} warnings={warnings} showOk />
         <div className="max-w-[560px]">
+          {detected && <p className="mb-4 text-[15px] font-semibold">Garment: {detected}</p>}
           <p className="mb-6 flex items-center gap-2 rounded-2xl bg-[#F3F3F1] px-4 py-3 text-[13.5px] text-[#3A3A3A]">
             {confirmed && <Check size={15} strokeWidth={3} className="shrink-0 text-[var(--accent)]" aria-hidden />}
             {confirmed ? "Details confirmed. You can still change them." : "Confirming details gives more accurate results. You can skip this step."}

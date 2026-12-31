@@ -18,6 +18,7 @@ import {
 import { filterReferences, offeredFilters, usable, type ModelCollection, type ReferenceFilter } from "@/lib/model-shoot";
 import { useSession } from "@/lib/use-session";
 import type { ApparelCategory, ApparelCheck } from "@/lib/types";
+import { extractedDetails } from "@/lib/garment-scan";
 import {
   BottomBar, CheckSkeleton, DetailsStep, EMPTY_DETAILS, Heading, Problem, ResultStep, Section, Segmented, SessionGate,
   ShootModeSwitch, Tile, TopBar, UploadStep, cx, ghostBtn, solidBtn, useObjectUrl, type Details,
@@ -49,6 +50,9 @@ export function ModelShootFlow() {
   const [saving, setSaving] = useState(false);
   const [garmentError, setGarmentError] = useState<string | null>(null);
   const run = useRef(0);
+  const scanAbort = useRef<AbortController | null>(null);
+  const busy = useRef(false);
+  useEffect(() => () => { run.current++; scanAbort.current?.abort(); }, []);
   const preview = savedPreview ?? frontUrl;
 
   const [collection, setCollection] = useState<ModelCollection>("female");
@@ -117,40 +121,47 @@ export function ModelShootFlow() {
   }
 
   /** Shows the garment screen and waits until `work` has a checked garment. A newer choice wins. */
-  async function read(work: () => Promise<{ garment: Garment; check: ApparelCheck }>) {
+  async function read(work: (signal: AbortSignal, progress: (c: ApparelCheck) => void) => Promise<{ garment: Garment; check: ApparelCheck; saved?: Apparel }>) {
+    if (busy.current) return;
+    busy.current = true;
     const mine = ++run.current;
+    scanAbort.current?.abort();
+    const controller = new AbortController();
+    scanAbort.current = controller;
     setGarmentError(null); setGarment(null); setCheck(null); setDetails(EMPTY_DETAILS); setConfirmed(false); setReading(true);
     try {
-      const got = await work();
+      const got = await work(controller.signal, (progress) => { if (mine === run.current) setCheck(progress); });
       if (mine !== run.current) return;
       setGarment(got.garment);
       setCheck(got.check);
+      if (got.check.status === "ready") {
+        const c = got.saved?.Apparel_json.confirmed;
+        setDetails(c ? { colours: (c.colour_names ?? []).join(", "), material: c.material ?? "",
+          pattern: c.pattern ?? "", mustKeep: c.must_keep ?? [], notes: c.notes ?? "" } : extractedDetails(got.check.analysis));
+        setConfirmed(!!c);
+      }
     } catch (e) {
       if (mine !== run.current) return;
       setGarmentError(e instanceof Error ? e.message : "Upload failed. Try again.");
       setReading(false);
+    } finally {
+      if (mine === run.current) busy.current = false;
     }
   }
   const uploadNew = () => {
     setSavedPreview(null);
-    void read(async () => {
+    void read(async (signal, progress) => {
       const a = await uploadApparel(photos.front!, category, "live", photos.back);
-      return { garment: { id: a.id, name: a.name }, check: await waitForApparel(a.id) };
+      return { garment: { id: a.id, name: a.name }, check: await waitForApparel(a.id, signal, progress) };
     });
   };
   const useSaved = (a: Apparel) => {
     setSavedPreview(a.image_url);
-    void read(async () => ({ garment: { id: a.id, name: a.name }, check: await waitForApparel(a.id) })).then(() => {
-      const c = a.Apparel_json?.confirmed;
-      if (!c) return;
-      setDetails({
-        colours: (c.colour_names ?? []).join(", "), material: c.material ?? "", pattern: c.pattern ?? "",
-        mustKeep: c.must_keep ?? [], notes: c.notes ?? "",
-      });
-      setConfirmed(true);
-    });
+    void read(async (signal, progress) => ({ garment: { id: a.id, name: a.name },
+      check: await waitForApparel(a.id, signal, progress), saved: a }));
   };
-  const anotherGarment = () => { run.current++; setReading(false); setGarment(null); setCheck(null); setSavedPreview(null); };
+  const anotherGarment = () => { run.current++; scanAbort.current?.abort(); busy.current = false;
+    setReading(false); setGarment(null); setCheck(null); setSavedPreview(null); };
 
   async function saveDetails() {
     if (!garment) return;
@@ -204,14 +215,14 @@ export function ModelShootFlow() {
             <UploadStep category={category} setCategory={setCategory} photos={photos} frontUrl={frontUrl} backUrl={backUrl}
               onPlace={place} onRemove={(side) => setPhotos(removeUploadPhoto(photos, side))}
               onSwap={() => setPhotos(swapUploadPhotos(photos))} onContinue={uploadNew} error={garmentError} />
-            <SavedGarments items={(saved.data ?? []).filter((a) => a.status === "ready")} onPick={useSaved} />
+            <SavedGarments items={(saved.data ?? []).filter((a) => a.status === "VERIFIED" && a.Apparel_json.analysis?.can_proceed)} onPick={useSaved} />
           </div>
         )}
         {step === 0 && reading && (ready ? (
-          <DetailsStep preview={preview} warnings={check.warnings} details={details} setDetails={setDetails} confirmed={confirmed} error={garmentError} />
+          <DetailsStep detected={check.analysis?.object_detected} preview={preview} warnings={check.warnings} details={details} setDetails={setDetails} confirmed={confirmed} error={garmentError} />
         ) : (
           <CheckSkeleton preview={preview} check={check} onUploadAnother={anotherGarment}
-            onRecheck={() => { if (garment) void read(async () => ({ garment, check: await recheckApparel(garment.id) })); }} />
+            onRecheck={() => { if (garment) void read(async (signal, progress) => ({ garment, check: await recheckApparel(garment.id, signal, progress) })); }} />
         ))}
 
         {step === 1 && (

@@ -17,9 +17,11 @@ async def check_tool(client, name, params):
     tool = registry[name]
     key = await upload(client, h, Apparel_photo(size=(600, 800)))
     if tool.needs_garment:
-        garment = await client.post(
-            "/v1/Apparels", headers=h, json={"name": "Dress", "category": "dress", "source_keys": [key]}
-        )
+        from tests.vision_fixtures import classified_as
+        with classified_as("dress"):
+            garment = await client.post(
+                "/v1/Apparels", headers=h, json={"name": "Dress", "category": "dress", "source_keys": [key]}
+            )
         body = {"garment_id": garment.json()["id"]}
     else:
         body = {"source_keys": [key]}

@@ -16,7 +16,7 @@ async def ready_Apparel(client, headers) -> dict:
     )
     assert r.status_code == 201, r.text
     g = (await client.get(f"/v1/Apparels/{r.json()['id']}", headers=headers)).json()
-    assert g["status"] == "ready", g
+    assert g["status"] == "VERIFIED", g
     return g
 
 
@@ -106,17 +106,17 @@ async def test_workspace_isolation(client):
 
 async def test_blurry_upload_rejected(client):
     h = await signup(client, f"blur-{uuid.uuid4().hex[:6]}@example.com")
-    key = await upload(client, h, Apparel_photo(size=(300, 400)))  # under the hard minimum (400 px)
+    key = await upload(client, h, Apparel_photo(size=(120, 160)))  # below the recognizable-product minimum
     r = await client.post("/v1/Apparels", headers=h, json={"name": "tiny", "category": "top", "source_keys": [key]})
     g = (await client.get(f"/v1/Apparels/{r.json()['id']}", headers=h)).json()
-    assert g["status"] == "rejected" and "too_small" in g["input_quality"]["issues"]
+    assert g["status"] == "REJECTED" and "too_small" in g["input_quality"]["issues"]
     assert not g["input_quality"]["ok"]
 
     # Still rejected on re-check; only rejected Apparels may be re-analysed
     r = await client.post(f"/v1/Apparels/{g['id']}/reanalyse", headers=h)
     assert r.status_code == 200, r.text
     g = (await client.get(f"/v1/Apparels/{g['id']}", headers=h)).json()
-    assert g["status"] == "rejected"
+    assert g["status"] == "REJECTED"
 
 
 async def test_borderline_upload_accepted_with_warning(client):
@@ -125,7 +125,7 @@ async def test_borderline_upload_accepted_with_warning(client):
     body = {"name": "phone shot", "category": "top", "source_keys": [key]}
     r = await client.post("/v1/Apparels", headers=h, json=body)
     g = (await client.get(f"/v1/Apparels/{r.json()['id']}", headers=h)).json()
-    assert g["status"] == "ready", g
+    assert g["status"] == "VERIFIED", g
     assert g["input_quality"]["ok"] and not g["input_quality"]["issues"]
     assert "low_resolution" in g["input_quality"]["warnings"]
 
