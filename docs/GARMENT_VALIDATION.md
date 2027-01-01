@@ -1,5 +1,17 @@
 # Garment validation implementation and audit
 
+## Live configuration verification — 2027-01-01
+
+After explicit customer approval for billable scanning, configured the private local `.env` with
+`GARMENT_VISION_MODEL=gpt-4.1-mini-2025-04-14` and recreated the local API and worker. Both services
+reported the pinned model and an existing API key. A real image-input scan of the customer's failed
+upload identified a denim jacket and returned `ACCEPTED`; deterministic quality checks reported no
+hard issues and a `low_resolution` warning. Classification plus secondary detail verification and
+quality checking took 12.52 seconds for this single sample. Results were cached for the normal retry.
+The customer's saved garment status was not modified by this diagnostic, and no generation credits
+were deducted. This is a live smoke test, not an accuracy benchmark or a p50/p95 measurement. The
+earlier implementation-stage statements below about no paid calls describe that earlier stage.
+
 ## Root cause
 
 The original `workers.pipeline.analyse_Apparel` decoded the upload, optionally ran safety moderation,
