@@ -65,6 +65,14 @@ def is_raw_output(key: str | None) -> bool:
     return len(parts) > 3 and parts[0] == "ws" and parts[2] == "outputs"
 
 
+MODEL_IDENTITY_PREFIX = "model-identities/"
+
+
+def is_model_identity(key: str | None) -> bool:
+    """Photos of model identities: served only by their own endpoints, which check who is asking."""
+    return (key or "").startswith(MODEL_IDENTITY_PREFIX)
+
+
 def _proxy_url(token: str) -> str:
     return f"{settings.public_api_base.rstrip('/')}/v1/files/{token}"
 
@@ -82,8 +90,8 @@ def presign_put(key: str, content_type: str) -> str:
 def presign_get(key: str | None) -> str | None:
     if not key:
         return None
-    if is_raw_output(key):  # fail closed: a code path that forgot the preview gets no image, never the raw file
-        log.error("refused to sign a raw output for the browser: %s", key)
+    if is_raw_output(key) or is_model_identity(key):  # fail closed: a code path that forgot the preview gets no image
+        log.error("refused to sign a private file for the browser: %s", key)
         return None
     if settings.files_mode == "proxy":
         return _proxy_url(make_file_token(key, "get", settings.presign_expiry_seconds))

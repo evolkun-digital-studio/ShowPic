@@ -43,6 +43,13 @@ frontend and backend share one origin. Ports 8000/9000/9001/5433/6380 are publis
 Sign up, upload a Apparel photo, confirm its details, start a shoot, then keep or redo images.
 New accounts get 20 credits; the Credits page has an "Add 50 test credits" button in development.
 
+Garment scanning requires `GARMENT_VISION_MODEL` and `OPENAI_API_KEY` in both API and worker environments.
+The model must support image input and structured Responses output; choose an account-available pinned version
+and authorize its cost before enabling it. Empty configuration fails closed with a retry option. Image-generation
+mock mode does not bypass garment verification. No vision-provider calls were made as part of this implementation.
+See [garment validation audit and validation report](docs/GARMENT_VALIDATION.md) for the decision policy,
+security bindings, benchmark instructions and remaining calibration/training work.
+
 ### Admin CMS: homepage images and blog
 
 Apply migrations through the latest version (currently `0020`) and start the updated services:
@@ -116,8 +123,10 @@ Docker services: `db` (pgvector/pg16), `redis`, `minio` (S3-compatible storage, 
 ## How a shoot works
 
 1. **Upload**: the browser gets pre-signed URLs and uploads straight to storage. The API then checks owner, size and type.
-2. **Analyse** (worker): re-encodes the image, checks resolution/blur/exposure, reads dominant colours,
-   stores a 64-dim colour signature in pgvector. Blurry or tiny photos are rejected with a reason.
+2. **Analyse** (worker): identifies the product from image pixels, rejects non-fashion and unsupported objects,
+   independently verifies supported garments and extracts visible details. Resolution/blur/exposure run in parallel.
+   Only `VERIFIED` products receive a proof binding content, asset, owner, model and policy versions. Full-resolution
+   masters are retained for generation. Garment SSE and polling expose actual stages; failed scans never become ready.
 3. **Confirm**: the brand corrects colour names, pattern and "must keep exactly" details. These go into every prompt.
 4. **Create shoot** (`Idempotency-Key` header required): shoot, output rows and the credit hold are written in one transaction.
 5. **Generate** (worker): atomic claim (`UPDATE ... WHERE status='queued'`), then one image at a time with a

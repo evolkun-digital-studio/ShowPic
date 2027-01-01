@@ -8,6 +8,8 @@ A second unit, `--unit attempt`, has one record per **stored image of an output 
 replaced (table `output_attempts`, view `v_generation_attempt_v1`, migration 0010). It is built on the record view,
 so it inherits every filter, privacy gate and scrub below; see section 2b.
 
+A third unit, `--unit correction`, has one record per **corrected regeneration**; see section 2c.
+
 ## 1. Purpose & intended use
 
 The dataset describes what was asked for (garment, model, preset, look, prompt), what was generated (provider, model,
@@ -117,6 +119,19 @@ Attempt records have the output record's columns from `output_id` to `prompt_tex
 
 There is no `signature`, `generation_meta`, `redo_count` or `redo_reasons` column, so `--dedup semantic` is not
 available for attempts.
+
+## 2c. Correction records (`--unit correction`)
+
+One record per regeneration that was made from customer feedback (table `correction_outcomes`, view
+`v_correction_pair_v1`, migration 0025). It joins the attempt before, the feedback, the attempt after, the measured
+checks and the customer's answer. Use `--dedup off` or `--dedup exact`.
+
+- **Consent:** only workspaces with the general consent and a separate training consent given after it. Deleted
+  feedback is not in the view.
+- **`preferred`:** `after` when the customer answered yes or partially, otherwise empty. "No" does not prove that the
+  version before was better. **`verified_improvement`** needs a yes and no check that got worse.
+- **`feedback_text`:** the customer's words with email addresses, links and phone numbers masked. Names are not masked,
+  so read the text before giving the set to anyone else.
 
 ## 3. Label definition
 
@@ -280,6 +295,7 @@ directory; there is no overwrite flag.
 |---|---|---|
 | 0.1.0 | 2026-12-22 | Pilot (one workspace): pipeline validation only, not for training. Views up to migration 0012. |
 | 1.0.0 | planned | First release: views `v_generation_record_v1` (migration 0009) and `v_generation_attempt_v1` (migration 0010, `--unit attempt`), exact/phash/semantic dedup, lineage-grouped 70/15/15 splits, opt-in generated-input tool runs. |
+| next | planned | Adds `--unit correction` (view `v_correction_pair_v1`, migration 0025). The other units are unchanged. |
 
 ## 9. Reproducing an export
 

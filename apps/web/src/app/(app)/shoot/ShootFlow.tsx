@@ -11,6 +11,7 @@ import { GarmentUpload } from "@/components/workspace/GarmentUpload";
 import { EmptyState, LoadingCards, ReferenceImage, useGarments, useLibrary, WorkspaceError, WorkspaceHeading, WorkspaceSection } from "@/components/workspace/Workspace";
 import { PHOTO_COUNTS, referencePreset } from "@/config/shoot-flow";
 import { api, newIdempotencyKey } from "@/lib/api";
+import { scanCheck } from "@/lib/garment-scan";
 import { lockedShootBody } from "@/lib/locked-shoot";
 import { shootHref } from "@/lib/workspace";
 
@@ -25,7 +26,7 @@ export function ShootFlow() {
   const attempt = useRef<{ payload: string; key: string } | null>(null);
   const garments = useGarments();
   const garment = useGarment(garmentId);
-  const ready = garment.data?.status === "ready";
+  const ready = !!garment.data && scanCheck(garment.data).status === "ready";
   const library = useLibrary();
   const presets = useQuery({ queryKey: ["presets"], queryFn: api.presets });
   const credits = useQuery({ queryKey: ["credits"], queryFn: api.credits });
@@ -67,7 +68,8 @@ export function ShootFlow() {
   }
 
   return <>
-    <WorkspaceHeading title="Create photoshoot" description="Choose a garment and a compatible Drapecam model reference." />
+    <WorkspaceHeading title="Create photoshoot" description="Choose a garment and a compatible Drapecam model reference."
+      action={!starting && <Link href="/shoot/model" className="dc-secondary">Choose a model</Link>} />
     {starting && <WorkspaceSection title="Photos">
       <p role="status" className="sr-only">Starting photoshoot</p>
       <div className="dc-output-grid">

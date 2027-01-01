@@ -1,5 +1,9 @@
 # Development overrides, loaded automatically by `docker compose up`.
 services:
+  # Beat must load the same schedule/task modules as the mounted API and worker in development.
+  beat:
+    volumes: ["./backend/app:/app/app"]
+
   # Celery never reloads code by itself: with the plain command from docker-compose.yml the worker keeps running
   # whatever backend/app contained when it started, while the api (uvicorn --reload) and the repo move on.
   # app.scripts.dev_worker restarts Celery whenever a mounted .py or .json file changes, after a warm shutdown so

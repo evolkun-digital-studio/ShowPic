@@ -347,7 +347,13 @@ def direction_lines_for(strength: str, camera: str | None, light: str | None, st
 
 
 def _Apparel_facts(Apparel: dict) -> list[str]:
-    confirmed = Apparel.get("confirmed") or {}
+    detected = Apparel.get("analysis") or {}
+    confirmed = {
+        "colour_names": [c for c in [detected.get("primary_colour"), *detected.get("secondary_colours", [])] if c],
+        "material": detected.get("material"), "pattern": detected.get("pattern"),
+        "must_keep": detected.get("distinctive_design_elements", []),
+        **(Apparel.get("confirmed") or {}),
+    }
     colours = confirmed.get("colour_names") or [c["hex"] for c in Apparel.get("colours", [])[:2]]
     facts = []
     if Apparel.get("category"):

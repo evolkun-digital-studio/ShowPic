@@ -18,8 +18,8 @@ const models = entries.map(({ id, subject_gender }) => ({ id, name: id.replaceAl
 const sessionToken = "drapecam-browser-test";
 const me = { user_id: "fixture", email: "test@example.com", name: "Taylor", workspace_id: "fixture-workspace", workspace_name: "Browser test workspace", role: "owner", member_count: 1, plan: "trial" };
 const now = "2026-12-30T08:00:00Z";
-const garment = (id, name, category, image, status = "ready") => ({
-  id, name, category, status, confirmed: false, Apparel_json: {}, input_quality: {}, image_url: "/api/test-media/" + image, clean_url: null, created_at: now,
+const garment = (id, name, category, image, status = "VERIFIED") => ({
+  id, name, category, status, confirmed: false, Apparel_json: status === "VERIFIED" ? { analysis: { status: "ACCEPTED", can_proceed: true, object_detected: name, category: "upper_body", subcategory: null, rejection_reason: null, confidence: null } } : {}, input_quality: {}, image_url: "/api/test-media/" + image, clean_url: null, created_at: now,
 });
 const garments = [
   garment("denim", "Denim jacket", "jacket", "denim-flat.webp"),
@@ -43,6 +43,7 @@ const shoot = (id, status = "done", outputs = examples) => ({
 let credits = 8;
 let record;
 let requestBody;
+let savedFeedback;
 let uploadBody;
 let uploadCalls = 0;
 let downloadCalls = 0;
@@ -129,6 +130,13 @@ try {
     if (route === "/v1/auth/me") return send(200, me);
     if (route === "/v1/credits") return expire ? send(401, {}) : failCredits ? send(400, {}) : send(200, { balance: credits, entries: [] });
     if (route === "/v1/workspace/ml-consent") return send(200, { ml_consent: false });
+    if (route === "/v1/workspace/training-consent") return send(200, { training_consent: false, granted_at: null, requires_ml_consent: true });
+    if (route === "/v1/model-identities") return send(200, [{ id: "maya", name: "Maya", collection: "female", thumbnail_url: "/v1/style-library/" + reference.id + "/preview" }]);
+    if (route.endsWith("/feedback")) {
+      if (request.method === "PUT") savedFeedback = JSON.parse(request.postData);
+      return send(200, { available: true, signals: savedFeedback?.signals ?? [], comment: savedFeedback?.comment ?? null, status: "none", has_feedback: !!savedFeedback });
+    }
+    if (route === "/v1/Apparels/unverified") return send(200, garment("unverified", "Old upload", "top", "denim-flat.webp", "ready"));
     if (route === "/v1/tools") return send(200, [
       { name: "colour_changer", label: "Colour changer", credits_per_image: 1, max_images: 1 },
       { name: "remove_background", label: "Remove background", credits_per_image: 1, max_images: 1,
@@ -148,8 +156,8 @@ try {
     if (route === "/v1/uploads/sign") return send(200, JSON.parse(request.postData).files.map((file) => ({ key: "test-upload-" + file.content_type, url: origin + "/api/upload-test", content_type: file.content_type })));
     if (route === "/v1/Apparels" && request.method === "POST") {
       uploadBody = JSON.parse(request.postData);
-      const uploaded = garment(uploadBody.source_keys.length === 1 ? "new" : "new-with-back", uploadBody.name, uploadBody.category, "denim-flat.webp", "analysing");
-      garments.push({ ...uploaded, status: "ready" });
+      const uploaded = garment(uploadBody.source_keys.length === 1 ? "new" : "new-with-back", uploadBody.name, uploadBody.category, "denim-flat.webp", "ANALYSING");
+      garments.push(garment(uploaded.id, uploaded.name, uploaded.category, "denim-flat.webp"));
       return send(201, uploaded);
     }
     if (route === "/v1/Apparels") {
@@ -387,7 +395,24 @@ try {
   await cdp("Page.navigate", { url: origin + "/shoots/started" });
   await check('document.body.innerText.includes("Generation complete")', "generation completion");
   assert.deepEqual(requestBody, { Apparel_id: "denim", preset_id: "studio", num_images: 1, prompt_mode: "realistic", style_id: reference.id, reference_locked: true });
+  await visit("/garments/unverified", "Garment details");
+  await check('document.body.textContent.includes("needs a new check") && [...document.querySelectorAll("button")].some(b => b.textContent === "Analyse again") && !document.body.textContent.includes("Use in Photoshoot")', "a garment from before verification asks for a new check");
+  await visit("/shoots/example", "Denim jacket");
+  await check('[...document.querySelectorAll("summary")].some(s => s.textContent === "Give feedback")', "feedback offered on finished photos");
+  await evaluate('[...document.querySelectorAll("summary")].find(s => s.textContent === "Give feedback").click()');
+  await check('!!document.querySelector("#feedback-comment-verified")', "feedback form opens");
+  await evaluate('(() => { const box = document.querySelector("#feedback-comment-verified"); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(box, "Sleeves are too long"); box.dispatchEvent(new Event("input", { bubbles: true })); })()');
+  await check('(() => { const b = [...document.querySelectorAll("button")].find(b => b.textContent === "Save feedback"); return b && !b.disabled; })()', "typed feedback can be saved");
+  if (screenshotDir) await writeFile(path.join(screenshotDir, "feedback.jpg"), Buffer.from((await cdp("Page.captureScreenshot", { format: "jpeg", quality: 88, captureBeyondViewport: true })).data, "base64"));
+  await evaluate('[...document.querySelectorAll("button")].find(b => b.textContent === "Save feedback").click()');
+  await until(() => savedFeedback?.comment === "Sleeves are too long", "feedback reaches the server");
+  await visit("/shoot", "Create photoshoot");
+  await check('!!document.querySelector(".dc-heading a[href=\\"/shoot/model\\"]")', "photoshoot page links to choosing a model");
+  await cdp("Page.navigate", { url: origin + "/shoot/model" });
+  await check('document.body.textContent.includes("Or use a garment you uploaded")', "model shoot offers verified garments");
+  if (screenshotDir) await writeFile(path.join(screenshotDir, "model-shoot.jpg"), Buffer.from((await cdp("Page.captureScreenshot", { format: "jpeg", quality: 88 })).data, "base64"));
   await visit("/settings", "Account settings");
+  await check('document.querySelectorAll("[role=switch]").length === 2 && document.querySelector("[aria-labelledby=training-consent-label]").disabled', "both consent switches, the second one locked until the first is on");
   await check('document.querySelector(".dc-content a[href=\\"/credits\\"]")?.textContent.trim() === "7 credits"', "balance refreshed in Account settings");
   await click('.dc-content a[href="/credits"]');
   await title("Credits");

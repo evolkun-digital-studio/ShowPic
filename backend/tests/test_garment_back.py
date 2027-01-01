@@ -28,7 +28,7 @@ async def test_back_upload_compatibility_and_provider(client, provider_spy, with
     r = await client.post("/v1/Apparels", headers=h, json={"name": "Two views", "category": "shirt", "source_keys": keys})
     assert r.status_code == 201, r.text
     g = (await client.get(f"/v1/Apparels/{r.json()['id']}", headers=h)).json()
-    assert g["status"] == "ready", g
+    assert g["status"] == "VERIFIED", g
     assert (await client.get("/v1/credits", headers=h)).json()["balance"] == before
     assert preflight.garment_side(g["Apparel_json"]) == ("back" if with_back else "front")
     # Both photos remain usable; a back-only legacy marking still refuses a front reference.
@@ -54,7 +54,7 @@ async def test_back_upload_compatibility_and_provider(client, provider_spy, with
     provider_spy.clear()
     front_shoot = await _locked_shoot(client, h, g, "red_studio")
     assert front_shoot.status_code == 201 and provider_spy, front_shoot.text
-    front_png, _ = imaging.reencode(storage.get_bytes(front))
+    front_png = imaging.to_png(imaging.load(storage.get_bytes(front)))
     sent_front, _ = sent_image(front_png, settings.provider_product_max_side, "png")
     assert provider_spy[0].Apparel_png == sent_front
     assert provider_spy[0].reference_pngs == []
@@ -116,7 +116,9 @@ def _make_unfinished(garment_id, **extra) -> None:
 
     with sync_session() as db:
         g = db.get(Apparel, uuid.UUID(garment_id))
-        g.Apparel_json = {k: v for k, v in g.Apparel_json.items() if k not in ("view", "back_source_key")} | extra
+        g.status = "ready"  # legacy quality-only analysis cannot satisfy the new product gate
+        g.Apparel_json = {k: v for k, v in g.Apparel_json.items()
+                          if k not in ("view", "back_source_key", "verification", "analysis")} | extra
 
 
 @pytest.mark.parametrize("photos", [1, 2])
@@ -127,15 +129,16 @@ async def test_analysis_marks_the_back_only_when_there_is_one(client, photos):
 
     h = await signup(client, f"mark-{uuid.uuid4().hex[:8]}@example.com")
     g = await _garment(client, h, photos)
-    assert g["status"] == "ready", g
+    assert g["status"] == "VERIFIED", g
     if photos == 1:
         assert "view" not in g["Apparel_json"] and "back_source_key" not in g["Apparel_json"]
         return
     with sync_session() as db:
         back_upload = db.get(Apparel, uuid.UUID(g["id"])).source_keys[1]
     assert g["Apparel_json"]["view"] == "back"
-    assert g["Apparel_json"]["back_source_key"] == back_upload.rsplit(".", 1)[0] + "-clean.png"
-    expected, _ = imaging.reencode(storage.get_bytes(back_upload))
+    assert "/garment-assets/" in g["Apparel_json"]["back_source_key"]
+    assert g["Apparel_json"]["verification"]["back_key"] == g["Apparel_json"]["back_source_key"]
+    expected = imaging.to_png(imaging.load(storage.get_bytes(back_upload)))
     assert storage.get_bytes(g["Apparel_json"]["back_source_key"]) == expected
 
 
@@ -167,17 +170,19 @@ async def test_unfinished_back_is_reported_honestly_and_backfilled(client, provi
     g = await _garment(client, h, 2)
     _make_unfinished(g["id"], confirmed={"must_keep": ["3 gold buttons"]})
 
-    assert {v["reason"] for v in (await _back_verdicts(client, h, g["id"])).values()} == {"back_view_pending"}
+    assert (await client.get(f"/v1/reference-compatibility?apparel_id={g['id']}", headers=h)).status_code == 409
     r = await _locked_shoot(client, h, g, "garage")
-    assert r.status_code == 422 and "back_view_pending" in r.text and not provider_spy
+    assert r.status_code == 409 and "garment_not_verified" in r.text and not provider_spy
 
     assert backfill_back_views.run(dry_run=True)["repaired"] == 0
-    assert (await _back_verdicts(client, h, g["id"]))["garage"]["compatible"] is False
+    assert (await client.get(f"/v1/reference-compatibility?apparel_id={g['id']}", headers=h)).status_code == 409
     done = backfill_back_views.run()
     assert done["repaired"] == done["found"] >= 1
     after = (await client.get(f"/v1/Apparels/{g['id']}", headers=h)).json()
-    assert after["Apparel_json"] == g["Apparel_json"] | {"confirmed": {"must_keep": ["3 gold buttons"]}}
-    assert all(v["compatible"] for v in (await _back_verdicts(client, h, g["id"])).values())
+    assert after["Apparel_json"]["confirmed"] == {"must_keep": ["3 gold buttons"]}
+    assert after["Apparel_json"]["view"] == "back"
+    # Repairing legacy metadata never manufactures product verification.
+    assert (await client.get(f"/v1/reference-compatibility?apparel_id={g['id']}", headers=h)).status_code == 409
     assert backfill_back_views.run()["found"] == 0
 
 

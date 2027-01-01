@@ -67,5 +67,5 @@ export type ShootResult = {
   finalised?: boolean;
 };
 
-export type ApparelCheck = { status: "ready" | "rejected"; issues: string[]; warnings: string[] };
+export type ApparelCheck = import("./garment-scan").ScanCheck;
 

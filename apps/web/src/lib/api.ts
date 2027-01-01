@@ -3,9 +3,12 @@
 
 // Relative by default: the Next.js server proxies /api/* to the API container (see next.config.mjs), so the
 // browser only ever talks to the origin it loaded the page from. Set NEXT_PUBLIC_API_URL only to bypass the proxy.
+import type { Feedback, FeedbackSignal, FixAnswer } from "@/lib/feedback";
 import { authFetch } from "./http";
 import type { LockedShootBody, ReferenceCompatibility } from "./locked-shoot";
+import type { ModelCollection, ModelIdentity, ModelReference, ModelShootBody } from "./model-shoot";
 import { session } from "./session";
+import type { GarmentAnalysis, ScanState } from "./garment-scan";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL || "/api";
 
@@ -34,9 +37,10 @@ export type Apparel = {
   id: string;
   name: string;
   category: string;
-  status: "uploaded" | "analysing" | "ready" | "rejected";
+  status: ScanState | "uploaded" | "analysing" | "ready" | "rejected";
   confirmed: boolean;
   Apparel_json: {
+    analysis?: GarmentAnalysis;
     category?: string;
     colours?: Colour[];
     confirmed?: { colour_names?: string[]; material?: string; pattern?: string; must_keep?: string[]; notes?: string };
@@ -199,6 +203,36 @@ async function request<T>(path: string, init: RequestInit & { idempotencyKey?: s
 const post = <T>(path: string, data?: unknown, opts: { idempotencyKey?: string } = {}) =>
   request<T>(path, { method: "POST", body: data === undefined ? undefined : JSON.stringify(data), ...opts });
 
+/** Authenticated SSE: bearer token stays in the header, never in a URL. */
+export async function streamApparel(id: string, signal: AbortSignal, receive: (g: Apparel) => void): Promise<void> {
+  const response = await authFetch(session, `${API_URL}/v1/Apparels/${id}/events`, { signal });
+  if (!response.ok || !response.body || !response.headers.get("content-type")?.includes("text/event-stream"))
+    throw new Error("Scan stream unavailable");
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      buffer += decoder.decode(value, { stream: true }).replaceAll("\r\n", "\n");
+      let end: number;
+      while ((end = buffer.indexOf("\n\n")) >= 0) {
+        const frame = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        const data = frame.split("\n").filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\n");
+        if (data) receive(JSON.parse(data) as Apparel);
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+}
+
+/** The separate agreement for uploaded garment photos and written feedback. Ends with the general one. */
+export type TrainingConsent = { training_consent: boolean; granted_at: string | null; requires_ml_consent: boolean };
+
 export type MlConsent = {
   ml_consent: boolean;
   ml_consent_at: string | null;
@@ -285,6 +319,10 @@ export const api = {
   /** Fetch the authorized preview bytes. Rendering components own their object URLs. */
   styleReferencePreview: fetchStylePreview,
   galleryReferencePreview: queueStylePreview,
+  modelIdentities: (collection: ModelCollection) =>
+    request<ModelIdentity[]>(`/v1/model-identities?collection=${collection}`),
+  modelReferences: (modelId: string, apparelId: string) =>
+    request<ModelReference[]>(`/v1/model-identities/${modelId}/references?apparel_id=${encodeURIComponent(apparelId)}`),
   tools: () => request<ToolSpec[]>("/v1/tools"),
   toolHistory: (name:string,cursor?:string) => request<{items:Shoot[];next_cursor:string|null}>(
     "/v1/tools/"+name+"/jobs"+(cursor?"?cursor="+cursor:"")),
@@ -297,6 +335,9 @@ export const api = {
   mlConsent: () => request<MlConsent>("/v1/workspace/ml-consent"),
   setMlConsent: (ml_consent: boolean) =>
     request<MlConsent>("/v1/workspace/ml-consent", { method: "PATCH", body: JSON.stringify({ ml_consent }) }),
+  trainingConsent: () => request<TrainingConsent>("/v1/workspace/training-consent"),
+  setTrainingConsent: (training_consent: boolean) =>
+    request<TrainingConsent>("/v1/workspace/training-consent", { method: "PATCH", body: JSON.stringify({ training_consent }) }),
 
   credits: () => request<Credits>("/v1/credits"),
   devGrant: (amount: number) => post<Credits>("/v1/credits/dev-grant", { amount }),
@@ -312,7 +353,7 @@ export const api = {
   }) => post<BrandModel>("/v1/brand-models", d),
 
   Apparels: () => request<Apparel[]>("/v1/Apparels"),
-  Apparel: (id: string) => request<Apparel>(`/v1/Apparels/${id}`),
+  Apparel: (id: string, signal?: AbortSignal) => request<Apparel>(`/v1/Apparels/${id}`, { signal }),
   createApparel: (d: { name: string; category: string; source_keys: string[] }) => post<Apparel>("/v1/Apparels", d),
   confirmApparel: (
     id: string,
@@ -324,12 +365,25 @@ export const api = {
   shoots: () => request<Shoot[]>("/v1/shoots"),
   shoot: (id: string) => request<Shoot>(`/v1/shoots/${id}`),
   /** Reference-locked shoots only (lib/locked-shoot.ts builds the body): no look, camera or light fields. */
-  createShoot: (d: LockedShootBody, idempotencyKey: string) => post<Shoot>("/v1/shoots", d, { idempotencyKey }),
+  createShoot: (d: LockedShootBody | ModelShootBody, idempotencyKey: string) => post<Shoot>("/v1/shoots", d, { idempotencyKey }),
   referenceCompatibility: (apparelId: string) =>
     request<ReferenceCompatibility[]>(`/v1/reference-compatibility?apparel_id=${encodeURIComponent(apparelId)}`),
   keep: (shootId: string, outputId: string) => post<Output>(`/v1/shoots/${shootId}/outputs/${outputId}/keep`),
   redo: (shootId: string, outputId: string, reason: RedoReason) =>
     post<Output>(`/v1/shoots/${shootId}/outputs/${outputId}/redo`, { reason }),
+  feedback: (shootId: string, outputId: string) =>
+    request<Feedback>(`/v1/shoots/${shootId}/outputs/${outputId}/feedback`),
+  /** comment left out = the saved comment stays as it is; "" removes it. */
+  setFeedback: (shootId: string, outputId: string, signals: FeedbackSignal[], expectedRedoCount: number, comment?: string) =>
+    request<Feedback>(`/v1/shoots/${shootId}/outputs/${outputId}/feedback`,
+      { method: "PUT", body: JSON.stringify({ signals, comment, expected_redo_count: expectedRedoCount }) }),
+  deleteFeedback: (shootId: string, outputId: string) =>
+    request<Feedback>(`/v1/shoots/${shootId}/outputs/${outputId}/feedback`, { method: "DELETE" }),
+  restoreFeedback: (shootId: string, outputId: string) =>
+    post<Feedback>(`/v1/shoots/${shootId}/outputs/${outputId}/feedback/restore`),
+  answerFix: (shootId: string, outputId: string, answer: FixAnswer, expectedRedoCount: number) =>
+    request<Feedback>(`/v1/shoots/${shootId}/outputs/${outputId}/feedback/outcome`,
+      { method: "PUT", body: JSON.stringify({ answer, expected_redo_count: expectedRedoCount }) }),
   finalize: (shootId: string) => post<Shoot>(`/v1/shoots/${shootId}/finalize`),
   /** Saves the metadata-free copy of one kept image (the server cleans it first if needed). png: the lossless
    *  full-size master. jpeg: one high-quality (q95, 4:4:4) encode of it at the same size - a smaller file. */

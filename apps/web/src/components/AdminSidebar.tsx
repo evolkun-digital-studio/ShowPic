@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { FileText, Images, LayoutDashboard, Shirt } from "lucide-react";
+import { FileText, Images, LayoutDashboard, Settings, Shirt, Users } from "lucide-react";
 import { AdminLogout } from "@/components/AdminLogout";
 import { IconBadge, cx } from "@/components/studio/StudioShell";
 
@@ -10,7 +10,9 @@ const NAV = [
   { href: "/admin", label: "Overview", icon: LayoutDashboard },
   { href: "/admin/homepage", label: "Homepage images", icon: Images },
   { href: "/admin/style-library", label: "Style Library", icon: Shirt },
+  { href: "/admin/models", label: "Models", icon: Users },
   { href: "/admin/blog", label: "Blog", icon: FileText },
+  { href: "/admin/settings", label: "Settings", icon: Settings },
 ];
 
 /** Admin navigation in the home sidebar's style: a floating panel from md up, a scrolling bar on phones. */

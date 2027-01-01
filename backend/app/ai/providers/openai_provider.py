@@ -2,8 +2,10 @@
 
 import base64
 import io
+import json
 import logging
 import time
+from dataclasses import dataclass
 
 import openai
 
@@ -22,6 +24,10 @@ from app.core.config import settings
 PRICES = {
     "default": {"text_in": 5.00, "image_in": 8.00, "image_out": 30.00},
 }
+
+# Text calls, USD per 1M tokens (in, out). An unlisted model is priced like the most expensive one here, so the daily
+# spend cap errs on the safe side. gpt-6-luna read from the pricing page on 2026-12-31.
+TEXT_PRICES = {"gpt-6-luna": (0.10, 0.50), "default": (5.00, 30.00)}
 
 
 def _cost(model: str, usage) -> tuple[int, int, float]:
@@ -120,6 +126,57 @@ class OpenAIImageProvider(ImageProvider):
             meta={"revised_prompt": getattr(data, "revised_prompt", None)},
             first_partial_ms=first_partial_ms,
         )
+
+
+@dataclass
+class TextUsage:
+    tokens_in: int
+    tokens_out: int
+    cost_usd: float
+    latency_ms: int
+
+
+def structured(
+    *, model: str, system: str, content: str, name: str, schema: dict, images: list[bytes] = (), timeout: int = 30
+) -> tuple[dict, TextUsage]:
+    """One text answer that follows `schema` (Responses API, strict Structured Outputs), not stored by the provider.
+    images: PNGs shown after the text. Callers still validate the answer."""
+    parts = [{"type": "input_text", "text": content}]
+    parts += [
+        {"type": "input_image", "image_url": "data:image/png;base64," + base64.b64encode(png).decode()}
+        for png in images
+    ]
+    client = openai.OpenAI(api_key=settings.openai_api_key, timeout=timeout, max_retries=0)
+    start = time.perf_counter()
+    try:
+        resp = client.responses.create(
+            model=model,
+            input=[{"role": "system", "content": system}, {"role": "user", "content": parts}],
+            text={"format": {"type": "json_schema", "name": name, "strict": True, "schema": schema}},
+            reasoning={"effort": "low"},
+            max_output_tokens=4000,
+            store=False,
+        )
+    except (
+        openai.RateLimitError,
+        openai.APITimeoutError,
+        openai.APIConnectionError,
+        openai.InternalServerError,
+    ) as exc:
+        raise ProviderError(type(exc).__name__) from exc
+    except openai.APIStatusError as exc:
+        raise PermanentProviderError(f"{exc.status_code}: {exc.message}") from exc
+    if resp.status != "completed" or not resp.output_text:  # cut off, or a refusal (no output text)
+        raise PermanentProviderError(f"no usable answer ({resp.status})")
+    try:
+        data = json.loads(resp.output_text)
+    except ValueError as exc:
+        raise PermanentProviderError("the answer is not JSON") from exc
+    tokens_in = getattr(resp.usage, "input_tokens", 0) or 0
+    tokens_out = getattr(resp.usage, "output_tokens", 0) or 0
+    p_in, p_out = TEXT_PRICES.get(model, TEXT_PRICES["default"])
+    cost = round((tokens_in * p_in + tokens_out * p_out) / 1_000_000, 5)
+    return data, TextUsage(tokens_in, tokens_out, cost, int((time.perf_counter() - start) * 1000))
 
 
 def moderate_image(png: bytes) -> dict:

@@ -1,0 +1,14 @@
+{
+  "date": "2026-12-30",
+  "root_cause": "The frontend requested self-learning settings but the backend route, persisted model and migration were missing.",
+  "backend_tests": {"passed": 22, "failed": 0, "report": "backend.xml"},
+  "frontend_tests": {"passed": 9, "failed": 0, "command": "node --test tests/self-learning.test.ts"},
+  "running_database_revision": "0023",
+  "live_api_get": 200,
+  "live_web_proxy_get": 200,
+  "saved_state": {"enabled": false, "revision": 1, "updated_at": null, "status": "off"},
+  "api_restarted": true,
+  "paid_provider_calls": 0,
+  "scope": "Admin settings persistence and honest runtime status only. No learning worker or automatic model training is installed by this fix.",
+  "safety": "Writes require an admin session and strict input validation. Revisions prevent stale writes. Settings and audit records commit atomically. Tests used a disposable database; the live switch was not toggled."
+}

@@ -1,0 +1,3 @@
+export const inputClass = "mt-1 w-full rounded-lg border border-[#E4E4E0] bg-white px-3 py-2.5 text-sm outline-none transition focus:border-[#777770]";
+export const buttonClass = "inline-flex min-h-10 items-center justify-center gap-2 rounded-full border border-[#E3E3DF] px-4 text-sm font-medium transition hover:bg-[#F7F7F5] disabled:cursor-not-allowed disabled:opacity-50";
+export const darkButton = "inline-flex min-h-10 items-center justify-center gap-2 rounded-full bg-[#171715] px-4 text-sm font-medium text-white transition hover:bg-[#343431] disabled:cursor-not-allowed disabled:opacity-50";

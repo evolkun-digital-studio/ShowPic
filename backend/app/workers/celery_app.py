@@ -3,7 +3,8 @@ from celery.schedules import crontab
 
 from app.core.config import settings
 
-app = Celery("studio", broker=settings.broker_url, backend=None, include=["app.workers.tasks", "app.workers.exports"])
+app = Celery("studio", broker=settings.broker_url, backend=None,
+             include=["app.workers.tasks", "app.workers.exports", "app.workers.learning"])
 app.conf.update(
     task_acks_late=True,
     task_reject_on_worker_lost=True,
@@ -16,9 +17,11 @@ app.conf.update(
         "shoots.*": {"queue": "realtime"},
         "Apparels.*": {"queue": "realtime"},
         "exports.*": {"queue": "exports"},
+        "learning.*": {"queue": "realtime"},
         "maintenance.*": {"queue": "maintenance"},
     },
     beat_schedule={
+        "learn-from-feedback": {"task": "maintenance.learning", "schedule": 60.0},
         "sweep-stuck-shoots": {"task": "maintenance.sweep", "schedule": 60.0},  # leases are 120 s
         # backstop for jobs whose post-commit nudge failed (broker down, process died after the commit)
         "dispatch-outbox": {"task": "maintenance.dispatch_outbox", "schedule": 5.0},

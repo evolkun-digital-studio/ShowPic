@@ -29,6 +29,22 @@ class Base(DeclarativeBase):
     pass
 
 
+class LearningSettings(Base):
+    """Application-wide administrator intent; enabling this does not imply a learning worker is running."""
+
+    __tablename__ = "learning_settings"
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_learning_settings_singleton"),
+        CheckConstraint("revision >= 1", name="ck_learning_settings_revision"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, server_default="false", nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, server_default="1", nullable=False)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    worker_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    worker_revision: Mapped[int | None] = mapped_column(Integer)
+
+
 class StyleLibraryEntry(Base):
     __tablename__ = "style_library_entries"
     id: Mapped[str] = mapped_column(String(100), primary_key=True)
@@ -194,7 +210,7 @@ class Apparel(Base):
     confirmed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     status: Mapped[str] = mapped_column(
         String(20), default="uploaded", nullable=False
-    )  # uploaded|analysing|ready|rejected
+    )  # UPLOADED|SCANNING|CLASSIFYING|ANALYSING|QUALITY_CHECK|VERIFIED|REJECTED|NEEDS_REVIEW|FAILED
     input_quality: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
     signature: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIM))
     created_at: Mapped[datetime] = created_at_col()
@@ -384,6 +400,111 @@ class ProviderCall(Base):
     created_at: Mapped[datetime] = created_at_col()
 
 
+class GenerationFeedback(Base):
+    __tablename__ = "generation_feedback"
+    __table_args__ = (
+        UniqueConstraint("output_id", "image_version", "source", name="uq_generation_feedback_version_source"),
+        Index("ix_generation_feedback_workspace", "workspace_id", "updated_at"),
+        Index("ix_generation_feedback_output", "output_id", "created_at"),
+        CheckConstraint("source IN ('explicit', 'keep', 'redo')", name="ck_generation_feedback_source"),
+    )
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    output_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("outputs.id", ondelete="CASCADE"), nullable=False)
+    garment_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("garments.id", ondelete="CASCADE"), nullable=False)
+    image_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    source: Mapped[str] = mapped_column(String(20), nullable=False)
+    signals: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    features: Mapped[list] = mapped_column(JSONB, nullable=False)
+    label: Mapped[bool | None] = mapped_column(Boolean)
+    settings_revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    created_at: Mapped[datetime] = created_at_col()
+    # Written feedback (migration 0025). The comment is untrusted text: it is only ever read by the interpreter
+    # (app.learning.interpret), and only the validated `corrections` reach an image request.
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    shoot_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("shoots.id", ondelete="CASCADE"))
+    attempt_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("output_attempts.id", ondelete="SET NULL"))
+    reference_model_id: Mapped[str | None] = mapped_column(String(100))  # the library photo used
+    comment: Mapped[str | None] = mapped_column(Text)
+    corrections: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
+    corrections_status: Mapped[str] = mapped_column(String(20), default="none", server_default="none", nullable=False)
+    generation_config: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}", nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
+    undo: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))  # deleted content, until it is purged
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class CorrectionOutcome(Base):
+    """One regeneration that carried a customer's corrections: what was asked, measured and answered."""
+
+    __tablename__ = "correction_outcomes"
+    __table_args__ = (
+        UniqueConstraint("after_attempt_id", name="uq_correction_outcomes_after"),
+        Index("ix_correction_outcomes_workspace", "workspace_id", "created_at"),
+        CheckConstraint("answer IN ('yes', 'partially', 'no')", name="ck_correction_outcomes_answer"),
+    )
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    output_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("outputs.id", ondelete="CASCADE"), nullable=False)
+    feedback_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("generation_feedback.id", ondelete="CASCADE"), nullable=False
+    )
+    before_attempt_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("output_attempts.id", ondelete="SET NULL"))
+    after_attempt_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("output_attempts.id", ondelete="CASCADE"), nullable=False
+    )
+    issues: Mapped[list] = mapped_column(JSONB, nullable=False)
+    checks: Mapped[dict] = mapped_column(JSONB, nullable=False)  # {dimension: {verdict, method, before, after}}
+    answer: Mapped[str | None] = mapped_column(String(20))
+    answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = created_at_col()
+
+
+class GlobalWeakness(Base):
+    """A problem reported independently by several workspaces. Counts only; never applied until an admin enables it."""
+
+    __tablename__ = "global_weaknesses"
+    __table_args__ = (UniqueConstraint("garment_category", "category", "problem", name="uq_global_weaknesses"),)
+    id: Mapped[uuid.UUID] = uuid_pk()
+    garment_category: Mapped[str] = mapped_column(String(50), nullable=False)
+    category: Mapped[str] = mapped_column(String(30), nullable=False)
+    problem: Mapped[str] = mapped_column(String(30), nullable=False)
+    images: Mapped[int] = mapped_column(Integer, nullable=False)
+    workspaces: Mapped[int] = mapped_column(Integer, nullable=False)
+    rated_images: Mapped[int] = mapped_column(Integer, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
+    created_at: Mapped[datetime] = created_at_col()
+    updated_at: Mapped[datetime] = created_at_col()
+
+
+class TrainingConsent(Base):
+    """The owner also allows uploaded garment photos and written feedback in training sets (view
+    v_correction_pair_v1). Separate from workspaces.ml_consent, whose text promises uploads are never used."""
+
+    __tablename__ = "training_consents"
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True)
+    granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    policy_version: Mapped[str] = mapped_column(String(40), nullable=False)
+
+
+class LearningRun(Base):
+    __tablename__ = "learning_runs"
+    __table_args__ = (Index("ix_learning_runs_workspace", "workspace_id", "created_at"),)
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    settings_revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    dataset_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    feature_version: Mapped[str] = mapped_column(String(40), nullable=False)
+    coefficients: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    feedback_ids: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    metrics: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    reason: Mapped[str] = mapped_column(String(500), nullable=False)
+    created_at: Mapped[datetime] = created_at_col()
+    checked_at: Mapped[datetime] = created_at_col()
+
+
 class AuditLog(Base):
     __tablename__ = "audit_log"
     id: Mapped[uuid.UUID] = uuid_pk()
@@ -394,4 +515,65 @@ class AuditLog(Base):
     entity_id: Mapped[str | None] = mapped_column(String(100))
     before: Mapped[dict | None] = mapped_column(JSONB)
     after: Mapped[dict | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = created_at_col()
+
+
+class ModelIdentity(Base):
+    """A person customers can choose for Shoot Option 2 (app.identity). Managed by administrators only."""
+
+    __tablename__ = "model_identities"
+    __table_args__ = (
+        CheckConstraint("collection IN ('male', 'female')", name="ck_model_identities_collection"),
+        Index("ix_model_identities_picker", "collection", "sort_order", "created_at"),
+    )
+    id: Mapped[uuid.UUID] = uuid_pk()
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    collection: Mapped[str] = mapped_column(String(10), nullable=False)
+    primary_asset_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("model_identity_assets.id", ondelete="SET NULL", use_alter=True)
+    )
+    # processing | ready | needs_review | failed. ready = a version was approved; replacing photos never changes that
+    status: Mapped[str] = mapped_column(String(20), default="needs_review", nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    authorization_status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)
+    authorization_note: Mapped[str | None] = mapped_column(String(500))
+    authorized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    asset_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)  # approved version, 0 = none
+    draft_version: Mapped[int | None] = mapped_column(Integer)
+    draft_status: Mapped[str | None] = mapped_column(String(20))  # processing | needs_review | failed
+    draft_error: Mapped[str | None] = mapped_column(String(500))
+    processing_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = created_at_col()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class ModelIdentityAsset(Base):
+    """One stored picture of a model identity version: the private upload, or something cut from it."""
+
+    __tablename__ = "model_identity_assets"
+    __table_args__ = (Index("ix_model_identity_assets_model", "model_id", "version"),)
+    id: Mapped[uuid.UUID] = uuid_pk()
+    model_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("model_identities.id", ondelete="CASCADE"), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    storage_key: Mapped[str] = mapped_column(String(500), nullable=False)
+    asset_type: Mapped[str] = mapped_column(String(20), nullable=False)  # original | crop | thumbnail | head
+    viewing_angle: Mapped[str] = mapped_column(String(30), nullable=False)
+    source_asset_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("model_identity_assets.id", ondelete="CASCADE")
+    )
+    crop_box: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
+    confidence: Mapped[float | None] = mapped_column(Numeric(4, 3))
+    flags: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
+    quality: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    is_primary: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_thumbnail: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    review_decision: Mapped[str] = mapped_column(String(20), default="proposed", nullable=False)
+    validation_status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    width: Mapped[int] = mapped_column(Integer, nullable=False)
+    height: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = created_at_col()

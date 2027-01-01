@@ -33,6 +33,7 @@ else:
     from tests.fixtures import (  # noqa: F401
         Apparel_photo,
         _no_real_metadata_cleaner,
+        _mock_garment_vision,
         api_path,
         client,
         database,

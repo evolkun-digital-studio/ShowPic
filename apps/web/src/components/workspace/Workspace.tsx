@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type Apparel, type Shoot, type StyleLibraryEntry } from "@/lib/api";
 import { ProtectedImage } from "@/components/ProtectedImage";
+import { scanCheck } from "@/lib/garment-scan";
 import { shootHref, verification } from "@/lib/workspace";
 
 export function WorkspaceHeading({ title, titleClassName, description, action }: { title: string; titleClassName?: string; description?: string; action?: ReactNode }) {
@@ -35,7 +36,7 @@ export function useLibrary(enabled = true) {
 export function useGarments() {
   return useQuery({
     queryKey: ["Apparels"], queryFn: api.Apparels,
-    refetchInterval: (q) => q.state.data?.some((g) => ["uploaded", "analysing"].includes(g.status)) ? 3000 : false,
+    refetchInterval: (q) => q.state.data?.some((g) => scanCheck(g).status === "pending") ? 3000 : false,
   });
 }
 
@@ -103,7 +104,7 @@ export function ModelCard({ entry }: { entry: StyleLibraryEntry }) {
 }
 
 export function GarmentCard({ garment }: { garment: Apparel }) {
-  const status = garment.status === "ready" ? "Analysis complete" : garment.status === "rejected" ? "Needs attention" : "Analysing";
+  const status = { ready: "Analysis complete", rejected: "Needs attention", pending: "Analysing" }[scanCheck(garment).status];
   return (
     <Link href={`/garments/${garment.id}`} className="dc-card dc-card-link content-surface">
       <FramedImage src={garment.image_url} alt={garment.name} />

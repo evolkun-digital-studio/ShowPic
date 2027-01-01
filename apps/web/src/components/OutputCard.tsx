@@ -5,7 +5,8 @@ import { outputActionAllowed, verification, WORKSPACE_TOOLS } from "@/lib/worksp
 import { getSavedLooks, toggleSavedLook } from "@/lib/studio-api";
 import { TOOLS, toolPath, toolSlug } from "@/config/studio";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { ImageFeedback, type SaveDraft } from "@/components/ImageFeedback";
 import { Badge, Button, ErrorNote, Spinner, statusTone } from "@/components/ui";
 import { ImageLightbox, PreviewCaption, ProtectedImage } from "@/components/ProtectedImage";
 import { GenerationLoading } from "@/components/GenerationLoading";
@@ -51,6 +52,8 @@ export function OutputCard({ shoot, output, onChange, reference }: { shoot: Shoo
   const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState(false);
+  const [feedback, setFeedback] = useState(false);
+  const saveDraft = useRef<SaveDraft | null>(null);
   const qc = useQueryClient();
   const account = qc.getQueryData<Me>(["me"]);
   useEffect(() => setSaved(getSavedLooks().some((look) => look.imageId === output.id)), [output.id]);
@@ -60,7 +63,11 @@ export function OutputCard({ shoot, output, onChange, reference }: { shoot: Shoo
   // refresh either way: a download that had to clean (or failed to) changes clean_status
   const download = useMutation({ mutationFn: () => api.downloadOutput(o), onSettled: onChange });
   const redo = useMutation({
-    mutationFn: (r: RedoReason) => api.redo(shoot.id, o.id, r),
+    mutationFn: async (r: RedoReason) => {
+      // Text the customer typed but did not save counts too: it would be ignored otherwise
+      if (saveDraft.current && !(await saveDraft.current())) throw new Error("Your feedback could not be saved, so nothing was regenerated.");
+      return api.redo(shoot.id, o.id, r);
+    },
     onSuccess: (next) => {
       setAskReason(false);
       // Show the new attempt at once instead of flashing the old image until the refetch
@@ -222,6 +229,13 @@ export function OutputCard({ shoot, output, onChange, reference }: { shoot: Shoo
           }}><Bookmark size={16} aria-hidden /> {saved ? "Saved look" : "Save look"}</button>
         )}
         {saveError && <p role="alert">Could not update saved looks in this browser.</p>}
+        {o.image_url && !generating && !shoot.finalized && (
+          <details className="text-sm" onToggle={(e) => { if (e.currentTarget.open) setFeedback(true); }}>
+            <summary className="cursor-pointer font-medium">Give feedback</summary>
+            {/* loaded on first open, then kept so typed text survives closing */}
+            {feedback && <ImageFeedback key={o.redo_count} shootId={shoot.id} outputId={o.id} version={o.redo_count} saveDraftRef={saveDraft} />}
+          </details>
+        )}
         {o.image_url && accepted && (
           <details className="text-sm">
             <summary className="cursor-pointer font-medium">Use this image in another tool</summary>

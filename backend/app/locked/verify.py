@@ -31,6 +31,11 @@ SCENE_VARIATION_NOTE = (
     "perspective and edges around the person by eye"
 )
 
+PHYSIQUE_NOTE = (
+    "The build is made slightly more athletic on purpose (locked_physique) and not measured: check anatomy, garment "
+    "fit and logo shape by eye"
+)
+
 PENDING_P3_CHECKS = {
     "garment_external_details": "External logos, prints and construction are not verified yet (P3 gate pending)",
     "garment_internal_label_occluded": "Inside labels are not verified as hidden yet (P3 gate pending)",
@@ -62,6 +67,7 @@ def report(
     face_refresh: bool = False,
     face_variation: bool = False,
     scene_variation: bool = False,
+    physique: bool = False,
 ) -> QualityReport:
     checks = [
         _check("library_photo_bound", sent_master_sha256 == expected_master_sha256,
@@ -104,6 +110,8 @@ def report(
     if scene_variation:
         checks.append(QualityCheck("scene_variation", QAVerdict.NOT_APPLICABLE, False, SCENE_VARIATION_NOTE,
                                    producer=PRODUCER))  # fmt: skip
+    if physique:
+        checks.append(QualityCheck("physique", QAVerdict.NOT_APPLICABLE, False, PHYSIQUE_NOTE, producer=PRODUCER))
     if colour_score is not None:
         checks.append(
             QualityCheck(

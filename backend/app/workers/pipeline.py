@@ -11,21 +11,25 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from functools import lru_cache
 
-from sqlalchemy import column, func, select, text, update
+from sqlalchemy import DateTime, cast, column, func, select, text, update
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Session
 
-from app import locked
+from app import identity, locked
 from app.ai import fingerprint, imaging, prompts, protection, qa, style_library
+from app.ai.garment_analysis import ACTIVE, require_verified
 from app.ai.providers.base import GenerationRequest, PermanentProviderError, ProviderError
 from app.ai.router import route
 from app.contracts.quality import REPORT_KEY, gate_for_output
 from app.core import storage
 from app.core.config import settings
 from app.core.redis import publish_shoot_event
-from app.db.models import Apparel, BrandModel, Output, OutputAttempt, ProviderCall, Shoot
+from app.db.models import Apparel, BrandModel, ModelIdentity, Output, OutputAttempt, ProviderCall, Shoot
 from app.db.session import sync_session
+from app.identity import engine as identity_engine
+from app.identity import store as identity_store
 from app.locked import engine as locked_engine
+from app.learning import corrections, outcomes
 from app.locked import prompt as locked_prompt
 from app.modules.credits import output_credits
 from app.workers import previews
@@ -178,46 +182,8 @@ def back_view_fields(source_key: str) -> dict:
 
 
 def analyse_Apparel(Apparel_id: uuid.UUID) -> None:
-    with sync_session() as db:
-        g = db.get(Apparel, Apparel_id)
-        if not g or g.status not in ("analysing", "uploaded"):
-            return
-        release_connection(db)  # download, processing, moderation and uploads below; the results commit at the end
-        raw = storage.get_bytes(g.source_keys[0])
-        try:
-            clean_png, img = imaging.reencode(raw)
-        except Exception:  # not a decodable image
-            g.status, g.input_quality = "rejected", {"ok": False, "issues": ["unreadable_image"]}
-            return
-        quality = imaging.input_quality(img)
-
-        if not settings.use_mock_ai:
-            from app.ai.providers.openai_provider import moderate_image
-
-            mod = moderate_image(clean_png)
-            if mod["flagged"]:
-                g.status = "rejected"
-                g.input_quality = {**quality, "ok": False, "issues": ["moderation"], "moderation": mod}
-                return
-
-        clean_key = g.source_keys[0].rsplit(".", 1)[0] + "-clean.png"
-        storage.put_bytes(clean_key, clean_png)
-        g.clean_key = clean_key
-        g.input_quality = quality
-        g.Apparel_json = {
-            "category": g.category,
-            "colours": imaging.dominant_colours(img, k=3),
-            "analysed_at": datetime.now(UTC).isoformat(),
-        }
-        if len(g.source_keys) > 1:
-            try:
-                g.Apparel_json = {**g.Apparel_json, **back_view_fields(g.source_keys[1])}
-            except BackPhotoRejected as exc:
-                g.status, g.input_quality = "rejected", {"ok": False, "issues": [str(exc)]}
-                return
-        g.signature = imaging.signature(img)
-        # Only hard issues reject; warnings are stored in input_quality and shown to the user
-        g.status = "rejected" if quality["issues"] else "ready"
+    from app.workers.garment_analysis import analyse
+    analyse(Apparel_id)
 
 
 ANALYSIS_UNAVAILABLE = "analysis_unavailable"  # the check itself failed (provider down, expired key): not the photo
@@ -225,15 +191,14 @@ ANALYSIS_TIMEOUT = timedelta(minutes=10)
 
 
 def fail_Apparel_analysis(Apparel_id: uuid.UUID, reason: str) -> bool:
-    """End an analysis that cannot finish, so the upload never stays 'analysing' (the web app waits on it).
-    Rejected with issue analysis_unavailable: the user can upload again, or re-analyse the same photo."""
+    """Fail closed if a task could not start or a scan timed out. Never publish provider errors to customers."""
     with sync_session() as db:
         res = db.execute(
             update(Apparel)
-            .where(Apparel.id == Apparel_id, Apparel.status.in_(("uploaded", "analysing")))
+            .where(Apparel.id == Apparel_id, Apparel.status.in_(ACTIVE))
             .values(
-                status="rejected",
-                input_quality={"ok": False, "issues": [ANALYSIS_UNAVAILABLE], "error": reason[:300]},
+                status="FAILED",
+                input_quality={"ok": False, "issues": [ANALYSIS_UNAVAILABLE]},
             )
             .execution_options(synchronize_session=False)
         )
@@ -248,7 +213,9 @@ def stuck_Apparels() -> list[uuid.UUID]:
     with sync_session() as db:
         return list(
             db.scalars(
-                select(Apparel.id).where(Apparel.status.in_(("uploaded", "analysing")), Apparel.created_at < cutoff)
+                select(Apparel.id).where(Apparel.status.in_(ACTIVE), func.coalesce(
+                    cast(Apparel.Apparel_json["stage_changed_at"].astext, DateTime(timezone=True)),
+                    Apparel.created_at) < cutoff)
             ).all()
         )
 
@@ -329,6 +296,19 @@ def apparel_inputs(clean_key: str) -> tuple[bytes, list[float]]:
     return png, Apparel_reference_signature(png)
 
 
+def previous_version(output, room: bool) -> tuple[bytes, str] | None:
+    """The image a redo replaces, prepared like every other input: something to compare against, never to edit."""
+    if not (settings.feedback_send_previous and room and output.redo_count and output.image_key):
+        return None
+    try:
+        return imaging.provider_image(
+            storage.get_bytes(output.image_key), settings.provider_input_max_side, settings.provider_reference_format
+        )
+    except Exception:  # the correction still works without it
+        log.warning("previous version of %s not available", output.id, exc_info=True)
+        return None
+
+
 MAX_INPUT_IMAGES = 8  # product + brand model photos + style reference sent to the provider
 MAX_BRAND_MODEL_REFS = 3  # upper bound; settings.max_brand_model_refs picks how many are sent
 
@@ -407,7 +387,9 @@ def image_size(png: bytes) -> list[int] | None:
         return None
 
 
-def record_attempt(db: Session, output_id: uuid.UUID, *, redo_count: int, redo_reasons: list, **fields) -> None:
+def record_attempt(
+    db: Session, output_id: uuid.UUID, *, redo_count: int, redo_reasons: list, **fields
+) -> OutputAttempt:
     """Append this generation to output_attempts. The attempt it replaces (if any) becomes 'replaced_by_redo' with
     the reason of the latest redo. Call inside the transaction that wrote outputs.image_key: that UPDATE holds the
     output's row lock, so attempt numbers cannot race."""
@@ -422,7 +404,10 @@ def record_attempt(db: Session, output_id: uuid.UUID, *, redo_count: int, redo_r
     last_no = db.scalar(
         select(func.coalesce(func.max(OutputAttempt.attempt_no), 0)).where(OutputAttempt.output_id == output_id)
     )
-    db.add(OutputAttempt(output_id=output_id, attempt_no=last_no + 1, outcome="current", **fields))
+    attempt = OutputAttempt(output_id=output_id, attempt_no=last_no + 1, outcome="current", **fields)
+    db.add(attempt)
+    db.flush()
+    return attempt
 
 
 def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid.UUID | None = None) -> str:
@@ -440,8 +425,17 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
     subject_source = None  # photoshoots under match: who set each subject field (prompts.subject_source)
     locked_plan = None  # reference-locked photoshoots (app.locked): the edit of the chosen library photograph
     locked_meta: dict[int, dict] = {}  # per try: the composite's hashes and changed-pixel report
+    identity_plan = None  # Shoot Option 2 (app.identity): the selected model placed in the chosen photograph
     with sync_session() as db:
         shoot = db.get(Shoot, shoot_id)
+        if shoot.Apparel_id:
+            garment = db.get(Apparel, shoot.Apparel_id)
+            try:
+                proof = require_verified(garment)
+                if shoot.preset_snapshot.get("garment_verification") != proof:
+                    raise ValueError("Garment verification changed; create a new shoot")
+            except Exception as exc:
+                raise PermanentProviderError("garment_not_verified: scan the source image again") from exc
         from app.ai.tools import registry
 
         engine = registry[shoot.tool]() if shoot.tool != "photoshoot" else None
@@ -476,6 +470,49 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
             input_prep_ms = None  # tools fetch their inputs in the block above, mixed with other work
             previous_preview = output.preview_key
             style_strength = None
+        elif identity.is_identity(shoot.params):
+            apparel = db.get(Apparel, shoot.Apparel_id)
+            if _spend_today(db) >= settings.daily_ai_spend_cap_usd:
+                raise PermanentProviderError("daily AI spend cap reached")
+            output = db.get(Output, output_id)
+            chosen = identity_store.selection(db, shoot_id)
+            if chosen is None:  # never generate somebody else instead
+                raise PermanentProviderError("identity_missing: this shoot has no selected model")
+            if chosen.authorization_status != "authorized":
+                raise PermanentProviderError("This model is no longer available")
+            head_rows = identity_store.heads(db, chosen.model_id, chosen.version)
+            collection = db.scalar(select(ModelIdentity.collection).where(ModelIdentity.id == chosen.model_id))
+            release_connection(db)
+            prep_started = time.perf_counter()
+            previous_preview = output.preview_key
+            style_entry = style_library.get_entry(chosen.reference_image_id)
+            Apparel_png, g_sig = apparel_inputs(garment_input_key(apparel, style_entry))
+            model_images = [
+                identity_engine.ModelImage(h.viewing_angle, h.quality, h.sha256, storage.get_bytes(h.storage_key))
+                for h in head_rows
+            ]
+            try:
+                identity_plan = identity_engine.plan(
+                    style_entry, collection, apparel.category, apparel.Apparel_json, Apparel_png, model_images
+                )
+            except identity_engine.IdentityRefused as exc:
+                raise PermanentProviderError(str(exc)) from exc
+            identity_expected = {
+                "expected_master_png": style_library.library_png((shoot.params or {}).get("style_id")),
+                "expected_garment_png": apparel_inputs(shoot.source_keys[0])[0] if shoot.source_keys else b"",
+                "expected_model_shas": {h.sha256 for h in head_rows},
+            }
+            sent_product, _ = sent_image(Apparel_png, settings.provider_product_max_side, "png")
+            sent_refs = [(m.png, "image/png") for m in identity_plan.model_images]
+            image_labels = identity_plan.labels
+            input_sizes = [image_size(b) for b in (identity_plan.base_png, sent_product, *(b for b, _ in sent_refs))]
+            input_bytes = len(identity_plan.base_png) + len(sent_product) + sum(len(b) for b, _ in sent_refs)
+            input_prep_ms = int((time.perf_counter() - prep_started) * 1000)
+            prompt = identity_plan.prompt
+            refs_used = []
+            style_strength = None
+            g_json, g_category = apparel.Apparel_json, apparel.category
+            preset_kind = shoot.preset_snapshot.get("kind", "studio")
         elif locked.is_locked(shoot.params):
             # Reference-locked: the chosen library photograph itself is edited and only the garment changes. The
             # look, camera, light, copy_look, brand model and custom text stored on the shoot are never read here,
@@ -639,7 +676,12 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
                 log.warning("could not delete partial preview %s", key)
         partial_keys.clear()
 
+    edit = locked_plan or identity_plan  # both edit the library photograph itself
     best = None
+    best_rank: tuple | None = None
+    base_prompt = None if engine else prompt  # image tools build their own text
+    corrected: dict[int, corrections.Applied] = {}  # per try: the prompt sent and the problems it addresses
+    previous = None if engine else previous_version(output, 2 + len(sent_refs) < MAX_INPUT_IMAGES)
     tries: list[dict] = []
     provider_ms = qa_ms = 0
     started = time.perf_counter()
@@ -661,19 +703,28 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
                     report = engine.qa(shoot, image, params)
             else:
                 # locked: no streamed partials (a raw frame is padded and not composited yet)
-                partials = 0 if locked_plan else settings.provider_partial_images
+                partials = 0 if edit else settings.provider_partial_images
+                # images before it: the library photograph (locked only), the product, the references
+                position_of_previous = (1 if edit else 0) + 1 + len(sent_refs) + 1
+                fix = corrected[attempt] = corrections.apply(
+                    base_prompt, workspace_id=shoot.workspace_id, output_id=output_id, category=g_category,
+                    redo_reason=(output.redo_reasons[-1] or {}).get("reason") if output.redo_reasons else None,
+                    previous_image=position_of_previous if previous else None, legacy=edit is None,
+                )  # fmt: skip
+                prompt = fix.prompt
+                refs_now = [*sent_refs, previous] if fix.shows_previous else sent_refs
                 req = GenerationRequest(
                     prompt=prompt,
                     Apparel_png=sent_product,
-                    reference_pngs=[b for b, _ in sent_refs],
-                    reference_mimes=[m for _, m in sent_refs],
-                    size=locked_plan.placement.size_str if locked_plan else settings.image_size,
+                    reference_pngs=[b for b, _ in refs_now],
+                    reference_mimes=[m for _, m in refs_now],
+                    size=edit.placement.size_str if edit else settings.image_size,
                     quality=quality_for(shoot),
                     nonce=nonce,
                     preset_kind=shoot.preset_snapshot.get("kind", "studio"),
                     partial_images=partials,
-                    base_png=locked_plan.base_png if locked_plan else None,
-                    mask_png=locked_plan.mask_png if locked_plan else None,
+                    base_png=edit.base_png if edit else None,
+                    mask_png=edit.mask_png if edit else None,
                 )
                 result = _generate_with_fallback(shoot, req, on_partial if partials > 0 else None)
                 if locked_plan:
@@ -681,6 +732,10 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
                     comp = locked_engine.finish(locked_plan, result.image_png)
                     result.image_png = comp.png
                     locked_meta[attempt] = locked_engine.composite_meta(comp)
+                elif identity_plan:
+                    finished = identity_engine.finish(identity_plan, result.image_png)
+                    result.image_png = finished.png
+                    locked_meta[attempt] = identity_engine.finish_meta(finished)
                 qa_started = time.perf_counter()
                 report = qa.score(
                     g_json,
@@ -696,6 +751,10 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
                         expected_garment_png=locked_expected[1], colour_score=report["score"],
                     )  # fmt: skip
                     report[REPORT_KEY] = qrep.to_dict()
+                elif identity_plan:
+                    report[REPORT_KEY] = identity_engine.report(
+                        identity_plan, finished, colour_score=report["score"], **identity_expected
+                    ).to_dict()
             try_qa_ms = int((time.perf_counter() - qa_started) * 1000)
             qa_ms += try_qa_ms
             provider_ms += getattr(result, "latency_ms", 0) or 0
@@ -713,18 +772,30 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
                 }
             )
             candidate = (report["score"], result, report, nonce, attempt)
-            if best is None or candidate[0] > best[0]:
-                best = candidate
-            if report["score"] >= settings.qa_retry_threshold:
+            # Option 2: an image of the wrong person never beats one of the right person, and gets the one retry too
+            wrong = identity_plan is not None and identity_engine.wrong_person(report[REPORT_KEY])
+            rank = (not wrong, report["score"])
+            if best_rank is None or rank > best_rank:
+                best, best_rank = candidate, rank
+            if report["score"] >= settings.qa_retry_threshold and not wrong:
                 break
 
     except BaseException:
         drop_partials(restore=True)  # a failed try never leaves a half-rendered frame as the image
         raise
 
+    if not best_rank[0]:
+        raise PermanentProviderError(identity_engine.WRONG_PERSON)  # fails this image and returns its credit
     score, result, report, nonce, attempt = best
+    fix = corrected.get(attempt)
+    addressed: list[str] = []
+    if fix:
+        prompt, addressed = fix.prompt, fix.problems
+    if fix and fix.shows_previous:
+        image_labels, input_sizes = [*image_labels, "PREVIOUS VERSION"], [*input_sizes, image_size(previous[0])]
+        input_bytes += len(previous[0])
     status = qa_status(score)
-    if locked_plan and not gate_for_output(report).accepted:
+    if edit and not gate_for_output(report).accepted:
         status = "needs_review"  # a mandatory check is FAIL or UNKNOWN: shown, but keep and download refuse it
     generate_ms = int((time.perf_counter() - started) * 1000)
 
@@ -791,6 +862,14 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
                         if locked_plan
                         else {}
                     ),
+                    **(
+                        {"identity": {**identity_plan.meta, **locked_meta.get(attempt, {}),
+                                      "model_id": str(chosen.model_id), "model_version": chosen.version}}
+                        if identity_plan
+                        else {}
+                    ),
+                    **({"corrections": addressed, "corrections_version": corrections.VERSION} if addressed else {}),
+                    **({"correction_issues": fix.issues} if fix and fix.issues else {}),
                     "preview": shown["meta"],
                     **result.meta,
                 },
@@ -812,7 +891,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
         db.execute(text(f"UPDATE outputs SET {_CLEAR_LEASE} WHERE id = :id"), {"id": output_id})
         total_ms = int((time.perf_counter() - started) * 1000)
         # Same transaction as image_key: the attempt history can never disagree with the output
-        record_attempt(
+        stored = record_attempt(
             db,
             output_id,
             redo_count=row.redo_count,
@@ -848,6 +927,18 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
                 "task_ms": int((time.perf_counter() - task_started) * 1000),  # whole generate_output incl. prep
             },
         )
+        if identity_plan:
+            identity_store.update_validation(db, shoot.id)
+        judge_job = None
+        if fix and fix.feedback_id:
+            judge_job = outcomes.open_outcome(
+                db, workspace_id=shoot.workspace_id, output_id=output_id, feedback_id=fix.feedback_id,
+                issues=fix.issues, after=stored,
+            )  # fmt: skip
+    if judge_job:
+        from app.workers import outbox
+
+        outbox.nudge(judge_job)
     drop_partials(restore=False)  # the final preview replaced them
     emit(shoot_id, type="output", output_id=str(output_id), status=status, qa_score=score)
     return status
@@ -876,7 +967,7 @@ def rescore_output(output_id: uuid.UUID) -> str | None:
         shoot_id = shoot.id
         release_connection(db)
         style_entry = style_library.get_entry((out.generation_meta or {}).get("style_reference"))
-        if (out.generation_meta or {}).get("reference_locked"):
+        if (out.generation_meta or {}).get("reference_locked") or (out.generation_meta or {}).get("identity"):
             style_entry = None  # the library photo is the base image, not a style to score against
 
     g_sig = Apparel_reference_signature(storage.get_bytes(clean_key))
@@ -945,10 +1036,15 @@ def finish_shoot(shoot_id: uuid.UUID) -> str:
             return "processing"
         ok = any(s in ("ready", "needs_review") for s in statuses)
         new_status = "done" if ok else "failed"
+        error = None if ok else "No image could be generated"
+        if not ok and db.scalar(select(Output.id).where(
+            Output.shoot_id == shoot_id, Output.qa_details["error"].astext == identity_engine.WRONG_PERSON
+        ).limit(1)):  # fmt: skip
+            error = f"{identity_engine.WRONG_PERSON}. Your credits were returned."
         res = db.execute(
             update(Shoot)
             .where(Shoot.id == shoot_id, Shoot.status == "processing")
-            .values(status=new_status, error=None if ok else "No image could be generated", updated_at=func.now())
+            .values(status=new_status, error=error, updated_at=func.now())
         )
         if res.rowcount and not ok:
             shoot = db.get(Shoot, shoot_id)

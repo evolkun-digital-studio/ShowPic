@@ -10,10 +10,12 @@ from app.core.config import settings
 from app.core.errors import register_error_handlers
 from app.core.redis import async_redis
 from app.db.session import async_engine
+from app.learning.router import router as feedback_router
 from app.modules.admin.router import public_router as homepage_router
 from app.modules.admin.router import router as admin_router
 from app.modules.admin.router import workspace_router as workspace_admin_router
 from app.modules.admin.auth import router as admin_auth_router
+from app.modules.admin.settings import router as admin_settings_router
 from app.modules.admin.blogs import admin as admin_blogs_router
 from app.modules.admin.blogs import public as public_blogs_router
 from app.modules.auth.router import account_router
@@ -25,6 +27,8 @@ from app.modules.files.router import router as files_router
 from app.modules.garments.router import router as Apparels_router
 from app.modules.presets.router import router as presets_router
 from app.modules.shoots.router import router as shoots_router
+from app.modules.model_identities.router import admin_router as model_identities_admin_router
+from app.modules.model_identities.router import router as model_identities_router
 from app.modules.style_library.router import admin_router as style_library_admin_router
 from app.modules.style_library.router import router as style_library_router
 
@@ -73,11 +77,15 @@ for r in (
     files_router,
     admin_router,
     admin_auth_router,
+    admin_settings_router,
+    feedback_router,
     workspace_admin_router,
     datasets_router,
     homepage_router,
     style_library_router,
     style_library_admin_router,
+    model_identities_router,
+    model_identities_admin_router,
     admin_blogs_router,
     public_blogs_router,
 ):

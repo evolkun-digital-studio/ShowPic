@@ -56,6 +56,15 @@ class LockedPlan:
         return int(sha256(f"{self.meta.get('master_sha256')}:{self.garment_sha256}".encode())[:8], 16)
 
 
+def physique_for(entry: dict, slot: str) -> str | None:
+    """Which prompt.PHYSIQUE_CHANGE applies, None = the body stays as photographed. The build shows through an
+    upper-body garment; for trousers the visible top must stay exactly as it is."""
+    gender = entry.get("subject_gender")
+    if not settings.locked_physique or slot == "lower" or gender == "none":
+        return None
+    return "man" if gender == "man" else "woman"  # androgynous: the milder wording
+
+
 def plan(
     entry: dict | None, category: str | None, garment_meta: dict | None, garment_png: bytes,
     *, face_refresh: bool | None = None,
@@ -74,6 +83,7 @@ def plan(
     face = (settings.locked_face_refresh if face_refresh is None else face_refresh) and preflight.view(entry) != "back"
     # An approved mask bundle copies the surroundings back from the master, so a rebuilt scene would be cut up by it
     scene = settings.locked_scene_variation and bundle is None
+    physique = physique_for(entry, decision.slot) if bundle is None else None  # a bundle copies the body back
     reference_upper_layer = preflight.has_visible_upper_underlayer(entry, decision.slot)
     p = canvas.place(master.size, settings.locked_canvas)
     base_png = _png(canvas.to_canvas(master, p))
@@ -94,6 +104,7 @@ def plan(
             face_refresh=face,
             face_variation=settings.locked_face_variation and preflight.view(entry) != "back",
             scene_variation=scene,
+            physique=physique,
             remove_reference_upper_layers=reference_upper_layer,
         ),
         meta={
@@ -112,6 +123,7 @@ def plan(
             "face_refresh": face,
             "face_variation": settings.locked_face_variation and preflight.view(entry) != "back",
             "scene_variation": scene,
+            "physique": physique,
             "reference_upper_layer_detected": reference_upper_layer,
         },
     )
@@ -124,8 +136,9 @@ def finish(lp: LockedPlan, provider_png: bytes) -> composite.CompositeResult:
         on_grid = canvas.from_canvas(colour.to_srgb(r), lp.placement)
     report = None
     scene = bool(lp.meta.get("scene_variation"))
-    # never over a rebuilt scene: the restore would put patches of the old surroundings back
-    restore = settings.locked_restore_reference and lp.bundle is None and not scene
+    physique = bool(lp.meta.get("physique"))
+    # never over a rebuilt scene or a changed build: the restore would put patches of the old photo back
+    restore = settings.locked_restore_reference and lp.bundle is None and not scene and not physique
     if settings.locked_skin_match or settings.locked_grain_match or restore:
         b = lp.bundle
         face_editable = lp.face_refresh and (b is None or b.face is not None)
@@ -148,6 +161,8 @@ def finish(lp: LockedPlan, provider_png: bytes) -> composite.CompositeResult:
                 report["restore"] = {"applied": False, "reason": "mask_bundle"}
             elif scene:
                 report["restore"] = {"applied": False, "reason": "scene_variation"}
+            elif physique:
+                report["restore"] = {"applied": False, "reason": "physique"}
             elif not settings.locked_restore_reference:
                 report["restore"] = {"applied": False, "reason": "no_mask_bundle"}
         except Exception as exc:  # finishing is an improvement, never a reason to lose the image
@@ -176,6 +191,7 @@ def quality_report(
         face_refresh=lp.face_refresh,
         face_variation=bool(lp.meta.get("face_variation")),
         scene_variation=bool(lp.meta.get("scene_variation")),
+        physique=bool(lp.meta.get("physique")),
     )
 
 

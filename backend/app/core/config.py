@@ -9,6 +9,30 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     environment: str = "local"
+    # Per-workspace preference ranking; uses existing QA numbers, never uploaded photographs or identity features.
+    learning_min_labels: int = Field(default=50, ge=20)
+    learning_min_per_class: int = Field(default=10, ge=4)
+    learning_min_garments: int = Field(default=10, ge=5)
+    learning_min_auc_gain: float = Field(default=0.03, ge=0.0, le=1.0)
+    learning_max_examples: int = Field(default=2000, ge=50, le=10000)
+    learning_workspaces_per_tick: int = Field(default=5, ge=1, le=20)
+    # A problem reported on this many of the latest rated images of a garment type is corrected in the next shoots
+    learning_correction_min_images: int = Field(default=2, ge=1)
+    learning_correction_window: int = Field(default=30, ge=5, le=200)
+    # Written feedback (app.learning.interpret): turns the comment into a fixed vocabulary of corrections. One short text
+    # call per saved comment (about $0.0002). Empty, or no OPENAI_API_KEY = the built-in keyword rules.
+    feedback_model: str = "gpt-6-luna"
+    feedback_rate_limit_per_minute: int = Field(default=60, ge=1)
+    feedback_undo_hours: int = Field(default=24, ge=1)  # a deleted comment can be restored this long, then is erased
+    # A regeneration with corrections also sends the previous version, as an extra input image to compare against
+    feedback_send_previous: bool = True
+    # Vision model that compares both versions with the garment after a corrected regeneration. Empty = off: logo,
+    # sleeves, fabric, fit and lighting are then recorded as unknown. Costs one extra call per corrected image.
+    feedback_judge_model: str = ""
+    # A problem counts as a general weakness only when this many separate workspaces and images report it
+    global_min_workspaces: int = Field(default=5, ge=3)
+    global_min_images: int = Field(default=20, ge=5)
+    global_min_share: float = Field(default=0.15, gt=0.0, le=1.0)  # of the rated images of that garment type
     jwt_secret: str = "dev-secret-change-me"
     jwt_expiry_minutes: int = 60 * 24
     cors_origins: str = "http://localhost:3000"
@@ -46,6 +70,10 @@ class Settings(BaseSettings):
     max_upload_bytes: int = 20 * 1024 * 1024
 
     openai_api_key: str = ""
+    # Explicit opt-in: no billable scanning calls until an operator selects a vision-capable model.
+    garment_vision_model: str = ""
+    garment_vision_timeout_seconds: int = Field(default=20, ge=2, le=60)
+    garment_min_recognizable_side: int = Field(default=256, ge=128, le=400)
     image_model_final: str = "gpt-image-2.6-sunburst"
     image_model_preview: str = "gpt-image-2.6-flare"
     image_size: str = "1024x1536"
@@ -59,6 +87,10 @@ class Settings(BaseSettings):
     # showing the library photo's exact location. Ignored for a photo with an approved mask bundle, whose
     # compositor copies the original surroundings back. False = the background is kept as photographed.
     locked_scene_variation: bool = True
+    # A slightly more athletic build (5-10 %) than the library photo's, same height, stance and garment fit. Only when
+    # the garment covers the upper body, and never with an approved mask bundle, which copies the original body back.
+    # False = the body is kept as photographed.
+    locked_physique: bool = True
 
     image_quality: str = "high"  # the "final" route (every preset today)
     image_quality_preview: str = "medium"  # the "preview" route (no preset routes there yet: image_model_preview)
@@ -127,6 +159,17 @@ class Settings(BaseSettings):
     # image model is unverified: turn on only after one authorised test call.
     locked_canvas: Literal["standard", "native"] = "standard"
 
+    # Shoot Option 2 (app.identity). Path of the SFace face comparison model (OpenCV zoo, Apache 2.0). Empty or missing
+    # file = every identity comparison is UNKNOWN; nothing is assumed to match.
+    identity_face_model: str = ""
+    # Similarity (cosine, 0-1) from which the generated face counts as the selected model. Leave empty until it was set
+    # on human-reviewed photos of authorised models: a high score is then recorded, but stays UNKNOWN.
+    identity_match_threshold: float | None = None
+    # Below this the face is clearly another person and the image is never delivered (OpenCV's published limit is 0.363).
+    identity_reject_threshold: float = 0.30
+    # Put the reference photograph's own background back around the person where the two line up (app.identity.protect)
+    identity_restore_background: bool = True
+
     qa_pass_threshold: float = 0.80
     qa_review_threshold: float = 0.65
     # A second provider call is made only when the first image scores below this (it still needs review below
@@ -154,7 +197,8 @@ class Settings(BaseSettings):
 
     # Version of the "use my generated images to improve ShowPic's models" text shown in Settings. Raise it when the
     # wording changes; workspaces.consent_policy_version records which text an owner agreed to.
-    ml_consent_policy_version: str = "2026-12-22"
+    ml_consent_policy_version: str = "2026-12-30"
+    training_consent_policy_version: str = "2026-12-31"  # the separate text for uploaded photos + written feedback
     # Dataset exports (exports.build_dataset writes, GET /v1/admin/datasets lists); relative to the working dir (/app)
     dataset_dir: str = "datasets"
     # MLflow tracking server (app.ml.tracking); empty = MLflow's own default (MLFLOW_TRACKING_URI or ./mlruns)

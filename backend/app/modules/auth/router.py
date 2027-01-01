@@ -10,7 +10,7 @@ from app.core.config import settings
 from app.core.errors import AppError
 from app.core.redis import rate_limit
 from app.core.security import CurrentUser, create_token, current_user, hash_password, require_role, verify_password
-from app.db.models import AuditLog, Member, User, Workspace
+from app.db.models import AuditLog, Member, TrainingConsent, User, Workspace
 from app.db.session import get_db
 from app.modules.credits import ledger
 
@@ -144,11 +144,14 @@ async def get_ml_consent(user: CurrentUser = Depends(current_user), db: AsyncSes
 async def set_ml_consent(
     body: MlConsentIn, user: CurrentUser = Depends(require_role("owner")), db: AsyncSession = Depends(get_db)
 ):
-    """Opt in to (or out of) using this workspace's generated images to improve ShowPic's models. Only the dataset
-    views read it; turning it off removes the workspace from every export made afterwards. Every change is audited."""
+    """Workspace consent for dataset exports and preference learning. Withdrawal erases local learning data."""
     ws = await db.get(Workspace, user.workspace_id, with_for_update=True)
     before = {"ml_consent": ws.ml_consent, "consent_policy_version": ws.consent_policy_version}
     if body.ml_consent != ws.ml_consent:
+        if not body.ml_consent:
+            from app.learning.runtime import purge_workspace
+
+            await db.run_sync(lambda session: purge_workspace(session, ws.id))
         ws.ml_consent = body.ml_consent
         ws.ml_consent_at = datetime.now(UTC) if body.ml_consent else None
         ws.consent_policy_version = settings.ml_consent_policy_version if body.ml_consent else None
@@ -166,3 +169,53 @@ async def set_ml_consent(
         await db.commit()
         await db.refresh(ws)
     return _consent_out(ws)
+
+
+# ---------------------------------------------------------------- training consent (uploaded photos, written feedback)
+class TrainingConsentIn(BaseModel):
+    training_consent: bool
+
+
+async def _training_out(db: AsyncSession, ws: Workspace) -> dict:
+    """Valid only under the current ML consent: withdrawing that one ends this one too, and agreeing to it again
+    does not bring this one back (the dataset view applies the same rule)."""
+    row = await db.get(TrainingConsent, ws.id)
+    on = bool(row and ws.ml_consent and ws.ml_consent_at and row.granted_at >= ws.ml_consent_at)
+    return {"training_consent": on, "granted_at": row.granted_at if on else None, "requires_ml_consent": not ws.ml_consent}
+
+
+@account_router.get("/workspace/training-consent")
+async def get_training_consent(user: CurrentUser = Depends(current_user), db: AsyncSession = Depends(get_db)):
+    return await _training_out(db, await db.get(Workspace, user.workspace_id))
+
+
+@account_router.patch("/workspace/training-consent")
+async def set_training_consent(
+    body: TrainingConsentIn, user: CurrentUser = Depends(require_role("owner")), db: AsyncSession = Depends(get_db)
+):
+    ws = await db.get(Workspace, user.workspace_id, with_for_update=True)
+    before = await _training_out(db, ws)
+    if body.training_consent and not ws.ml_consent:
+        raise AppError("ml_consent_required", "Allow model improvement first", 409)
+    if body.training_consent != before["training_consent"]:
+        row = await db.get(TrainingConsent, ws.id)
+        if body.training_consent:
+            row = row or TrainingConsent(workspace_id=ws.id)
+            row.granted_at, row.policy_version = datetime.now(UTC), settings.training_consent_policy_version
+            db.add(row)
+        else:
+            await db.delete(row)
+        db.add(
+            AuditLog(
+                actor_id=user.user_id,
+                workspace_id=user.workspace_id,
+                action="training_consent_on" if body.training_consent else "training_consent_off",
+                entity="workspace",
+                entity_id=str(user.workspace_id),
+                before={"training_consent": before["training_consent"]},
+                after={"training_consent": body.training_consent,
+                       "policy_version": settings.training_consent_policy_version},
+            )
+        )
+        await db.commit()
+    return await _training_out(db, ws)

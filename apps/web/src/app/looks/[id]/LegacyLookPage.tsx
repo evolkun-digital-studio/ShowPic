@@ -7,6 +7,7 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import { Bookmark, Download, Loader2, Share2, UserRoundPlus } from "lucide-react";
 import { ActionTile, Card, ErrorBox, Img, Pill, StudioShell, btnPrimary, btnSecondary, cx } from "@/components/studio/StudioShell";
 import { ApiError, api, type RedoReason } from "@/lib/api";
+import { ImageFeedback, type SaveDraft } from "@/components/ImageFeedback";
 import { ProtectedImage } from "@/components/ProtectedImage";
 import { getShoot, isLookSaved, regenerateLook, toggleSavedLook } from "@/lib/studio-api";
 import type { ShootResult, ShotImage } from "@/lib/types";
@@ -70,6 +71,7 @@ function Look() {
   const [notice, setNotice] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const saveDraft = useRef<SaveDraft | null>(null);
 
   const data = shoot.data;
   const current = data?.images.find((i) => i.id === selected) ?? data?.images[0];
@@ -107,6 +109,12 @@ function Look() {
     const img = current!;
     setRegenError(null);
     setRegenerating(true);
+    // Text the customer typed but did not save counts too: it would be ignored otherwise
+    if (saveDraft.current && !(await saveDraft.current())) {
+      setRegenError("Your feedback could not be saved, so nothing was regenerated.");
+      setRegenerating(false);
+      return;
+    }
     setNotice("Regenerating this image…");
     try {
       const fresh = await regenerateLook(data!.id, img.id, reason ?? "other");
@@ -224,6 +232,11 @@ function Look() {
             </div>
             <Link href="/shoot" className="inline-flex min-h-[44px] items-center text-[13px] font-semibold text-sp-text underline-offset-4 hover:underline lg:inline lg:min-h-0">Change apparel</Link>
           </Card>
+
+          {/* demo images have no position and nothing on the server to rate */}
+          {current.position !== undefined && !isRegenerating(current) && (
+            <ImageFeedback key={`${current.id}-${current.redoCount ?? 0}`} shootId={data.id} outputId={current.id} version={current.redoCount ?? 0} saveDraftRef={saveDraft} />
+          )}
 
           <Card className="!p-5 sm:!p-6">
             <div>

@@ -26,7 +26,7 @@ import math
 import threading
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 from app.ai import imaging
 from app.core.config import settings
@@ -156,6 +156,18 @@ def style_match(
     }
 
 
+def garment_sharpness(img: Image.Image, mask: np.ndarray) -> float | None:
+    """Variance of the Laplacian inside the garment, away from its outline (an outline is sharp whatever the cloth is).
+    Comparable only between images of the same size, garment and framing."""
+    inner = Image.fromarray(mask.astype(np.uint8) * 255).filter(ImageFilter.MinFilter(5))
+    inside = np.asarray(inner.resize(img.size, Image.NEAREST))[1:-1, 1:-1] > 127
+    if inside.sum() < 1000:
+        return None
+    gray = np.asarray(img.convert("L"), dtype=np.float32)
+    lap = gray[1:-1, 1:-1] * -4 + gray[:-2, 1:-1] + gray[2:, 1:-1] + gray[1:-1, :-2] + gray[1:-1, 2:]
+    return round(float(lap[inside].var()), 2)
+
+
 def score(
     Apparel_json: dict,
     Apparel_signature: list[float] | None,
@@ -201,4 +213,11 @@ def score(
         "signature": out_sig,
         "mask_source": mask_source,
         "mask_coverage": round(float(mask.mean()), 4),
+        # not scored: compared between two versions of one image (app.learning.outcomes)
+        "sharpness": garment_sharpness(output, mask),
+        "lightness_gap": (
+            round(float(max(out_colours, key=lambda c: c["share"])["lab"][0]) - float(ref["lab"][0]), 2)
+            if ref and out_colours
+            else None
+        ),
     }

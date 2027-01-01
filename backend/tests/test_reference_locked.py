@@ -308,10 +308,12 @@ def test_legacy_params_are_unchanged_without_the_flag():
 async def _apparel(client, h, category: str) -> dict:
     key = await upload(client, h, Apparel_photo())
     body = {"name": "Garment", "category": category, "source_keys": [key]}
-    r = await client.post("/v1/Apparels", headers=h, json=body)
+    from tests.vision_fixtures import classified_as
+    with classified_as(category if category != "other" else "shirt"):
+        r = await client.post("/v1/Apparels", headers=h, json=body)
     assert r.status_code == 201, r.text
     g = (await client.get(f"/v1/Apparels/{r.json()['id']}", headers=h)).json()
-    assert g["status"] == "ready", g
+    assert g["status"] == "VERIFIED", g
     return g
 
 
@@ -587,10 +589,53 @@ def test_a_mask_bundle_turns_scene_variation_off(monkeypatch, tmp_path):
     lp = locked_engine.plan(style_library.get_entry(FULL_FRONT), "top", {}, b"garment-bytes")
     assert lp.bundle is not None
     assert lp.meta["scene_variation"] is False and "SCENE VARIATION" not in lp.prompt
+    assert lp.meta["physique"] is None and "PHYSIQUE" not in lp.prompt  # the original body is copied back too
 
 
-# ---------------------------------------------------------------- garment category is an explicit choice
-# Regression (audit 2026-12-28): the upload defaulted to "top", and jeans sent that way came back as a jacket.
+# ---------------------------------------------------------------- a slightly more athletic build
+
+
+@pytest.mark.parametrize("face", [False, True])
+@pytest.mark.parametrize("scene", [False, True])
+@pytest.mark.parametrize("who", ["man", "woman"])
+def test_the_physique_prompt_never_calls_the_old_body_final(who, scene, face):
+    kw = {"face_refresh": face, "face_variation": face, "scene_variation": scene}
+    text = locked_prompt.build("upper", physique=who, **kw)
+    assert "PHYSIQUE: make" in text and "GARMENT ON THIS BUILD:" in text and "{" not in text
+    for conflict in ("every pixel", "one other area", "Nothing below the chin", "existing pose and body",
+                     "that is not that garment stays"):
+        assert conflict not in text
+    assert ("Below the chin only" in text) is face  # the sentence was really swapped
+    assert "the build described under PHYSIQUE" in text
+    assert ("SCENE VARIATION:" in text) is scene and ("repaint their face" in text) is face
+    assert ("fuller chest" in text) is (who == "man")
+    low = _without_face_blocks(text).lower()
+    assert [w for w in locked_prompt.forbidden_terms() if w in low] == []
+    assert "PHYSIQUE" not in locked_prompt.build("upper", **kw)
+
+
+def test_the_physique_follows_the_setting_the_slot_and_the_person(monkeypatch):
+    monkeypatch.setattr(settings, "locked_physique", True)
+    choose = locked_engine.physique_for
+    assert choose({"subject_gender": "man"}, "upper") == "man"
+    for gender in ("woman", "androgynous"):
+        assert choose({"subject_gender": gender}, "full") == "woman"
+    assert choose({"subject_gender": "none"}, "upper") is None
+    assert choose({"subject_gender": "man"}, "lower") is None  # the visible top stays as photographed
+    entry = {**style_library.get_entry(FULL_FRONT), "subject_gender": "man"}
+    lp = locked_engine.plan(entry, "top", {}, b"garment-bytes")
+    assert lp.meta["physique"] == "man" and "fuller chest" in lp.prompt
+    rep = locked_engine.quality_report(
+        lp, locked_engine.finish(lp, lp.base_png), expected_master_png=lp.master_png,
+        expected_garment_png=b"garment-bytes",
+    )  # fmt: skip
+    assert not next(c for c in rep.checks if c.name == "physique").mandatory
+    monkeypatch.setattr(settings, "locked_physique", False)
+    assert choose({"subject_gender": "man"}, "upper") is None
+
+
+# ---------------------------------------------------------------- detected category controls generation
+# Upload hints remain valid API metadata, but visual classification is authoritative.
 
 
 @pytest.mark.asyncio(loop_scope="session")
@@ -613,17 +658,16 @@ WEB_CATEGORIES = {"top": "upper", "trousers": "lower", "jacket": "outer", "dress
 
 @pytest.mark.parametrize("category, slot", WEB_CATEGORIES.items())
 @pytest.mark.asyncio(loop_scope="session")
-async def test_each_chosen_category_is_stored_and_reaches_the_prompt_unchanged(client, category, slot):
+async def test_detected_category_reaches_the_prompt_independent_of_upload_hint(client, category, slot):
     h = await signup(client, f"cat-{category}-{uuid.uuid4().hex[:6]}@example.com")
     g = await _apparel(client, h, category)
-    assert g["category"] == category
+    detected = category if category != "other" else "shirt"
+    assert g["category"] == detected
     stored = (await client.get(f"/v1/Apparels/{g['id']}", headers=h)).json()["category"]
-    assert stored == category  # no normalising, no fallback
+    assert stored == detected
     entry = style_library.get_entry(FULL_FRONT)  # head to toe: every slot fits
-    if slot is None:  # "Set" in the web app: no single garment to place, refused before any provider call
-        with pytest.raises(locked_engine.LockedRefused, match="category_unsupported"):
-            locked_engine.plan(entry, stored, {}, b"garment")
-        return
+    if slot is None:  # The provider fixture saw a shirt despite the customer's generic "other" hint.
+        slot = "upper"
     lp = locked_engine.plan(entry, stored, {}, b"garment")
     assert lp.slot == slot and lp.meta["slot"] == slot
     assert locked_prompt.SLOT_TEXT[slot] in lp.prompt

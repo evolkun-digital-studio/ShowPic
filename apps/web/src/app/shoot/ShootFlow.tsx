@@ -20,8 +20,9 @@ import { selectableStyles } from "@/lib/locked-shoot";
 import { modeFromSearch, type StudioMode } from "@/lib/studio-mode";
 import { loginHref, useSession } from "@/lib/use-session";
 import type { ApparelCategory, ApparelCheck, UploadedApparel } from "@/lib/types";
+import { extractedDetails, rejectionMessage, SCAN_LABEL } from "@/lib/garment-scan";
 
-const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
+export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 // Upload -> the garment is checked and analysed (Details) -> choose a compatible library photo -> generate, check
 // and review. The library photo is the model, pose, background, camera and light: there is nothing else to pick.
 const STEPS = ["Upload", "Details", "Photo", "Results"] as const;
@@ -30,7 +31,7 @@ const RESULT_STEP: Step = 3;
 
 /** Plain-language text for the garment input checks (issues reject the photo, warnings only lower accuracy). */
 const ISSUE_TEXT: Record<string, string> = {
-  too_small: "Image is too small (under 400 px). Upload a larger photo.",
+  too_small: "Image is too small to preserve product details. Upload a larger photo.",
   very_blurry: "Image is too blurry to read details.",
   low_resolution: "Image is smaller than 768 px; fine details like logos may be less accurate.",
   blurry: "Image looks blurry. Retake with the Apparel in focus.",
@@ -39,18 +40,22 @@ const ISSUE_TEXT: Record<string, string> = {
   clipped_exposure: "Large areas are pure black or white; details may be lost.",
   moderation: "This image was blocked by content moderation.",
   unreadable_image: "This file could not be read as an image.",
+  background_interference: "The background may make fine details harder to preserve.",
+  cropped: "Part of the product is cropped. A full view gives better results.",
+  occluded: "Part of the product is covered.",
+  compression_artifacts: "Image compression may hide fine details.",
   analysis_unavailable: "The garment check is unavailable right now (not a problem with your photo). Try again in a few minutes.",
 };
 const issueText = (code: string) => ISSUE_TEXT[code] ?? code.replaceAll("_", " ");
 
 const PATTERNS = ["solid", "stripes", "check", "print", "logo", "other"] as const;
-type Details = { colours: string; material: string; pattern: string; mustKeep: string[]; notes: string };
-const EMPTY_DETAILS: Details = { colours: "", material: "", pattern: "", mustKeep: [], notes: "" };
+export type Details = { colours: string; material: string; pattern: string; mustKeep: string[]; notes: string };
+export const EMPTY_DETAILS: Details = { colours: "", material: "", pattern: "", mustKeep: [], notes: "" };
 
 /* ------------------------------------------------------------------ building blocks */
 
 /** Photo choice: image fills a soft tile, the label sits under it. Selected = black ring + accent check. */
-function Tile({
+export function Tile({
   image, label, selected, onClick, ratio = "4/5", swatch, sub, position = "center 25%", className, icon, disabled,
 }: {
   image: string | null; label: string; selected: boolean; onClick: () => void; ratio?: string;
@@ -107,7 +112,7 @@ function Tile({
   );
 }
 
-function Segmented<T extends string | number>({ options, value, onChange, label }: {
+export function Segmented<T extends string | number>({ options, value, onChange, label }: {
   options: { id: T; label: string }[]; value: T | null; onChange: (v: T) => void; label: string;
 }) {
   return (
@@ -130,7 +135,7 @@ function Segmented<T extends string | number>({ options, value, onChange, label 
   );
 }
 
-function Section({ title, hint, children, action }: { title: string; hint?: string; children: React.ReactNode; action?: React.ReactNode }) {
+export function Section({ title, hint, children, action }: { title: string; hint?: string; children: React.ReactNode; action?: React.ReactNode }) {
   return (
     <section className="mt-10 first:mt-0">
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
@@ -145,7 +150,7 @@ function Section({ title, hint, children, action }: { title: string; hint?: stri
   );
 }
 
-function Heading({ title, text }: { title: string; text: string }) {
+export function Heading({ title, text }: { title: string; text: string }) {
   return (
     <header className="mb-8 md:mb-10">
       <h1 className="text-[28px] font-semibold leading-[1.1] tracking-[-0.03em] text-[#0A0A0A] md:text-[40px]">{title}</h1>
@@ -154,7 +159,7 @@ function Heading({ title, text }: { title: string; text: string }) {
   );
 }
 
-function Problem({ text, action }: { text: string; action?: React.ReactNode }) {
+export function Problem({ text, action }: { text: string; action?: React.ReactNode }) {
   return (
     <div role="alert" className="flex flex-wrap items-center gap-3 rounded-2xl bg-[#FDF0EC] px-4 py-3 text-[14px] text-[#8A2A14]">
       <span className="flex-1">{text}</span>
@@ -163,8 +168,27 @@ function Problem({ text, action }: { text: string; action?: React.ReactNode }) {
   );
 }
 
-const ghostBtn =
+export const ghostBtn =
   "inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full px-5 text-[14px] font-semibold text-[#0A0A0A] transition-colors hover:bg-[#F3F3F1] disabled:opacity-40";
+
+/** The two kinds of shoot: the library photo as it is, or a chosen model placed in it (ModelShootFlow). */
+export function ShootModeSwitch({ current }: { current: "photo" | "model" }) {
+  const options = [
+    { id: "photo", href: "/shoot", label: "Use the photo's model" },
+    { id: "model", href: "/shoot/model", label: "Choose a model" },
+  ] as const;
+  return (
+    <nav aria-label="Kind of shoot" className="inline-flex flex-wrap gap-1 rounded-full bg-[#F3F3F1] p-1">
+      {options.map((o) => (
+        <Link key={o.id} href={o.href} aria-current={o.id === current ? "page" : undefined}
+          className={cx("inline-flex min-h-[36px] items-center rounded-full px-4 text-[13px] font-medium transition-colors",
+            o.id === current ? "bg-[#0A0A0A] text-white" : "text-[#4A4A4A] hover:text-[#0A0A0A]")}>
+          {o.label}
+        </Link>
+      ))}
+    </nav>
+  );
+}
 
 /* ------------------------------------------------------------------ the flow */
 
@@ -191,6 +215,9 @@ export function ShootFlow() {
   const [check, setCheck] = useState<ApparelCheck | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const uploadRun = useRef(0);
+  const scanAbort = useRef<AbortController | null>(null);
+  const uploading = useRef(false);
+  useEffect(() => () => { uploadRun.current++; scanAbort.current?.abort(); }, []);
 
   // 2 · details (optional: confirmed colours, pattern, material, must-keep items and notes)
   const [details, setDetails] = useState<Details>(EMPTY_DETAILS);
@@ -267,11 +294,16 @@ export function ShootFlow() {
   }
 
   async function handleFile(file: File, selectedBackFile: File | null) {
+    if (uploading.current) return;
     setUploadError(null);
     if (!category) return setUploadError(CATEGORY_REQUIRED);
     if (!ACCEPTED_TYPES.includes(file.type)) return setUploadError("Use a JPG, PNG or WebP photo.");
     if (file.size > MAX_UPLOAD_MB * 1024 * 1024) return setUploadError(`Photos must be under ${MAX_UPLOAD_MB} MB.`);
     const run = ++uploadRun.current;
+    uploading.current = true;
+    scanAbort.current?.abort();
+    const controller = new AbortController();
+    scanAbort.current = controller;
     setPreview(URL.createObjectURL(file));
     setApparel(null);
     setCheck(null);
@@ -283,27 +315,45 @@ export function ShootFlow() {
       const a = await uploadApparel(file, category, mode, selectedBackFile); // live without a session: StudioAuthError
       if (run !== uploadRun.current) return;
       setApparel(a);
-      const c = await waitForApparel(a.id);
-      if (run === uploadRun.current) setCheck(c);
+      const c = await waitForApparel(a.id, controller.signal, (progress) => {
+        if (run === uploadRun.current) setCheck(progress);
+      });
+      if (run === uploadRun.current) {
+        setCheck(c);
+        if (c.status === "ready") setDetails(extractedDetails(c.analysis));
+      }
     } catch (e) {
       if (run !== uploadRun.current) return;
       setUploadError(e instanceof Error ? e.message : "Upload failed. Try again.");
       setStep(0);
+    } finally {
+      if (run === uploadRun.current) uploading.current = false;
     }
   }
 
   /** "Check again": re-run the checks on the same upload (e.g. the check service was down), no new upload. */
   async function recheck() {
-    if (!apparel) return;
+    if (!apparel || uploading.current) return;
     const run = ++uploadRun.current;
+    uploading.current = true;
+    scanAbort.current?.abort();
+    const controller = new AbortController();
+    scanAbort.current = controller;
     setCheck(null);
     try {
-      const c = await recheckApparel(apparel.id);
-      if (run === uploadRun.current) setCheck(c);
+      const c = await recheckApparel(apparel.id, controller.signal, (progress) => {
+        if (run === uploadRun.current) setCheck(progress);
+      });
+      if (run === uploadRun.current) {
+        setCheck(c);
+        if (c.status === "ready") setDetails(extractedDetails(c.analysis));
+      }
     } catch (e) {
       if (run !== uploadRun.current) return;
       setUploadError(e instanceof Error ? e.message : "Could not check the photo again. Try again.");
       setStep(0);
+    } finally {
+      if (run === uploadRun.current) uploading.current = false;
     }
   }
 
@@ -350,6 +400,8 @@ export function ShootFlow() {
 
   function restart() {
     uploadRun.current++;
+    scanAbort.current?.abort();
+    uploading.current = false;
     setPhotos({ front: null, back: null }); setUploadError(null);
     setStep(0); setPreview(null); setApparel(null); setCheck(null); setShootId(null); setStartError(null);
     setDetails(EMPTY_DETAILS); setConfirmed(false); setDetailsError(null);
@@ -383,6 +435,7 @@ export function ShootFlow() {
       <main className="mx-auto w-full max-w-[1120px] flex-1 px-5 pb-40 pt-8 md:px-8 md:pt-12">
         {step === 0 && (
           <div className="space-y-6">
+          {!demo && <ShootModeSwitch current="photo" />}
           <UploadStep
             category={category}
             setCategory={setCategory}
@@ -403,6 +456,7 @@ export function ShootFlow() {
             <CheckSkeleton preview={preview} check={check} onUploadAnother={restart} onRecheck={recheck} />
           ) : (
             <DetailsStep
+              detected={check.analysis?.object_detected}
               preview={preview}
               warnings={check.warnings}
               details={details}
@@ -514,7 +568,7 @@ export function ShootFlow() {
 
 /** Shown instead of the studio when there is no valid session. Never falls back to sample results: the demo is a
  * separate, labelled entry point (?demo=1). */
-function SessionGate({ status }: { status: "loading" | "unauthenticated" | "expired" }) {
+export function SessionGate({ status }: { status: "loading" | "unauthenticated" | "expired" }) {
   if (status === "loading") {
     return (
       <div className="flex min-h-[100dvh] items-center justify-center bg-sp-page" aria-busy="true">
@@ -544,7 +598,9 @@ function SessionGate({ status }: { status: "loading" | "unauthenticated" | "expi
 
 /* ------------------------------------------------------------------ chrome */
 
-function TopBar({ step, onBack, credits, demo }: { step: Step; onBack?: () => void; credits?: number; demo: boolean }) {
+export function TopBar({ step, onBack, credits, demo, steps = STEPS }: {
+  step: number; onBack?: () => void; credits?: number; demo: boolean; steps?: readonly string[];
+}) {
   return (
     <header className="sticky top-0 z-30 bg-[color-mix(in_srgb,var(--bg-page)_90%,transparent)] pt-[env(safe-area-inset-top)] backdrop-blur-md">
       <div className="mx-auto grid h-16 w-full max-w-[1120px] grid-cols-[1fr_auto_1fr] items-center gap-3 px-5 md:px-8">
@@ -562,7 +618,7 @@ function TopBar({ step, onBack, credits, demo }: { step: Step; onBack?: () => vo
         </div>
 
         <ol className="flex items-center gap-1.5 md:gap-2" aria-label="Steps">
-          {STEPS.map((label, i) => (
+          {steps.map((label, i) => (
             <li key={label} aria-current={i === step ? "step" : undefined} className="flex items-center gap-1.5 md:gap-2">
               <span
                 className={cx(
@@ -573,7 +629,7 @@ function TopBar({ step, onBack, credits, demo }: { step: Step; onBack?: () => vo
                 {i < step ? <Check size={13} strokeWidth={3} className="text-[var(--accent)]" aria-hidden /> : <span className={cx(i !== step && "hidden md:inline")}>{i + 1}</span>}
                 <span className={cx(i !== step && "hidden md:inline")}>{label}</span>
               </span>
-              {i < STEPS.length - 1 && <span aria-hidden className={cx("h-px w-3 md:w-6", i < step ? "bg-[#0A0A0A]" : "bg-[#E2E2DE]")} />}
+              {i < steps.length - 1 && <span aria-hidden className={cx("h-px w-3 md:w-6", i < step ? "bg-[#0A0A0A]" : "bg-[#E2E2DE]")} />}
             </li>
           ))}
         </ol>
@@ -593,13 +649,13 @@ function TopBar({ step, onBack, credits, demo }: { step: Step; onBack?: () => vo
         </div>
       </div>
       <div className="h-[2px] w-full bg-[#F3F3F1]">
-        <div className="h-full bg-[var(--accent)] transition-[width] duration-500 ease-out" style={{ width: `${((step + 1) / STEPS.length) * 100}%` }} />
+        <div className="h-full bg-[var(--accent)] transition-[width] duration-500 ease-out" style={{ width: `${((step + 1) / steps.length) * 100}%` }} />
       </div>
     </header>
   );
 }
 
-function BottomBar({ children }: { children: React.ReactNode }) {
+export function BottomBar({ children }: { children: React.ReactNode }) {
   return (
     <div className="fixed inset-x-0 bottom-0 z-30 bg-[color-mix(in_srgb,var(--bg-page)_95%,transparent)] pb-[env(safe-area-inset-bottom)] shadow-[0_-12px_32px_rgba(0,0,0,0.06)] backdrop-blur-md">
       <div className="mx-auto flex w-full max-w-[1120px] items-center gap-3 px-5 py-3 md:px-8 md:py-4">{children}</div>
@@ -644,7 +700,7 @@ function useEdgeFill(src: string | null): string | null {
 }
 
 /** A browser URL for a chosen file, revoked when the file changes or the component goes away. */
-function useObjectUrl(file: File | null): string | null {
+export function useObjectUrl(file: File | null): string | null {
   const url = useMemo(() => (file ? URL.createObjectURL(file) : null), [file]);
   useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
   return url;
@@ -654,7 +710,7 @@ function useObjectUrl(file: File | null): string | null {
 
 type Side = "front" | "back";
 
-function UploadStep({ category, setCategory, photos, frontUrl, backUrl, onPlace, onRemove, onSwap, onContinue, error }: {
+export function UploadStep({ category, setCategory, photos, frontUrl, backUrl, onPlace, onRemove, onSwap, onContinue, error }: {
   category: ApparelCategory | null; setCategory: (c: ApparelCategory) => void;
   photos: UploadPhotos<File>; frontUrl: string | null; backUrl: string | null;
   onPlace: (side: Side, files: File[]) => void; onRemove: (side: Side) => void; onSwap: () => void;
@@ -835,16 +891,16 @@ function GarmentCard({ preview, warnings, showOk }: { preview: string | null; wa
 }
 
 /** Shown in place of the details screen while the upload and garment check run, or when the check rejected it. */
-function CheckSkeleton({ preview, check, onUploadAnother, onRecheck }: {
+export function CheckSkeleton({ preview, check, onUploadAnother, onRecheck }: {
   preview: string | null; check: ApparelCheck | null; onUploadAnother: () => void; onRecheck: () => void;
 }) {
-  if (check?.status === "rejected" && check.issues.includes("analysis_unavailable")) {
+  if (check?.status === "rejected" && (check.state === "FAILED" || check.issues.includes("analysis_unavailable"))) {
     // the check itself failed (AI service down or misconfigured), not the photo: check the same upload again
     return (
       <>
-        <Heading title="We couldn't check your photo" text="Our garment check is unavailable right now. Your photo is fine; please try again in a few minutes." />
+        <Heading title="We couldn't complete the scan" text="Please try again." />
         <Problem
-          text={issueText("analysis_unavailable")}
+          text={rejectionMessage(check)}
           action={
             <>
               <button type="button" onClick={onUploadAnother} className={ghostBtn}>Upload another photo</button>
@@ -858,9 +914,9 @@ function CheckSkeleton({ preview, check, onUploadAnother, onRecheck }: {
   if (check?.status === "rejected") {
     return (
       <>
-        <Heading title="Let's try another photo" text="We couldn't read this garment clearly enough to put it on a model." />
+        <Heading title="Let's try another photo" text={rejectionMessage(check)} />
         <Problem
-          text={check.issues.length ? check.issues.map(issueText).join(" ") : "The photo didn't pass our checks."}
+          text={check.analysis?.rejection_reason === "IMAGE_QUALITY" ? check.issues.map(issueText).join(" ") : ""}
           action={
             <>
               <button type="button" onClick={onRecheck} className={ghostBtn}>Check again</button>
@@ -882,16 +938,14 @@ function CheckSkeleton({ preview, check, onUploadAnother, onRecheck }: {
           {preview && <Image src={preview} alt="Your garment" fill sizes="260px" className="object-contain p-4 opacity-80" />}
           <span aria-hidden className="scan-line absolute inset-x-0 h-16" />
           <span className="absolute bottom-3 left-3 flex items-center gap-2 rounded-full bg-white px-3 py-1.5 text-[12px] font-semibold">
-            <Loader2 size={13} className="animate-spin" aria-hidden /> Reading your garment…
+            <Loader2 size={13} className="animate-spin" aria-hidden /> {check?.state ? SCAN_LABEL[check.state] ?? "Identifying object" : "Uploading image"}
           </span>
         </div>
         <div className="max-w-[560px]">
-          {Array.from({ length: 4 }, (_, i) => (
-            <div key={i} className="mb-6">
-              <div className="sk mb-2 h-4 w-28 rounded-md" />
-              <div className="sk h-12 w-full rounded-2xl" />
-            </div>
-          ))}
+          <p role="status" className="text-[15px] text-[#4A4A4A]">
+            {check?.state ? SCAN_LABEL[check.state] ?? "Identifying object" : "Uploading image"}
+          </p>
+          <p className="mt-3 text-sm text-[#8A8A86]">Your photo will be checked before you continue.</p>
         </div>
       </div>
     </div>
@@ -903,9 +957,10 @@ const fieldCls =
 const labelCls = "mb-1.5 block text-[13px] font-semibold text-[#3A3A3A]";
 
 /** Optional: the brand confirms what the photos must get right. Saved with "Confirm details" in the bottom bar. */
-function DetailsStep({ preview, warnings, details, setDetails, confirmed, error }: {
+export function DetailsStep({ preview, warnings, details, setDetails, confirmed, error, detected }: {
   preview: string | null; warnings: string[]; details: Details; setDetails: (d: Details) => void;
   confirmed: boolean; error: string | null;
+  detected?: string;
 }) {
   const [draft, setDraft] = useState("");
   const set = <K extends keyof Details>(key: K, value: Details[K]) => setDetails({ ...details, [key]: value });
@@ -921,6 +976,7 @@ function DetailsStep({ preview, warnings, details, setDetails, confirmed, error 
       <div className="grid gap-10 lg:grid-cols-[260px_minmax(0,1fr)] lg:gap-14">
         <GarmentCard preview={preview} warnings={warnings} showOk />
         <div className="max-w-[560px]">
+          {detected && <p className="mb-4 text-[15px] font-semibold">Garment: {detected}</p>}
           <p className="mb-6 flex items-center gap-2 rounded-2xl bg-[#F3F3F1] px-4 py-3 text-[13.5px] text-[#3A3A3A]">
             {confirmed && <Check size={15} strokeWidth={3} className="shrink-0 text-[var(--accent)]" aria-hidden />}
             {confirmed ? "Details confirmed. You can still change them." : "Confirming details gives more accurate results. You can skip this step."}
@@ -994,7 +1050,7 @@ function DetailsStep({ preview, warnings, details, setDetails, confirmed, error 
   );
 }
 
-function ResultStep({ starting, startError, shoot, shootError, count, summary, onRetry }: {
+export function ResultStep({ starting, startError, shoot, shootError, count, summary, onRetry }: {
   starting: boolean; startError: string | null; shoot?: Awaited<ReturnType<typeof getShoot>>; shootError: unknown;
   count: number; summary: string; onRetry: () => void;
 }) {

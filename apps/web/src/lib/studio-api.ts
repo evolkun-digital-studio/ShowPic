@@ -1,8 +1,10 @@
-import { API_URL, api, newIdempotencyKey, uploadFiles, type RedoReason, type Shoot } from "@/lib/api";
+import { API_URL, api, newIdempotencyKey, streamApparel, uploadFiles, type RedoReason, type Shoot } from "@/lib/api";
+import { monitorScan } from "@/lib/garment-scan";
 import { session } from "@/lib/session";
 import { isDemoId, readPath, shootPath, uploadPath, type StudioMode } from "@/lib/studio-mode";
 import { ANGLES, MOCK_MODELS, MOCK_RESULTS, POSES, toBackendCategory } from "@/config/studio";
 import { lockedShootBody, type ReferenceCompatibility } from "@/lib/locked-shoot";
+import { modelShootBody, type ModelCollection, type ModelIdentity } from "@/lib/model-shoot";
 import type {
   AiModel, ApparelCategory, ApparelCheck, Scene, ShootRequest, ShootResult, ShotImage, UploadedApparel,
 } from "@/lib/types";
@@ -35,7 +37,7 @@ export async function getStyleReferences(): Promise<StyleReference[]> {
   const entries = await api.styleLibrary();
   const out = await Promise.all(entries.map(async (e) => {
     try {
-      return { styleId: e.id, name: e.name, gender: e.subject_gender, previewUrl: await api.styleReferencePreview(e.preview_url) };
+      return { styleId: e.id, name: e.name, gender: e.subject_gender, previewUrl: URL.createObjectURL(await api.styleReferencePreview(e.preview_url)) };
     } catch {
       return { styleId: e.id, name: e.name, gender: e.subject_gender, previewUrl: "" };
     }
@@ -77,31 +79,15 @@ export async function uploadApparel(file: File, category: ApparelCategory | null
   return { id: g.id, url: g.image_url ?? localUrl, category: chosen, name: g.name };
 }
 
-/** Longest we wait for the garment check before giving up (the server also ends stuck checks after 10 min). */
-const APPAREL_CHECK_TIMEOUT_MS = 120_000;
-
 /** Resolves once the server has analysed the upload (status ready or rejected). Demo uploads resolve at once.
  *  Throws if the check does not finish in time, so the upload screen never waits forever. */
-export async function waitForApparel(id: string, signal?: AbortSignal): Promise<ApparelCheck> {
+export async function waitForApparel(id: string, signal?: AbortSignal, onProgress?: (check: ApparelCheck) => void): Promise<ApparelCheck> {
   if (isMock(id)) {
     await new Promise((r) => setTimeout(r, 1400));
     return { status: "ready", issues: [], warnings: [] };
   }
-  const deadline = Date.now() + APPAREL_CHECK_TIMEOUT_MS;
-  let delay = 1000;
-  for (;;) {
-    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
-    const g = await api.Apparel(id);
-    if (g.status === "ready" || g.status === "rejected") {
-      const q = g.input_quality ?? {};
-      return { status: g.status, issues: q.issues ?? [], warnings: q.warnings ?? [] };
-    }
-    if (Date.now() + delay > deadline) {
-      throw new Error("Reading your garment is taking too long. Please try again in a moment.");
-    }
-    await new Promise((r) => setTimeout(r, delay));
-    delay = Math.min(delay * 1.5, 4000);
-  }
+  return monitorScan({ signal, onProgress, read: (s) => api.Apparel(id, s),
+    stream: (s, receive) => streamApparel(id, s, receive) });
 }
 
 /** The brand's confirmed garment details: hard rules in every prompt and accuracy check. */
@@ -115,10 +101,10 @@ export async function confirmApparelDetails(id: string, details: ApparelDetails)
 
 /** Runs the input checks again on a rejected upload without uploading it again (POST /v1/Apparels/{id}/reanalyse),
  *  then waits for the new result. */
-export async function recheckApparel(id: string): Promise<ApparelCheck> {
+export async function recheckApparel(id: string, signal?: AbortSignal, onProgress?: (check: ApparelCheck) => void): Promise<ApparelCheck> {
   if (isMock(id)) return { status: "ready", issues: [], warnings: [] };
   await api.reanalyse(id);
-  return waitForApparel(id);
+  return waitForApparel(id, signal, onProgress);
 }
 
 export async function createShoot(req: ShootRequest, mode: StudioMode): Promise<{ shootId: string; status: string }> {
@@ -149,6 +135,23 @@ export async function createShoot(req: ShootRequest, mode: StudioMode): Promise<
   }));
   writeMock({ ...req, id, createdAt: Date.now(), images });
   return { shootId: id, status: "processing" };
+}
+
+/** The approved models of one collection with their photo (object URLs: revoke them with revokeModels). */
+export async function getModelIdentities(collection: ModelCollection): Promise<(ModelIdentity & { photo: string })[]> {
+  const models = await api.modelIdentities(collection);
+  return Promise.all(models.map(async (m) => ({ ...m, photo: await api.styleReferencePreview(m.thumbnail_url).then(URL.createObjectURL, () => "") })));
+}
+export const revokeModels = (models: { photo: string }[] | undefined) =>
+  models?.forEach((m) => { if (m.photo) URL.revokeObjectURL(m.photo); });
+
+/** Shoot Option 2. Live only: there is no sample version of it. The key makes a double click one shoot. */
+export async function createModelShoot(
+  req: { apparelId: string; modelId: string; styleId: string; presetSlug: string; shots: number }, idempotencyKey: string,
+): Promise<string> {
+  const preset = (await api.presets()).find((p) => p.slug === req.presetSlug);
+  if (!preset) throw new Error("This photo is not set up on the server.");
+  return (await api.createShoot(modelShootBody({ ...req, presetId: preset.id }), idempotencyKey)).id;
 }
 
 function fromLive(s: Shoot, apparel: { name: string; url: string | null; category: string }): ShootResult {
