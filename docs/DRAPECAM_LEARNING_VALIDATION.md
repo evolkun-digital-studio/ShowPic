@@ -1,5 +1,15 @@
 # Drapecam learning validation
 
+> 2027-01-01 addendum: fresh local evidence is recorded in
+> [implementation progress](DRAPECAM_AI_IMPLEMENTATION_PROGRESS.md) and
+> [incremental-cycle evidence](evidence/drapecam-ai/incremental-cycle.json). Actual SGD predictions changed
+> 0.5 → 0.5674611156530828 → 0.4912180239591605; checkpoint reload preserved them and rollback restored
+> 0.5674611156530828. Duplicate/OFF/concurrent-worker/label-replay/withdrawal behavior is exercised by tests.
+> Inputs are explicitly synthetic and do not demonstrate real customer satisfaction or fashion quality.
+> No DINOv2/SigLIP2/OpenCLIP/FashionCLIP inference has been validated. The live Met probe returned two
+> historical records without images or database writes. Current final regression results appear in progress;
+> historical test counts below must not be combined with newer overlapping suites.
+
 Date: 2026-12-30. Tests used a throwaway database and the mock image provider. No paid generation was made.
 
 | Stage | State |

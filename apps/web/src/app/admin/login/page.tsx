@@ -40,10 +40,10 @@ export default function AdminLoginPage() {
   return (
     <main className="flex min-h-[100dvh] items-center justify-center bg-white px-5 py-10 text-[#0A0A0A] font-jakarta">
       <div className="w-full max-w-[380px]">
-        <Link href="/" className="text-[22px] font-bold tracking-[2px]">ShowPic</Link>
+        <Link href="/" className="text-[22px] font-bold tracking-[2px]">Drapecam</Link>
         <h1 className="mt-10 text-[30px] font-normal">Admin Login</h1>
-        <p className="mt-2 text-sm text-[#6B6B6B]">Sign in to manage the ShowPic site.</p>
-        <form onSubmit={signIn} className="mt-8 space-y-5">
+        <p className="mt-2 text-sm text-[#6B6B6B]">Sign in to manage the Drapecam site.</p>
+        <form method="post" onSubmit={signIn} className="mt-8 space-y-5">
           <label className="block text-sm font-medium" htmlFor="admin-email">Email address</label>
           <input id="admin-email" name="email" type="email" autoComplete="username" required value={email}
             onChange={(event) => setEmail(event.target.value)}

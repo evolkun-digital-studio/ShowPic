@@ -1,4 +1,30 @@
 export type ScanState = "UPLOADED" | "SCANNING" | "CLASSIFYING" | "ANALYSING" | "QUALITY_CHECK" | "VERIFIED" | "REJECTED" | "NEEDS_REVIEW" | "FAILED";
+export const MAX_GARMENT_COLOURS = 16;
+
+export function parseColourNames(value: string): string[] {
+  const names: string[] = [];
+  const seen = new Set<string>();
+  for (const item of value.split(",")) {
+    const name = item.trim();
+    if (name && !seen.has(name.toLowerCase())) { names.push(name); seen.add(name.toLowerCase()); }
+  }
+  if (names.length > MAX_GARMENT_COLOURS) throw new Error(`Use up to ${MAX_GARMENT_COLOURS} colour names, separated by commas.`);
+  return names;
+}
+
+export function confirmationValidationMessage(details: unknown): string | null {
+  if (!details || typeof details !== "object" || !("errors" in details) || !Array.isArray(details.errors)) return null;
+  const labels: Record<string, string> = { colour_names: "Colour names", notes: "Notes for the photographer",
+    must_keep: "Must keep exactly", material: "Material", pattern: "Pattern" };
+  const messages: string[] = [];
+  for (const entry of details.errors) {
+    if (!entry || typeof entry !== "object" || typeof entry.msg !== "string") continue;
+    const field = Array.isArray(entry.loc) ? entry.loc.find((part: unknown) => typeof part === "string" && part !== "body") : undefined;
+    messages.push(`${labels[field] ?? "Garment details"}: ${entry.msg}`);
+  }
+  return messages.slice(0, 3).join(". ") || null;
+}
+
 export type GarmentAnalysis = {
   status: "ACCEPTED" | "REJECTED" | "NEEDS_REVIEW";
   object_detected: string;
@@ -24,6 +50,14 @@ export type GarmentAnalysis = {
   printed_text?: string | null;
   embroidery?: string | null;
   fabric_texture?: string | null;
+  garment_length?: string | null;
+  cuffs?: string | null;
+  orientation?: "front" | "back" | "side" | "detail" | "unknown" | null;
+  aesthetic?: string[];
+  seasonal_suitability?: string[];
+  occasion_suitability?: string[];
+  layering_compatibility?: string[];
+  logo_box?: [number, number, number, number] | null;
   distinctive_design_elements?: string[];
 };
 export type ScanCheck = {
@@ -67,7 +101,8 @@ export function extractedDetails(a?: GarmentAnalysis) {
       ["Fit", a?.fit], ["Neckline", a?.neckline], ["Silhouette", a?.silhouette],
       ["Buttons", a?.button_count], ["Zipper", a?.zipper_position], ["Pockets", a?.pocket_placement],
       ["Logo", a?.logo_position], ["Printed text", a?.printed_text], ["Embroidery", a?.embroidery],
-      ["Texture", a?.fabric_texture]]
+      ["Texture", a?.fabric_texture], ["Length", a?.garment_length], ["Cuffs", a?.cuffs],
+      ["View", a?.orientation], ["Aesthetic", a?.aesthetic?.join(", ")]]
       .filter(([, value]) => value !== null && value !== undefined && value !== "")
       .map(([label, value]) => `${label}: ${value}`).join("; ").slice(0, 500),
   };

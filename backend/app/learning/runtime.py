@@ -39,7 +39,9 @@ def context(db, workspace_id, *, lock=False):
         return None
     query = select(Workspace).where(Workspace.id == workspace_id)
     if lock:
-        query = query.with_for_update()
+        # Serialize preference/consent writers without conflicting with foreign-key KEY SHARE
+        # locks held by outbox rows. No primary key is ever changed by this operation.
+        query = query.with_for_update(key_share=True)
     ws = db.scalar(query.execution_options(populate_existing=True))
     if (ws is None or not ws.ml_consent or ws.ml_consent_at is None
             or ws.consent_policy_version != settings.ml_consent_policy_version):
@@ -53,10 +55,33 @@ def switched_on(db) -> bool:
 
 def retire_models(db, workspace_id):
     db.execute(update(LearningRun).where(LearningRun.workspace_id == workspace_id, LearningRun.status == "active")
-               .values(status="retired", coefficients=[], reason="Feedback changed or was withdrawn; revalidation required."))
+               .values(status="retired", reason="Feedback changed or was withdrawn; revalidation required."))
 
 
 def purge_workspace(db, workspace_id):
+    if db.scalar(text("SELECT to_regclass('public.intelligence_feedback_ratings')")):
+        from app.intelligence.learning_models import FeedbackRating
+        db.execute(delete(FeedbackRating).where(FeedbackRating.workspace_id == workspace_id))
+    if db.scalar(text("SELECT to_regclass('public.customer_style_preferences')")):
+        from app.intelligence.learning_models import CustomerStylePreference
+        db.execute(delete(CustomerStylePreference).where(CustomerStylePreference.workspace_id == workspace_id))
+    # Privacy cleanup must work even after optional inference/learning is disabled in configuration.
+    if db.scalar(text("SELECT to_regclass('public.generation_learning_events')")):
+        from app.intelligence.models import GarmentEmbedding, GenerationLearningEvent
+        db.execute(delete(GarmentEmbedding).where(GarmentEmbedding.workspace_id == workspace_id))
+        db.execute(update(GenerationLearningEvent).where(GenerationLearningEvent.workspace_id == workspace_id)
+                   .values(training_eligible=False))
+    if db.scalar(text("SELECT to_regclass('public.intelligence_model_versions')")):
+        from app.intelligence.learning_models import IntelligenceModelVersion, LearningCheckpoint
+        from app.workers import outbox
+        keys = list(db.scalars(select(IntelligenceModelVersion.artifact_key).where(
+            IntelligenceModelVersion.workspace_id == workspace_id)))
+        for offset in range(0, len(keys), 1000):
+            outbox.add(db, job_type='intelligence.delete_model_artifacts',
+                kwargs={'workspace_id': str(workspace_id), 'keys': keys[offset:offset + 1000]}, queue='intelligence',
+                logical_key=f'intelligence.purge:{workspace_id}:{uuid.uuid4()}', workspace_id=workspace_id)
+        db.execute(delete(LearningCheckpoint).where(LearningCheckpoint.workspace_id == workspace_id))
+        db.execute(delete(IntelligenceModelVersion).where(IntelligenceModelVersion.workspace_id == workspace_id))
     db.execute(delete(GenerationFeedback).where(GenerationFeedback.workspace_id == workspace_id))
     db.execute(delete(LearningRun).where(LearningRun.workspace_id == workspace_id))
 
@@ -70,8 +95,16 @@ def generation_config(output) -> dict:
     """How the rated version was made. The full prompt and timings stay with its output_attempts row."""
     meta = output.generation_meta or {}
     locked = meta.get("locked") or {}
+    from app.intelligence.fashion_schema import Component
+    plan = meta.get('outfit_plan') or {}
+    supporting = plan.get('selected') or {}
+    try:
+        components = [Component.model_validate(c).model_dump() for c in supporting.get('components', [])]
+    except ValueError:
+        components = []
     return {
         "provider": output.provider, "model": output.model,
+        **({'supporting_outfit': {'components': components, 'version': plan.get('version')}} if components else {}),
         **{k: meta[k] for k in CONFIG_KEYS if k in meta},
         **({"locked": {k: v for k, v in locked.items() if isinstance(v, (str, bool, int, float))}} if locked else {}),
     }  # fmt: skip
@@ -94,6 +127,10 @@ def withdraw(db, output) -> None:
     """Delete everything said about this image, on every version. The content can be restored for a while
     (settings.feedback_undo_hours); until then nothing reads it."""
     now = datetime.now(UTC)
+    if db.scalar(text("SELECT to_regclass('public.intelligence_feedback_ratings')")):
+        from app.intelligence.learning_models import FeedbackRating
+        db.execute(delete(FeedbackRating).where(FeedbackRating.workspace_id == output.workspace_id,
+                                                FeedbackRating.output_id == output.id))
     for row in db.scalars(select(GenerationFeedback).where(GenerationFeedback.output_id == output.id).with_for_update()):
         if row.signals or row.comment or row.label is not None:
             row.undo = {"signals": row.signals, "comment": row.comment, "label": row.label}
@@ -129,7 +166,7 @@ def record(db, shoot, output, signals, *, source="explicit", locked=None, commen
     if not allowed or not shoot.Apparel_id or not output.image_key:
         return False
     switch, _ = allowed
-    label = True if source == "keep" or "like" in signals else False if source == "redo" or "dislike" in signals else None
+    label = True if source == "keep" or "like" in signals else False if "dislike" in signals else None
     version = image_version(output)
     old = db.scalar(select(GenerationFeedback).where(
         GenerationFeedback.output_id == output.id, GenerationFeedback.image_version == version,
@@ -166,6 +203,13 @@ def record(db, shoot, output, signals, *, source="explicit", locked=None, commen
         GenerationFeedback.source == source,
     ).execution_options(populate_existing=True))  # fmt: skip
     _queue_interpretation(db, row)
+    if getattr(settings, "intelligence_enabled", False):
+        try:
+            with db.begin_nested():
+                from app.intelligence.events import capture_feedback
+                capture_feedback(db, row)
+        except Exception:
+            log.warning("Intelligence feedback event skipped; feedback remains saved", exc_info=True)
     return row
 
 
@@ -181,6 +225,7 @@ def record_implicit(db, shoot, output, source):
 def examples_for(db, ws):
     rows = db.scalars(select(GenerationFeedback).where(
         GenerationFeedback.workspace_id == ws.id, GenerationFeedback.updated_at >= ws.ml_consent_at,
+        GenerationFeedback.source.in_(("explicit", "keep")), GenerationFeedback.deleted_at.is_(None),
     ).order_by(GenerationFeedback.updated_at.desc(), GenerationFeedback.id).limit(settings.learning_max_examples)).all()
     chosen = {}
     for row in rows:
@@ -196,6 +241,12 @@ def examples_for(db, ws):
 
 
 def train_workspace(db, switch, ws):
+    control = None
+    if settings.intelligence_enabled:
+        from app.intelligence.models import IntelligenceControl
+        control = db.get(IntelligenceControl, 1)
+        if not control or not control.flags.get('scheduled_training'):
+            return
     examples = examples_for(db, ws)
     digest = hashlib.sha256(json.dumps(examples, sort_keys=True).encode()).hexdigest()
     previous = db.scalar(select(LearningRun).where(LearningRun.workspace_id == ws.id)
@@ -206,6 +257,9 @@ def train_workspace(db, switch, ws):
     if previous and previous.status == "active" and not set(previous.feedback_ids).issubset({e["id"] for e in examples}):
         retire_models(db, ws.id)
     status, coefficients, metrics, reason = model.evaluate(examples)
+    if control and status == 'active' and (control.flags.get('human_approval_required', True)
+                                           or not control.flags.get('automatic_deployment', False)):
+        status, reason = 'shadow', 'Held-out evaluation passed; human deployment approval is required.'
     if status == "active":
         retire_models(db, ws.id)
     db.add(LearningRun(
@@ -278,7 +332,7 @@ def tick():
             Workspace.ml_consent.is_(True), Workspace.ml_consent_at.is_not(None),
             Workspace.consent_policy_version == settings.ml_consent_policy_version,
         ).order_by(last_run.c.last.asc().nullsfirst(), Workspace.id).limit(settings.learning_workspaces_per_tick)
-            .with_for_update(of=Workspace)).all()
+            .with_for_update(of=Workspace, key_share=True)).all()
         for ws in workspaces:
             # Hooks collect future keep/redo events; explicit ratings are saved directly by the feedback API.
             train_workspace(db, switch, ws)
@@ -312,6 +366,10 @@ def learned_best(db, workspace_id, rows):
             remaining = db.scalar(select(func.count()).select_from(GenerationFeedback).where(
                 GenerationFeedback.workspace_id == ws.id,
                 GenerationFeedback.id.in_([uuid.UUID(i) for i in run.feedback_ids]),
+                GenerationFeedback.source.in_(("explicit", "keep")),
+                GenerationFeedback.deleted_at.is_(None),
+                GenerationFeedback.label.is_not(None),
+                GenerationFeedback.updated_at >= ws.ml_consent_at,
             ))
             if remaining != len(run.feedback_ids):
                 return None

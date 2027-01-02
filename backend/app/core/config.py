@@ -9,6 +9,10 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     environment: str = "local"
+    # Activate only after the optional schema is migrated. Standard generation remains independent.
+    intelligence_enabled: bool = False
+    intelligence_embedding_model_dir: str = ""
+    fashion_source_interval_hours: int = Field(24, ge=1, le=168)
     # Per-workspace preference ranking; uses existing QA numbers, never uploaded photographs or identity features.
     learning_min_labels: int = Field(default=50, ge=20)
     learning_min_per_class: int = Field(default=10, ge=4)

@@ -577,3 +577,9 @@ class ModelIdentityAsset(Base):
     width: Mapped[int] = mapped_column(Integer, nullable=False)
     height: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = created_at_col()
+
+
+# Module-only import keeps Base registration safe when optional intelligence modules import this first.
+from app.intelligence import models as _intelligence_models  # noqa: E402,F401
+from app.intelligence import fashion_models as _fashion_models  # noqa: E402,F401
+from app.intelligence import learning_models as _intelligence_learning_models  # noqa: E402,F401

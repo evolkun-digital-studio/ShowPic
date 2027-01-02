@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
-from app.ai.garment_analysis import ACTIVE, POLICY_VERSION, TERMINAL, TAXONOMY, digest, require_verified
+from app.ai.garment_analysis import ACTIVE, MAX_COLOUR_NAMES, POLICY_VERSION, TERMINAL, TAXONOMY, digest, require_verified
 
 from app.core import storage
 from app.core.config import settings
@@ -66,7 +66,7 @@ class ApparelIn(BaseModel):
 class ApparelConfirmIn(BaseModel):
     """The brand corrects and confirms what we read. Confirmed fields become must-keep constraints."""
 
-    colour_names: list[str] = Field(default_factory=list, max_length=5)
+    colour_names: list[str] = Field(default_factory=list, max_length=MAX_COLOUR_NAMES)
     material: str | None = None
     pattern: str | None = None  # solid | stripes | check | print | logo | other
     must_keep: list[str] = Field(default_factory=list, max_length=12, description="e.g. '3 gold buttons'")
@@ -87,13 +87,17 @@ class ApparelOut(BaseModel):
 
 
 def Apparel_out(g: Apparel) -> ApparelOut:
+    from app.intelligence.garment import profile
+    data = dict(g.Apparel_json or {})
+    if data.get("analysis"):
+        data["intelligence_profile"] = profile(data["analysis"], g.input_quality)
     return ApparelOut(
         id=g.id,
         name=g.name,
         category=g.category,
         status=g.status,
         confirmed=g.confirmed,
-        Apparel_json=g.Apparel_json,
+        Apparel_json=data,
         input_quality=g.input_quality,
         image_url=storage.presign_get(g.clean_key or (g.source_keys[0] if g.source_keys else None)),
         clean_url=storage.presign_get(g.clean_key),

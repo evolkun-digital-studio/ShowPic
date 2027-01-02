@@ -231,6 +231,7 @@ def sweep():
                     {"id": row.id},
                 )
                 output_credits.release_failed(db, row.id, note="worker lost")
+                pipeline.capture_output(db, row.id, "generation_failed", extra={"failure_code": "WORKER_LOST"})
                 failed += 1
             else:
                 db.execute(
@@ -296,6 +297,12 @@ def sweep():
         pipeline.fail_Apparel_analysis(gid, "timed out (analysis task lost)")
     for oid in cleaning.stuck_outputs():
         enqueue_clean(oid)
+    if settings.intelligence_enabled:
+        try:
+            from app.intelligence.events import recover_events
+            recover_events()
+        except Exception:
+            log.warning("Optional intelligence recovery unavailable; generation recovery continues", exc_info=True)
     try:
         from app.identity import store as identity_store
 

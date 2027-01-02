@@ -11,7 +11,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
@@ -32,6 +32,7 @@ from app.db.session import get_db
 from app.identity import MODEL_IDENTITY_REFERENCE, is_identity
 from app.identity import scene as identity_scene
 from app.identity import store as identity_store
+from app.intelligence.events import capture_output
 from app.locked import preflight
 from app.modules.credits import ledger, output_credits
 from app.modules.shoots import cleaning
@@ -422,6 +423,13 @@ async def create_shoot(
     preset = await db.get(Preset, body.preset_id)
     if not preset or not preset.active:
         raise not_found("Preset")
+    if body.auto_styling:
+        from app.intelligence.models import IntelligenceControl
+        if not settings.intelligence_enabled:
+            raise AppError('styling_unavailable', 'Automatic styling is not activated.', 409)
+        control = await db.get(IntelligenceControl, 1)
+        if not control or not control.flags.get('auto_styling') or preset.slug != 'studio-white':
+            raise AppError('styling_unavailable', 'Automatic styling is not available for this shoot.', 409)
     if body.brand_model_id:
         bm = await db.get(BrandModel, body.brand_model_id)
         if not bm or (bm.workspace_id != user.workspace_id and not bm.is_house):
@@ -585,6 +593,7 @@ async def keep_output(
     from app.learning.runtime import record_implicit
 
     await db.run_sync(lambda session: record_implicit(session, shoot, out, "keep"))
+    await db.run_sync(lambda session: capture_output(session, out.id, "customer_saved"))
     await db.commit()
     _enqueue_clean(out.id)  # after the commit, so keeping stays instant; the sweep re-enqueues if this is lost
     if not out.display_key:  # made before previews existed: build its clean display copy now (one resize)
@@ -685,7 +694,8 @@ async def download_output(
     _require_accepted(out)  # a later re-check can block an image that was kept earlier
     await rate_limit(f"download:{user.workspace_id}", 120)
     filename = f"{await _download_base(db, shoot)}_{out.position + 1}"
-    await db.commit()  # reads only: no connection is held while the copy is cleaned and fetched
+    await db.run_sync(lambda session: capture_output(session, out.id, "download_requested"))
+    await db.commit()  # record the request, not a completed transfer; release before storage calls
     key = await (_clean_jpeg_key(out) if format == "jpeg" else _clean_key(out))
     obj = await run_in_threadpool(storage.internal.get_object, Bucket=settings.s3_bucket, Key=key)
     ext = os.path.splitext(key)[1] or ".png"
@@ -714,7 +724,9 @@ async def download_zip(
         _require_accepted(o)
     await rate_limit(f"download:{user.workspace_id}", 120)
     base = await _download_base(db, shoot)
-    await db.commit()  # reads only: no connection is held while copies are cleaned and the zip is built
+    for image in kept:
+        await db.run_sync(lambda session, oid=image.id: capture_output(session, oid, "download_requested"))
+    await db.commit()  # requests are operational events; no completed-transfer claim
     keys = [(o.position, await _clean_key(o)) for o in kept]
 
     def build():
@@ -778,6 +790,7 @@ async def redo_output(
     from app.learning.runtime import record_implicit
 
     await db.run_sync(lambda session: record_implicit(session, shoot, out, "redo"))
+    await db.run_sync(lambda session: capture_output(session, out.id, "regeneration_requested"))
     out.redo_count += 1
     out.redo_reasons = [
         *out.redo_reasons,
@@ -801,6 +814,39 @@ async def redo_output(
     await db.commit()
     await run_in_threadpool(outbox.nudge, redo_key)
     return output_out(out)
+
+
+@router.post("/shoots/{shoot_id}/cancel", response_model=ShootOut)
+async def cancel_shoot(
+    shoot_id: uuid.UUID, user: CurrentUser = Depends(current_user), db: AsyncSession = Depends(get_db),
+):
+    """Fence unfinished outputs and release reservations; an in-flight provider call may still finish remotely."""
+    shoot = await db.scalar(select(Shoot).where(
+        Shoot.id == shoot_id, Shoot.workspace_id == user.workspace_id).with_for_update())
+    if shoot is None:
+        raise not_found("Shoot")
+    if shoot.finalized_at is not None and shoot.error == "Cancelled by customer":
+        return await shoot_out(db, shoot)
+    if shoot.finalized_at is not None or shoot.status not in ("queued", "processing"):
+        raise AppError("shoot_not_running", "This shoot has already finished", 409)
+    ids = (await db.execute(text(
+        "UPDATE outputs SET status='failed', updated_at=now(), "
+        "qa_details=qa_details || '{\"error\":\"Cancelled by customer\"}'::jsonb, "
+        "claim_owner=NULL, claimed_at=NULL, heartbeat_at=NULL, lease_expires_at=NULL "
+        "WHERE shoot_id=:sid AND status IN ('pending','generating') RETURNING id"
+    ), {"sid": shoot.id})).scalars().all()
+    await db.run_sync(lambda session: output_credits.release_failed_in_shoot(session, shoot.id))
+    for oid in ids:
+        await db.run_sync(lambda session, output_id=oid: capture_output(
+            session, output_id, "generation_cancelled", extra={"failure_code": "CUSTOMER_CANCELLED"}))
+    await db.run_sync(lambda session: output_credits.release_unkept(
+        session, user.workspace_id, shoot.id, note="customer cancelled"))
+    usable = await db.scalar(select(func.count()).select_from(Output).where(
+        Output.shoot_id == shoot.id, Output.status.in_(("ready", "needs_review"))))
+    shoot.status = "done" if usable else "failed"
+    shoot.error, shoot.finalized_at = "Cancelled by customer", datetime.now(UTC)
+    await db.commit()
+    return await shoot_out(db, shoot)
 
 
 @router.post("/shoots/{shoot_id}/finalize", response_model=ShootOut)

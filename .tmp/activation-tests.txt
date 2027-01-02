@@ -1,0 +1,2 @@
+tests/test_intelligence_operations.py
+tests/test_intelligence_migrations.py

@@ -1,0 +1,15 @@
+{
+  "date": "2027-01-01",
+  "command": "python -m app.scripts.probe_fashion_source",
+  "exit_code": 0,
+  "connector": "met_open_access",
+  "records": 2,
+  "checkpoint": {"offset": 2},
+  "historical_only": true,
+  "images_fetched": 0,
+  "application_records_written": 0,
+  "source_urls": [
+    "https://www.metmuseum.org/art/collection/search/84227",
+    "https://www.metmuseum.org/art/collection/search/155897"
+  ]
+}

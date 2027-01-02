@@ -23,6 +23,7 @@ from app.ai.router import route
 from app.contracts.quality import REPORT_KEY, gate_for_output
 from app.core import storage
 from app.core.config import settings
+from app.intelligence.events import capture_output
 from app.core.redis import publish_shoot_event
 from app.db.models import Apparel, BrandModel, ModelIdentity, Output, OutputAttempt, ProviderCall, Shoot
 from app.db.session import sync_session
@@ -427,6 +428,8 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
     locked_plan = None  # reference-locked photoshoots (app.locked): the edit of the chosen library photograph
     locked_meta: dict[int, dict] = {}  # per try: the composite's hashes and changed-pixel report
     identity_plan = None  # Shoot Option 2 (app.identity): the selected model placed in the chosen photograph
+    outfit_plan = None
+    prompt_strategy_version = prompts.PROMPT_VERSION
     with sync_session() as db:
         shoot = db.get(Shoot, shoot_id)
         if shoot.Apparel_id:
@@ -646,6 +649,25 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
             g_json, g_category = apparel.Apparel_json, apparel.category
             preset_kind = shoot.preset_snapshot.get("kind", "studio")
 
+    if shoot.tool == 'photoshoot' and settings.intelligence_enabled and (shoot.params or {}).get('auto_styling'):
+        try:
+            from app.intelligence.styling import build_for_shoot, prompt_lines
+            with sync_session() as db:
+                outfit_plan = build_for_shoot(db, shoot, garment)
+            addition = prompt_lines(outfit_plan or {})
+            if addition:
+                prompt += '\n' + addition
+        except Exception:
+            log.warning('Optional styling unavailable; existing generation plan retained', exc_info=True)
+            outfit_plan = {'status': 'unavailable'}
+
+    if identity_plan:
+        prompt_strategy_version = identity_plan.meta.get('prompt_version') or prompt_strategy_version
+    elif locked_plan:
+        prompt_strategy_version = locked_plan.meta.get('prompt_version') or prompt_strategy_version
+    if outfit_plan and outfit_plan.get('status') == 'planned':
+        prompt_strategy_version += '+' + outfit_plan['version']
+
     with sync_session() as db:
         position = db.scalar(select(Output.position).where(Output.id == output_id))
         ws_name, ws_owner = previews.workspace_identity(db, shoot.workspace_id)
@@ -853,7 +875,8 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
                 prompt=prompt,
                 attempt_nonce=nonce,
                 generation_meta={
-                    "prompt_version": prompts.PROMPT_VERSION,
+                    **({'outfit_plan': outfit_plan} if outfit_plan else {}),
+                    "prompt_version": prompt_strategy_version,
                     "preset": shoot.preset_snapshot.get("slug"),
                     "preset_version": shoot.preset_snapshot.get("version"),
                     "prompt_mode": shoot.prompt_mode,
@@ -915,7 +938,7 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
             qa_score=score,
             qa_details=qa_details(report, attempts=attempt + 1, tries=tries),
             prompt=prompt,
-            prompt_version=prompts.PROMPT_VERSION,
+            prompt_version=prompt_strategy_version,
             attempt_nonce=nonce,
             model=result.model,
             provider=result.provider,
@@ -948,6 +971,13 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
                 db, workspace_id=shoot.workspace_id, output_id=output_id, feedback_id=fix.feedback_id,
                 issues=fix.issues, after=stored,
             )  # fmt: skip
+        capture_output(db, output_id, "generation_completed")
+        if not gate_for_output(stored.qa_details).accepted:
+            capture_output(db, output_id, "generation_rejected")
+        if row.redo_count:
+            capture_output(db, output_id, "generation_regenerated")
+        if len(tries) > 1:
+            capture_output(db, output_id, "automatic_repair_completed")
     if judge_job:
         from app.workers import outbox
 
@@ -1039,6 +1069,7 @@ def fail_output(output_id: uuid.UUID, reason: str, lease_owner: uuid.UUID | None
         if res.rowcount:
             db.execute(text(f"UPDATE outputs SET {_CLEAR_LEASE} WHERE id = :id"), {"id": output_id})
             output_credits.release_failed(db, output_id)
+            capture_output(db, output_id, "generation_failed", extra={"failure_code": "GENERATION_FAILED"})
 
 
 def finish_shoot(shoot_id: uuid.UUID) -> str:
@@ -1069,14 +1100,16 @@ def finish_shoot(shoot_id: uuid.UUID) -> str:
 
 def fail_shoot(shoot_id: uuid.UUID, reason: str) -> None:
     with sync_session() as db:
-        db.execute(
+        failed_ids = db.execute(
             text(
                 f"UPDATE outputs SET status='failed', {_CLEAR_LEASE} "
-                "WHERE shoot_id=:id AND status IN ('pending','generating')"
+                "WHERE shoot_id=:id AND status IN ('pending','generating') RETURNING id"
             ),
             {"id": shoot_id},
-        )
+        ).scalars().all()
         output_credits.release_failed_in_shoot(db, shoot_id)
+        for failed_id in failed_ids:
+            capture_output(db, failed_id, "generation_failed", extra={"failure_code": "SHOOT_FAILED"})
         shoot = db.get(Shoot, shoot_id)
         if shoot and shoot.status in ("queued", "processing"):
             ok = db.scalar(

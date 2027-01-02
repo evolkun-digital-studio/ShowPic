@@ -1,0 +1,3 @@
+tests/test_reference_locked.py
+tests/test_references.py
+tests/test_site_images.py

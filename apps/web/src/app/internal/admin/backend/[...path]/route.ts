@@ -5,7 +5,7 @@ async function forward(request: NextRequest, context: { params: Promise<{ path: 
   const token = request.cookies.get(ADMIN_COOKIE)?.value;
   if (!token) return NextResponse.json({ error: { message: "Administrator session required" } }, { status: 401 });
   const { path } = await context.params;
-  if (!path.length || !["homepage", "style-library", "datasets", "blogs", "settings", "model-identities"].includes(path[0]) ||
+  if (!path.length || !["homepage", "style-library", "datasets", "blogs", "settings", "model-identities", "intelligence"].includes(path[0]) ||
       path.some((segment) => !/^[a-zA-Z0-9_-]+$/.test(segment))) {
     return NextResponse.json({ error: { message: "Not found" } }, { status: 404 });
   }

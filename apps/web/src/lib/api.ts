@@ -230,6 +230,9 @@ export async function streamApparel(id: string, signal: AbortSignal, receive: (g
 
 /** The separate agreement for uploaded garment photos and written feedback. Ends with the general one. */
 export type TrainingConsent = { training_consent: boolean; granted_at: string | null; requires_ml_consent: boolean };
+export type StylePreferences = { available: boolean; enabled?: boolean; revision?: number;
+  explicit?: { colors?: string[] }; learned_colors?: { color: string; positive: number; negative: number }[];
+  evidence_count?: number; status?: string };
 
 export type MlConsent = {
   ml_consent: boolean;
@@ -278,6 +281,10 @@ export const api = {
   setMlConsent: (ml_consent: boolean) =>
     request<MlConsent>("/v1/workspace/ml-consent", { method: "PATCH", body: JSON.stringify({ ml_consent }) }),
   trainingConsent: () => request<TrainingConsent>("/v1/workspace/training-consent"),
+  stylePreferences: () => request<StylePreferences>("/v1/workspace/style-preferences"),
+  setStylePreferences: (enabled: boolean, expected_revision: number, colors: string[]) =>
+    request<StylePreferences>("/v1/workspace/style-preferences", { method: "PATCH", body: JSON.stringify({ enabled, expected_revision, colors }) }),
+  deleteStylePreferences: () => request<{ deleted: boolean }>("/v1/workspace/style-preferences", { method: "DELETE" }),
   setTrainingConsent: (training_consent: boolean) =>
     request<TrainingConsent>("/v1/workspace/training-consent", { method: "PATCH", body: JSON.stringify({ training_consent }) }),
 
@@ -306,6 +313,7 @@ export const api = {
   lookOptions: () => request<LookOptions>("/v1/look-options"),
   shoots: () => request<Shoot[]>("/v1/shoots"),
   shoot: (id: string) => request<Shoot>(`/v1/shoots/${id}`),
+  cancelShoot: (id: string) => post<Shoot>(`/v1/shoots/${id}/cancel`),
   /** Reference-locked shoots only (lib/locked-shoot.ts builds the body): no look, camera or light fields. */
   createShoot: (d: LockedShootBody | ModelShootBody, idempotencyKey: string) => post<Shoot>("/v1/shoots", d, { idempotencyKey }),
   referenceCompatibility: (apparelId: string, bottomApparelId?: string | null) =>
@@ -316,6 +324,8 @@ export const api = {
     post<Output>(`/v1/shoots/${shootId}/outputs/${outputId}/redo`, { reason }),
   feedback: (shootId: string, outputId: string) =>
     request<Feedback>(`/v1/shoots/${shootId}/outputs/${outputId}/feedback`),
+  rateFeedback: (shootId: string, outputId: string, expectedRedoCount: number, rating: { stars?: number | null; preferred?: boolean }) =>
+    post<Feedback>(`/v1/shoots/${shootId}/outputs/${outputId}/feedback/rating`, { ...rating, expected_redo_count: expectedRedoCount }),
   /** comment left out = the saved comment stays as it is; "" removes it. */
   setFeedback: (shootId: string, outputId: string, signals: FeedbackSignal[], expectedRedoCount: number, comment?: string) =>
     request<Feedback>(`/v1/shoots/${shootId}/outputs/${outputId}/feedback`,

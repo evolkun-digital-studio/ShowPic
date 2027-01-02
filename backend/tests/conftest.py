@@ -15,13 +15,15 @@ os.environ.setdefault("REDIS_URL", "redis://localhost:6379/5")
 os.environ.setdefault("BROKER_URL", "redis://localhost:6379/6")
 os.environ.setdefault("S3_BUCKET", "studio-test")
 os.environ["OPENAI_API_KEY"] = ""  # always the mock provider in tests
+os.environ["QA_ALLOW_UNVERIFIED"] = "false"  # strict QA tests must not inherit local acceptance overrides
 os.environ["SIGNUP_FREE_CREDITS"] = "20"
 os.environ.setdefault("FILES_MODE", "proxy")  # browser file access through /v1/files (same-origin)
 os.environ.setdefault("DATASET_EXPORT_SALT", "test-dataset-salt-0123456789")  # app.scripts.export_dataset
 
-from tests.db_guard import non_test_database, refuse_non_test_database  # noqa: E402
+from tests.db_guard import non_local_database, non_test_database, refuse_non_test_database  # noqa: E402
 
-_REFUSED = non_test_database(os.environ["DATABASE_URL"], os.environ["SYNC_DATABASE_URL"])
+_REFUSED = (non_test_database(os.environ["DATABASE_URL"], os.environ["SYNC_DATABASE_URL"])
+            or non_local_database(os.environ["DATABASE_URL"], os.environ["SYNC_DATABASE_URL"]))
 
 if _REFUSED is not None:
 
@@ -34,6 +36,7 @@ else:
         Apparel_photo,
         _no_real_metadata_cleaner,
         _mock_garment_vision,
+        _functional_qa_mask,
         api_path,
         client,
         database,

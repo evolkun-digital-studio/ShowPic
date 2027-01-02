@@ -1,0 +1,3 @@
+tests/test_intelligence_garment.py
+tests/test_garment_policy.py
+tests/test_garment_confirmation.py

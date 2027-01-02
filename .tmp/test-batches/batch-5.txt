@@ -1,0 +1,3 @@
+tests/test_intelligence_embeddings.py
+tests/test_intelligence_events.py
+tests/test_intelligence_garment.py

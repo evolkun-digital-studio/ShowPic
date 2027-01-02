@@ -149,8 +149,13 @@ def judge(outcome_id, *, final: bool = True) -> str:
         return "unavailable"
     with sync_session() as db:
         row = db.get(CorrectionOutcome, outcome_id)
-        if row is None or not runtime.context(db, row.workspace_id):
+        allowed = runtime.context(db, row.workspace_id) if row is not None else None
+        feedback = db.get(GenerationFeedback, row.feedback_id) if row is not None else None
+        if (not allowed or feedback is None or feedback.deleted_at is not None
+                or feedback.updated_at < allowed[1].ml_consent_at
+                or feedback.settings_revision != allowed[0].revision):
             return "skipped"
+        switch_revision, consent_at, feedback_revision = allowed[0].revision, allowed[1].ml_consent_at, feedback.revision
         if _spend_today(db) >= settings.daily_ai_spend_cap_usd:
             return "spend_cap"
         before = db.get(OutputAttempt, row.before_attempt_id) if row.before_attempt_id else None
@@ -164,6 +169,13 @@ def judge(outcome_id, *, final: bool = True) -> str:
         keys = [garment_input_key(garment, entry), before.image_key, after.image_key]
         ws = row.workspace_id
     garment_png, before_png, after_png = (_side(storage.get_bytes(k)) for k in keys)
+    # Image fetch/processing may take time: recheck immediately before sending pixels externally.
+    with sync_session() as db:
+        allowed = runtime.context(db, ws)
+        feedback = db.get(GenerationFeedback, row.feedback_id)
+        if (not allowed or allowed[0].revision != switch_revision or allowed[1].ml_consent_at != consent_at
+                or feedback is None or feedback.deleted_at is not None or feedback.revision != feedback_revision):
+            return "skipped"
     after_is_b = random.random() < 0.5
     pair = [before_png, after_png] if after_is_b else [after_png, before_png]
     schema = {
@@ -193,7 +205,11 @@ def judge(outcome_id, *, final: bool = True) -> str:
     meaning = {"A": "worse", "B": "worse", better: "improved", "same": "unchanged"}
     with sync_session() as db:
         row = db.scalar(select(CorrectionOutcome).where(CorrectionOutcome.id == outcome_id).with_for_update())
-        if row is None:
+        allowed = runtime.context(db, ws, lock=True)
+        feedback = db.get(GenerationFeedback, row.feedback_id) if row is not None else None
+        if (row is None or not allowed or feedback is None or feedback.deleted_at is not None
+                or feedback.revision != feedback_revision or allowed[0].revision != switch_revision
+                or allowed[1].ml_consent_at != consent_at):
             return "skipped"
         checks = dict(row.checks)
         for d in JUDGED:
