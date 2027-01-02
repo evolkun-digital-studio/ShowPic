@@ -17,6 +17,9 @@ export type FashionTrend = { id: string; window_days?: number; valid_until: stri
     source_count: number; confidence: number | null } };
 export type CrawlRun = { id: string; source_id: string; status: string; records: number;
   error_code: string | null; started_at: string };
+export type FashionObservation = { id: string; external_id: string; source_url: string;
+  attributes: { components: { slot: string; category: string; color?: string | null; fit?: string | null }[] };
+  historical: boolean; fixture: boolean; published_at: string | null; collected_at: string };
 
 export const intelligenceSwitches = [
   ["event_collection", "Operational event collection", true],

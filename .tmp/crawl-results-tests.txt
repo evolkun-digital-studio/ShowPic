@@ -1,0 +1,2 @@
+tests/test_fashion_sources.py
+tests/test_fashion_trends.py

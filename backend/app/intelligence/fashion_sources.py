@@ -79,9 +79,12 @@ def import_observations(db, source, records):
         record = ObservationImport.model_validate(value)
         if record.published_at and record.published_at > datetime.now(UTC) + timedelta(minutes=5):
             raise ValueError('FUTURE_PUBLICATION_DATE')
-        result = db.execute(insert(FashionObservation).values(source_id=source.id, **record.model_dump()).
-                            on_conflict_do_nothing(constraint='uq_fashion_observation_source'))
-        inserted += result.rowcount
+        created = db.scalar(insert(FashionObservation).values(source_id=source.id, **record.model_dump()).
+                            on_conflict_do_nothing(constraint='uq_fashion_observation_source').
+                            returning(FashionObservation.id))
+        # psycopg / pooler-backed execution may report rowcount=-1. RETURNING counts
+        # actual insertions and still distinguishes duplicate observations.
+        inserted += int(created is not None)
     return inserted
 
 
