@@ -1,24 +1,76 @@
 "use client";
 
+import { Camera, ChevronDown, House, Images, Menu, Plus, Shirt, Wand2, X } from "lucide-react";
+import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { StudioShell } from "@/components/studio/StudioShell";
+import { useEffect, useRef, useState } from "react";
 import type { Me } from "@/lib/api";
+import { ProfileMenu } from "@/components/ProfileMenu";
+import { activePath, collections } from "@/lib/workspace";
 
-// Older (app) routes share the studio shell: sidebar, header (credits, Get credits, profile menu) and breadcrumb.
-const LABELS: [prefix: string, label: string][] = [
-  ["/dashboard", "Shoots"],
-  ["/shoots", "Shoots"],
-  ["/credits", "Credits"],
-  ["/admin/homepage", "Site images"],
-  ["/admin/style-library", "Style library"],
-];
-
-export function AppShell({ children }: { me: Me; children: React.ReactNode }) {
+export function AppShell({ me, children }: { me: Me; children: React.ReactNode }) {
   const path = usePathname();
-  const label = LABELS.find(([p]) => path.startsWith(p))?.[1];
+  const gallery = activePath(path, "/gallery");
+  const [expanded, setExpanded] = useState<boolean | null>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    dialog.current?.close();
+  }, [path]);
+  useEffect(() => {
+    const desktop = window.matchMedia("(min-width: 768px)");
+    function onResize() { if (desktop.matches) dialog.current?.close(); }
+    desktop.addEventListener("change", onResize);
+    return () => desktop.removeEventListener("change", onResize);
+  }, []);
+
+  function nav(id: string, menuId: string) {
+    const open = expanded ?? gallery;
+    return (
+      <>
+        <Link href="/dashboard" className="dc-wordmark">Drapecam<span>.</span></Link>
+        <ProfileMenu me={me} id={menuId} />
+        <Link href="/shoot" className="dc-primary dc-create" aria-current={path === "/shoot" ? "page" : undefined}>
+          <Plus size={18} aria-hidden /> Create Photoshoot
+        </Link>
+        <nav aria-label="Workspace" className="dc-nav">
+          <Link href="/dashboard" aria-current={path === "/dashboard" ? "page" : undefined}><House size={18} aria-hidden /> Home</Link>
+          <Link href="/garments" aria-current={activePath(path, "/garments") ? "page" : undefined}><Shirt size={18} aria-hidden /> Garments</Link>
+          <Link href="/shoots" aria-current={activePath(path, "/shoots") || activePath(path, "/looks") ? "page" : undefined}><Camera size={18} aria-hidden /> Photoshoots</Link>
+          <button type="button" data-active={gallery} aria-expanded={open} aria-controls={id} onClick={() => setExpanded(!open)}>
+            <Images size={18} aria-hidden /> Gallery <ChevronDown size={16} aria-hidden className={open ? "ml-auto rotate-180" : "ml-auto"} />
+          </button>
+          <div id={id} hidden={!open} className="dc-collections">
+            {collections.map(({ slug, label }) => {
+              const href = slug ? "/gallery/" + slug : "/gallery";
+              return <Link key={label} href={href} aria-current={path === href ? "page" : undefined}>{label}</Link>;
+            })}
+          </div>
+          <Link href="/model-shoot" className="dc-image-tools" aria-current={activePath(path, "/model-shoot") ? "page" : undefined}><Wand2 size={18} aria-hidden /> Image tools</Link>
+        </nav>
+      </>
+    );
+  }
+
   return (
-    <StudioShell breadcrumb={label ? [{ label: "Home", href: "/" }, { label }] : undefined}>
-      <div className="mx-auto max-w-[1120px] px-4 py-4 sm:px-8 sm:py-6">{children}</div>
-    </StudioShell>
+    <div className="dc-shell">
+      <a className="dc-skip" href="#workspace-content">Skip to content</a>
+      <aside className="dc-sidebar">{nav("desktop-collections", "desktop-account")}</aside>
+      <div className="dc-workspace">
+        <header className="dc-mobile-header">
+          <button ref={trigger} type="button" aria-label="Open navigation" aria-haspopup="dialog" aria-controls="workspace-nav" className="dc-icon" onClick={() => dialog.current?.showModal()}><Menu size={22} aria-hidden /></button>
+          <Link href="/dashboard" className="dc-wordmark">Drapecam<span>.</span></Link>
+        </header>
+        <main id="workspace-content" tabIndex={-1} className="dc-content">{children}</main>
+      </div>
+      <dialog id="workspace-nav" ref={dialog} className="dc-drawer" aria-label="Workspace navigation"
+        onClick={(e) => { if (e.target === e.currentTarget || (e.target as HTMLElement).closest("a")) e.currentTarget.close(); }}
+        onClose={() => { if (trigger.current?.getClientRects().length) trigger.current.focus(); }}>
+        <div className="dc-drawer-content">
+          <button type="button" aria-label="Close navigation" className="dc-icon dc-close" onClick={() => dialog.current?.close()}><X size={21} aria-hidden /></button>
+          {nav("mobile-collections", "mobile-account")}
+        </div>
+      </dialog>
+    </div>
   );
 }

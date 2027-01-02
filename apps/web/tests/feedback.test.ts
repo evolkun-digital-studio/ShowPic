@@ -25,8 +25,8 @@ describe("written feedback", () => {
     const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
     assert.equal(COMMENT_MAX, 1000);
     assert.match(read("../src/components/ImageFeedback.tsx"), /maxLength=\{COMMENT_MAX\}/);
-    const page = read("../src/app/looks/[id]/page.tsx");
-    assert.ok(page.indexOf("await saveDraft.current()") < page.indexOf("await regenerateLook("));
+    const page = read("../src/components/OutputCard.tsx");
+    assert.ok(page.indexOf("await saveDraft.current()") < page.indexOf("api.redo("));
   });
 });
 

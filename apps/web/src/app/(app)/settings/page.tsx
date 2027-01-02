@@ -1,15 +1,18 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Coins } from "lucide-react";
 import Link from "next/link";
-import { CreditCard, ImageUp, LogOut, User } from "lucide-react";
-import { ActionTile, Card, IconCircle, StudioShell, TwoTone, btnPrimary, cx } from "@/components/studio/StudioShell";
-import { api, tokenStore, type MlConsent, type TrainingConsent } from "@/lib/api";
+import { cx } from "@/components/studio/StudioShell";
+import { WorkspaceHeading } from "@/components/workspace/Workspace";
+import { api, type MlConsent, type TrainingConsent } from "@/lib/api";
 import { useLogout } from "@/lib/auth";
 
 export default function SettingsPage() {
   const logout = useLogout();
-  const me = useQuery({ queryKey: ["studio-me"], queryFn: () => (tokenStore.get() ? api.me() : null), retry: false });
+  const me = useQuery({ queryKey: ["me"], queryFn: api.me });
+  const credits = useQuery({ queryKey: ["credits"], queryFn: api.credits });
+  const balance = credits.data?.balance;
   const siteAdmin = useQuery({
     queryKey: ["site-admin", me.data?.user_id],
     enabled: !!me.data,
@@ -18,46 +21,33 @@ export default function SettingsPage() {
   });
 
   return (
-    <StudioShell sidebar>
-      <div className="mx-auto flex max-w-[720px] flex-col gap-6 px-4 py-6 sm:px-8">
-        <TwoTone as="h1" a="Account" b="settings" className="!text-[30px]" />
-        {me.isLoading && <p className="text-sm text-sp-text2">Loading…</p>}
-        {!me.isLoading && !me.data && (
-          <Card className="items-center text-center">
-            <IconCircle icon={User} size={52} iconSize={22} />
-            <p className="text-[20px] font-semibold">You&apos;re not signed in</p>
-            <p className="text-[14px] text-sp-text2">Sign in to save shoots, buy credits and manage your workspace.</p>
-            <Link href="/login" className={cx(btnPrimary, "w-full sm:w-auto")}>Sign in</Link>
-          </Card>
-        )}
-        {me.data && (
-          <>
-            <Card>
-              <div className="flex items-center gap-4">
-                <IconCircle icon={User} size={52} iconSize={22} />
-                <div className="min-w-0">
-                  <p className="truncate text-[18px] font-semibold">{me.data.name || me.data.email}</p>
-                  <p className="truncate text-[14px] text-sp-text2">{me.data.email}</p>
-                </div>
-              </div>
-              <p className="text-[14px] text-sp-text2">Workspace: {me.data.workspace_name} · {me.data.plan} plan · {me.data.role}</p>
-            </Card>
-            <div className="card-glow grid grid-cols-3 gap-2 rounded-[24px] !border-0 p-5 sm:grid-cols-5">
-              <ActionTile icon={CreditCard} label="Credits" href="/credits" />
-              {siteAdmin.data && <><ActionTile icon={ImageUp} label="Site images" href="/admin/homepage" /><ActionTile icon={ImageUp} label="Style library" href="/admin/style-library" /></>}
-              <ActionTile icon={LogOut} label="Sign out" onClick={logout} />
+    <>
+      <WorkspaceHeading title="Account settings" />
+      {me.data && (
+        <div className="max-w-3xl space-y-4">
+          <div className="dc-card content-surface space-y-2 p-5">
+            <p className="break-all text-lg font-semibold">{me.data.name || me.data.email}</p>
+            <p className="break-all text-sm text-ink-soft">{me.data.email}</p>
+            <p className="text-sm text-ink-soft">{me.data.workspace_name} &middot; {me.data.plan} plan &middot; {me.data.role}</p>
+            <div className="flex flex-wrap gap-2 pt-2">
+              <Link href="/credits" className="dc-secondary">
+                <Coins size={17} aria-hidden />
+                {balance === undefined ? "Credits" : `${balance} ${balance === 1 ? "credit" : "credits"}`}
+              </Link>
+              {siteAdmin.data && <><Link href="/admin/homepage" className="dc-secondary">Site images</Link><Link href="/admin/style-library" className="dc-secondary">Style library admin</Link></>}
+              <button type="button" className="dc-secondary" onClick={logout}>Sign out</button>
             </div>
-            <MlConsentCard isOwner={me.data.role === "owner"} />
-            <TrainingConsentCard isOwner={me.data.role === "owner"} />
-            <StylePreferencesCard isOwner={me.data.role === "owner"} />
-          </>
-        )}
-      </div>
-    </StudioShell>
+          </div>
+          <MlConsentCard isOwner={me.data.role === "owner"} />
+          <TrainingConsentCard isOwner={me.data.role === "owner"} />
+          <StylePreferencesCard isOwner={me.data.role === "owner"} />
+        </div>
+      )}
+    </>
   );
 }
 
-/** Opt-in for using this workspace's generated images to improve ShowPic's models. Off until the owner turns it on. */
+/** Opt-in for using this workspace's generated images to improve Drapecam's models. Off until the owner turns it on. */
 function MlConsentCard({ isOwner }: { isOwner: boolean }) {
   const qc = useQueryClient();
   const consent = useQuery({ queryKey: ["ml-consent"], queryFn: api.mlConsent, retry: false });
@@ -75,25 +65,26 @@ function MlConsentCard({ isOwner }: { isOwner: boolean }) {
   const disabled = !isOwner || !consent.data || save.isPending;
 
   return (
-    <Card>
+    <div className="dc-card content-surface p-5">
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <p id="ml-consent-label" className="text-[16px] font-semibold">
-            Allow ShowPic to use my generated images to improve its models
+            Allow Drapecam to use my generated images to improve its models
           </p>
           <p id="ml-consent-help" className="mt-1 text-[14px] text-sp-text2">
-            If you turn this on, images ShowPic generated for you, with their settings, your feedback and whether you
-            kept or redid them, may be used to train and evaluate ShowPic&apos;s own models, and the problems you report
+            If you turn this on, images Drapecam generated for you, with their settings, your feedback and whether you
+            kept or redid them, may be used to train and evaluate Drapecam&apos;s own models, and the problems you report
             are corrected in your next images. Your uploaded photos are never used,
             and your workspace is never named. Off by default. You can turn it off any time: your images are then
             left out of every training set made after that.
           </p>
+          {consent.isError && <p role="alert" className="mt-2 text-sm text-red-700">Could not load this setting. <button className="underline" type="button" onClick={() => consent.refetch()}>Try again</button></p>}
           {!isOwner && <p className="mt-2 text-[13px] text-sp-text2">Only the workspace owner can change this.</p>}
           {save.isError && <p className="mt-2 text-[13px] text-red-600">Couldn&apos;t save. Please try again.</p>}
         </div>
         <Switch on={on} disabled={disabled} label="ml-consent" onClick={() => save.mutate(!on)} />
       </div>
-    </Card>
+    </div>
   );
 }
 
@@ -109,7 +100,7 @@ function TrainingConsentCard({ isOwner }: { isOwner: boolean }) {
   const { training_consent: on, requires_ml_consent: blocked } = consent.data;
 
   return (
-    <Card>
+    <div className="dc-card content-surface p-5">
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <p id="training-consent-label" className="text-[16px] font-semibold">
@@ -126,11 +117,11 @@ function TrainingConsentCard({ isOwner }: { isOwner: boolean }) {
         </div>
         <Switch on={on} disabled={!isOwner || blocked || save.isPending} label="training-consent" onClick={() => save.mutate(!on)} />
       </div>
-    </Card>
+    </div>
   );
 }
 
-/** label: id prefix of the "-label" and "-help" texts that name and describe the switch. */
+/** Opt-in for using rated images to personalise automatic styling colours. Shown only when the back end offers it. */
 function StylePreferencesCard({ isOwner }: { isOwner: boolean }) {
   const qc = useQueryClient();
   const preferences = useQuery({ queryKey: ["style-preferences"], queryFn: api.stylePreferences, retry: false });
@@ -146,7 +137,7 @@ function StylePreferencesCard({ isOwner }: { isOwner: boolean }) {
   const on = preferences.data.enabled ?? false;
   const colors = preferences.data.explicit?.colors ?? [];
   const disabled = !isOwner || save.isPending || reset.isPending;
-  return <Card>
+  return <div className="dc-card content-surface flex flex-col gap-4 p-5">
     <div className="flex items-start justify-between gap-4">
       <div><p id="style-preferences-label" className="text-[16px] font-semibold">Personalized styling colours</p>
         <p id="style-preferences-help" className="mt-1 text-[14px] text-sp-text2">Use your permitted outfit feedback for eligible automatic studio styling. Your current shoot instructions always take priority. Learning consent is required.</p></div>
@@ -163,9 +154,10 @@ function StylePreferencesCard({ isOwner }: { isOwner: boolean }) {
     <button type="button" className="self-start text-sm underline disabled:opacity-40" disabled={disabled}
       onClick={() => reset.mutate()}>Delete and reset my styling preferences</button>
     {(save.isError || reset.isError) && <p role="alert" className="text-sm text-red-600">{(save.error ?? reset.error)?.message ?? "Could not save preferences. Please try again."}</p>}
-  </Card>;
+  </div>;
 }
 
+/** label: id prefix of the "-label" and "-help" texts that name and describe the switch. */
 function Switch({ on, disabled, label, onClick }: { on: boolean; disabled: boolean; label: string; onClick: () => void }) {
   return (
     <button

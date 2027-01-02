@@ -23,10 +23,13 @@ AB_BINS = 8  # 8x8 a*b* histogram = 64-dim lightness-independent signature (fits
 AB_CENTRE_MAX = 56.0  # bin centres at -56, -40, ..., 56; colours beyond are clipped into the edge bins
 
 
-def load(data: bytes) -> Image.Image:
+def load(data: bytes, *, jpeg_decode_max_side: int | None = None) -> Image.Image:
     """Decoded, upright and in sRGB: an embedded ICC profile (Display P3, Adobe RGB, CMYK...) is applied, not
     dropped (app.ai.colour)."""
     img = Image.open(io.BytesIO(data))
+    if jpeg_decode_max_side and img.format == "JPEG" and max(img.size) > jpeg_decode_max_side:
+        scale = jpeg_decode_max_side / max(img.size)
+        img.draft(None, tuple(max(1, round(side * scale)) for side in img.size))
     img = ImageOps.exif_transpose(img)
     return colour.to_srgb(img).convert("RGB")
 

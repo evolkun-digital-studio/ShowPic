@@ -46,9 +46,8 @@ describe("selectableStyles", () => {
 });
 
 describe("/shoot customer workflow", () => {
-  const flow = readFileSync(new URL("../src/app/shoot/ShootFlow.tsx", import.meta.url), "utf8");
+  const flow = readFileSync(new URL("../src/app/(app)/shoot/ShootFlow.tsx", import.meta.url), "utf8");
   const config = readFileSync(new URL("../src/config/shoot-flow.ts", import.meta.url), "utf8");
-  const client = readFileSync(new URL("../src/lib/studio-api.ts", import.meta.url), "utf8");
 
   it("has no model, look, camera or light customisation step", () => {
     for (const removed of [
@@ -58,20 +57,25 @@ describe("/shoot customer workflow", () => {
     ]) {
       assert.equal(flow.includes(removed), false, removed);
     }
-    assert.match(flow, /const STEPS = \["Upload", "Details", "Photo", "Results"\]/);
+    assert.match(flow, / Reference photo<\/h2>/); // the one choice: a library photo
   });
 
   it("offers library photos only, no plain custom backgrounds", () => {
+    assert.match(flow, /useLibrary\(\)/);
+    assert.match(flow, /<ReferenceImage entry=\{entry\}/);
     assert.equal(config.includes('styleId: "none"'), false);
     for (const removed of ["GENDERS", "TONES", "TONE_IMAGES", "LIGHTS", "CAMERA_ANGLES"]) {
-      assert.equal(config.includes(`export const ${removed}`), false, removed);
+      assert.match(flow, /useLibrary\(\)/);
+    assert.match(flow, /<ReferenceImage entry=\{entry\}/);
+    assert.equal(config.includes(`export const ${removed}`), false, removed);
     }
   });
 
   it("builds every live shoot request with lockedShootBody", () => {
-    assert.match(client, /api\.createShoot\(\s*lockedShootBody\(/);
+    assert.match(flow, /const body = lockedShootBody\(/);
+    assert.match(flow, /api\.createShoot\(body, attempt\.current\.key\)/);
     for (const removed of ["skin_tone:", "body_type:", "vary_model:", "style_strength", "copy_look", "DEFAULT_LOOK"]) {
-      assert.equal(client.includes(removed), false, removed);
+      assert.equal(flow.includes(removed), false, removed);
     }
   });
 });

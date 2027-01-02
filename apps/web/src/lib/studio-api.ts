@@ -41,7 +41,7 @@ export async function getStyleReferences(): Promise<StyleReference[]> {
   const entries = await api.styleLibrary();
   const out = await Promise.all(entries.map(async (e) => {
     try {
-      return { styleId: e.id, name: e.name, gender: e.subject_gender, previewUrl: await api.styleReferencePreview(e.preview_url) };
+      return { styleId: e.id, name: e.name, gender: e.subject_gender, previewUrl: URL.createObjectURL(await api.styleReferencePreview(e.preview_url)) };
     } catch {
       return { styleId: e.id, name: e.name, gender: e.subject_gender, previewUrl: "" };
     }
@@ -152,7 +152,7 @@ export async function createShoot(req: ShootRequest, mode: StudioMode): Promise<
 /** The approved models of one collection with their photo (object URLs: revoke them with revokeModels). */
 export async function getModelIdentities(collection: ModelCollection): Promise<(ModelIdentity & { photo: string })[]> {
   const models = await api.modelIdentities(collection);
-  return Promise.all(models.map(async (m) => ({ ...m, photo: await api.styleReferencePreview(m.thumbnail_url).catch(() => "") })));
+  return Promise.all(models.map(async (m) => ({ ...m, photo: await api.styleReferencePreview(m.thumbnail_url).then(URL.createObjectURL, () => "") })));
 }
 export const revokeModels = (models: { photo: string }[] | undefined) =>
   models?.forEach((m) => { if (m.photo) URL.revokeObjectURL(m.photo); });
@@ -274,7 +274,7 @@ export const siteImageUrl = (slot: string, version: number | string) =>
 
 // ---- Saved looks ----
 // TODO(back end): there is no saved-looks endpoint yet, so saves live in this browser (localStorage).
-export type SavedLook = { shootId: string; imageId: string; url: string; title: string; savedAt: number; preview?: boolean };
+export type SavedLook = { shootId: string; imageId: string; url: string; title: string; savedAt: number; preview?: boolean; workspaceId?: string };
 const SAVED_KEY = "showpic_saved_looks";
 
 export function getSavedLooks(): SavedLook[] {

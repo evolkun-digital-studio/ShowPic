@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import storage
@@ -42,6 +42,7 @@ class MeOut(BaseModel):
     workspace_id: str
     workspace_name: str
     role: str
+    member_count: int
     plan: str
 
 
@@ -79,6 +80,7 @@ async def login(body: LoginIn, db: AsyncSession = Depends(get_db)):
 async def me(user: CurrentUser = Depends(current_user), db: AsyncSession = Depends(get_db)):
     u = await db.get(User, user.user_id)
     ws = await db.get(Workspace, user.workspace_id)
+    members = await db.scalar(select(func.count()).select_from(Member).where(Member.workspace_id == ws.id))
     return MeOut(
         user_id=str(u.id),
         email=u.email,
@@ -86,6 +88,7 @@ async def me(user: CurrentUser = Depends(current_user), db: AsyncSession = Depen
         workspace_id=str(ws.id),
         workspace_name=ws.name,
         role=user.role,
+        member_count=members,
         plan=ws.plan,
     )
 

@@ -39,7 +39,7 @@ async def test_existing_admin_gets_workspace_login_without_duplicate_identity(cl
     login = await client.post('/v1/auth/login',json=credentials)
     assert login.status_code == 200
     me = await client.get('/v1/auth/me',headers={'Authorization':'Bearer '+login.json()['access_token']})
-    assert me.status_code == 200 and me.json()['workspace_name']=='Evolkun' and me.json()['role']=='owner'
+    assert me.status_code == 200 and me.json()['workspace_name']=='Evolkun' and me.json()['role']=='owner' and me.json()['member_count']==1
     assert (await client.post('/v1/admin/auth/login',json=credentials)).status_code == 200
 
 

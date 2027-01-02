@@ -1,7 +1,8 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Card, ErrorNote, PageHeader } from "@/components/ui";
+import { Button, Card, ErrorNote } from "@/components/ui";
+import { LoadingCards, WorkspaceError, WorkspaceHeading } from "@/components/workspace/Workspace";
 import { api } from "@/lib/api";
 
 const LABELS: Record<string, string> = {
@@ -24,9 +25,9 @@ export default function CreditsPage() {
 
   return (
     <>
-      <PageHeader
+      <WorkspaceHeading
         title="Credits"
-        subtitle="One credit is one kept image on standard presets."
+        description="Review your balance and credit activity."
         action={
           process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_DEV_TOOLS === "1" ? (
             <Button variant="secondary" loading={grant.isPending} onClick={() => grant.mutate()}>
@@ -36,11 +37,12 @@ export default function CreditsPage() {
         }
       />
       <ErrorNote error={grant.error} />
-      <div className="grid gap-6 sm:gap-8 lg:grid-cols-[280px_1fr]">
+      {credits.isPending && <LoadingCards label="Loading credits" />}
+      {credits.isError && <WorkspaceError retry={credits.refetch}>Could not load credits.</WorkspaceError>}
+      {credits.data && <div className="grid gap-6 sm:gap-8 lg:grid-cols-[280px_1fr]">
         <Card className="h-fit p-4 sm:p-6">
           <p className="text-sm text-ink-soft">Available balance</p>
           <p className="mt-1 font-display text-5xl">{credits.data?.balance ?? "…"}</p>
-          <p className="mt-4 text-xs text-ink-mute">Stripe checkout plugs in here (POST /v1/billing/checkout).</p>
         </Card>
         <Card className="overflow-x-auto">
           <table className="w-full text-sm">
@@ -67,7 +69,7 @@ export default function CreditsPage() {
             </tbody>
           </table>
         </Card>
-      </div>
+      </div>}
     </>
   );
 }

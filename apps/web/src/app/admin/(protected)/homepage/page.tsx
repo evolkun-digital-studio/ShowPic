@@ -100,7 +100,7 @@ export default function HomepageAdmin() {
               const def = SITE_IMAGES[slot];
               const v = studio[slot];
               return (
-                <div key={slot} className="space-y-3 rounded-xl border border-line bg-white p-4">
+                <div key={slot} className="content-surface space-y-3 rounded-[22px] border p-4">
                   <div>
                     <h3 className="text-sm font-medium">{def.label}</h3>
                     <p className="text-xs text-ink-mute">Shape {def.ratio.replace("/", ":")} · {v ? "Custom image" : "Example image"}</p>
@@ -119,10 +119,10 @@ export default function HomepageAdmin() {
 
       <section className="space-y-4">
         <h2 className="text-lg font-medium">Welcome page · hero</h2>
-        <div className="grid gap-6 sm:grid-cols-3">{heroSlots.map(([slot, label]) => <div key={slot} className="space-y-3 rounded-xl border border-line bg-white p-4">
+        <div className="grid gap-6 sm:grid-cols-3">{heroSlots.map(([slot, label]) => <div key={slot} className="content-surface space-y-3 rounded-[22px] border p-4">
           <h3 className="font-medium">{label}</h3>
           {/* eslint-disable-next-line @next/next/no-img-element -- admin preview of arbitrary uploads */}
-          {hero[slot] ? <img src={`${API_URL}/v1/homepage/hero/${slot}?v=${version}`} alt={label} className="aspect-[3/4] w-full rounded-lg object-cover" /> : <div className="grid aspect-[3/4] place-items-center rounded-lg bg-slate-100 text-sm text-ink-soft">Using example image</div>}
+          {hero[slot] ? <img src={`${API_URL}/v1/homepage/hero/${slot}?v=${version}`} alt={label} className="aspect-[3/4] w-full rounded-lg object-cover" /> : <div className="grid aspect-[3/4] place-items-center rounded-lg bg-white text-sm text-ink-soft">Using example image</div>}
           <FileInput disabled={!!busy} onFile={(f) => void uploadHero(slot, f)} />
           {busy === `hero-${slot}` && <p className="text-sm">Uploading…</p>}
         </div>)}</div>

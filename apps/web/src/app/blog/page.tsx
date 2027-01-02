@@ -13,7 +13,7 @@ async function getPosts(): Promise<Article[]> {
 
 export default async function BlogIndex() {
   const posts = await getPosts();
-  return <main className="min-h-[100dvh] bg-white px-5 py-12 text-[#111] sm:px-8 sm:py-20">
+  return <main className="min-h-[100dvh] bg-sp-page px-5 py-12 text-[#111] sm:px-8 sm:py-20">
     <div className="mx-auto max-w-5xl">
       <Link href="/" className="text-xl font-bold tracking-[2px]">ShowPic</Link>
       <header className="mb-10 mt-16 max-w-2xl sm:mb-14"><p className="text-xs uppercase tracking-[.18em] text-ink-mute">ShowPic journal</p><h1 className="mt-3 text-4xl font-medium tracking-tight sm:text-5xl">Ideas for better product imagery</h1><p className="mt-4 text-base leading-7 text-ink-soft">Practical notes on apparel photography, styling and building a stronger visual brand.</p></header>

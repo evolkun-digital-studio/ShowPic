@@ -16,12 +16,13 @@ import {
   revokeModels, revokeStyleReferences, uploadApparel, waitForApparel,
 } from "@/lib/studio-api";
 import { filterReferences, offeredFilters, usable, type ModelCollection, type ReferenceFilter } from "@/lib/model-shoot";
+import { btnPrimary } from "@/components/studio/StudioShell";
 import { useSession } from "@/lib/use-session";
 import type { ApparelCategory, ApparelCheck } from "@/lib/types";
 import { extractedDetails, parseColourNames } from "@/lib/garment-scan";
 import {
   BottomBar, CheckSkeleton, DetailsStep, EMPTY_DETAILS, Heading, Problem, ResultStep, Section, Segmented, SessionGate,
-  ShootModeSwitch, Tile, TopBar, UploadStep, cx, ghostBtn, solidBtn, useObjectUrl, type Details,
+  ShootModeSwitch, Tile, TopBar, UploadStep, cx, ghostBtn, useObjectUrl, type Details,
 } from "../ShootFlow";
 
 const STEPS = ["Garment", "Model", "Photo", "Generate"] as const;
@@ -90,7 +91,7 @@ export function ModelShootFlow() {
     if (!model) return;
     let url = "";
     let live = true;
-    void api.styleReferencePreview(`/v1/model-identities/${model.id}/thumbnail`).then((u) => {
+    void api.styleReferencePreview(`/v1/model-identities/${model.id}/thumbnail`).then(URL.createObjectURL).then((u) => {
       url = u;
       if (live) setModelPhoto({ id: model.id, url: u }); else URL.revokeObjectURL(u);
     }).catch(() => undefined);
@@ -303,20 +304,20 @@ export function ModelShootFlow() {
             <>
               <button type="button" onClick={anotherGarment} className={cx(ghostBtn, "hidden sm:inline-flex")}>Change garment</button>
               <button type="button" disabled={saving} onClick={() => setStep(1)} className={ghostBtn}>Skip</button>
-              <button type="button" disabled={saving} onClick={saveDetails} className={solidBtn}>
+              <button type="button" disabled={saving} onClick={saveDetails} className={btnPrimary}>
                 {saving && <Loader2 size={16} className="animate-spin" aria-hidden />} Confirm
               </button>
             </>
           )}
-          {step === 1 && <button type="button" disabled={!model} onClick={() => setStep(2)} className={solidBtn}>Continue</button>}
-          {step === 2 && <button type="button" disabled={!reference} onClick={() => setStep(3)} className={solidBtn}>Continue</button>}
+          {step === 1 && <button type="button" disabled={!model} onClick={() => setStep(2)} className={btnPrimary}>Continue</button>}
+          {step === 2 && <button type="button" disabled={!reference} onClick={() => setStep(3)} className={btnPrimary}>Continue</button>}
           {step === 3 && !working && (
-            <button type="button" disabled={!complete || lowCredits} onClick={generate} className={solidBtn}>
+            <button type="button" disabled={!complete || lowCredits} onClick={generate} className={btnPrimary}>
               Generate · {cost} credit{cost > 1 ? "s" : ""}
             </button>
           )}
           {step === 3 && working && (
-            <button type="button" disabled={starting} onClick={review} className={solidBtn}><RotateCcw size={16} aria-hidden /> Change choices</button>
+            <button type="button" disabled={starting} onClick={review} className={btnPrimary}><RotateCcw size={16} aria-hidden /> Change choices</button>
           )}
         </BottomBar>
       )}

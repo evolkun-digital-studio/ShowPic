@@ -1,9 +1,7 @@
 // Content for the ShowPic studio screens. Swap image paths for real assets (local /public paths or full URLs).
-import { Eraser, Gem, Mountain, Palette, PersonStanding, RotateCw, Shirt, Sparkles, User, UserRoundPlus, type LucideIcon } from "lucide-react";
+import { Eraser, Gem, Mountain, PersonStanding, RotateCw, Shirt, Sparkles, User, UserRoundPlus, type LucideIcon } from "lucide-react";
 import type { SiteImageId } from "@/config/site-images";
 import type { AiModel, Angle, ApparelCategory, Pose, Scene, ToolId } from "@/lib/types";
-
-const P = "/images/homepage";
 
 export const CATEGORIES: ApparelCategory[] = ["Dress", "Top", "Bottom", "Set", "Outerwear"];
 export const SCENES: Scene[] = ["Studio", "Street", "Beach", "Café", "Runway"];
@@ -66,30 +64,26 @@ export const TOOLS: { id: ToolId; label: string; icon: LucideIcon }[] = [
   { id: "model-changer", label: "Model changer", icon: UserRoundPlus },
   { id: "photo-angle", label: "Photo angle", icon: RotateCw },
   { id: "change-scene", label: "Change scene", icon: Mountain },
-  { id: "colour-changer", label: "Colour changer", icon: Palette },
   { id: "remove-background", label: "Remove background", icon: Eraser },
   { id: "enhance-image", label: "Enhance image", icon: Sparkles },
   { id: "flat-lay", label: "Flat-lay", icon: Shirt },
 ];
 
-/** Recommended tools on the home dashboard: image cards first, then icon action tiles. */
-export const RECOMMENDED_TOOLS: { label: string; href: string; image?: SiteImageId; icon?: LucideIcon }[] = [
+/** Recommended tool cards on the home dashboard. */
+export const RECOMMENDED_TOOLS: { label: string; href: string; image: SiteImageId }[] = [
   { label: "AI model try-on", href: "/shoot?tool=try-on", image: "tool-try-on" },
   { label: "Dress & gown try-on", href: "/shoot?tool=dress-try-on", image: "tool-dress-try-on" },
   { label: "Change pose", href: "/shoot?tool=change-pose", image: "tool-change-pose" },
   { label: "Change scene", href: "/shoot?tool=change-scene", image: "tool-change-scene" },
-  { label: "Model changer", href: "/shoot?tool=model-changer", icon: UserRoundPlus },
-  { label: "Photo angle", href: "/shoot?tool=photo-angle", icon: RotateCw },
-  { label: "Colour changer", href: "/shoot?tool=colour-changer", icon: Palette },
-  { label: "Remove background", href: "/shoot?tool=remove-background", icon: Eraser },
-  { label: "Enhance image", href: "/shoot?tool=enhance-image", icon: Sparkles },
-  { label: "Flat-lay", href: "/shoot?tool=flat-lay", icon: Shirt },
 ];
 
 export const HOME_IMAGES = {
   steps: ["home-step-1", "home-step-2", "home-step-3"] as SiteImageId[],
 };
 
+const P = "/images/homepage";
+
+/** Sample models and results for the in-browser demo flow. */
 export const MOCK_MODELS: AiModel[] = [
   "denim", "track", "jersey", "leather", "workwear", "graphic-tee", "heritage-denim", "y2k",
 ].map((m, i) => ({
@@ -104,7 +98,6 @@ export const MOCK_RESULTS = [
   `${P}/models/heritage-denim.webp`, `${P}/product/workwear-model.webp`, `${P}/product/workwear-pose.webp`,
   `${P}/models/jersey.webp`, `${P}/models/sweatshirt.webp`,
 ];
-
 
 export type ExampleImage = { slot: SiteImageId; label: string; inset?: SiteImageId };
 export type ExamplePanel = { title: string; text: string; kind: "apparel" | "shoot"; images: ExampleImage[] };

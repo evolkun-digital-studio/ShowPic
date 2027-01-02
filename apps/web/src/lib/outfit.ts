@@ -19,6 +19,19 @@ export function canAddBottom(category: string | null | undefined): boolean {
   return !!category && (TOP_CATEGORIES as readonly string[]).includes(category);
 }
 
+/** Back-end garment categories by slot (backend app/locked/preflight.py CATEGORY_RULES, app/locked/outfit.py):
+ *  an upper or outer garment may be paired with a lower one. */
+export const TOP_BACKEND_CATEGORIES = ["top", "shirt", "tshirt", "knitwear", "jacket", "coat"] as const;
+export const BOTTOM_BACKEND_CATEGORIES = ["trousers", "jeans", "skirt"] as const;
+
+/** A saved garment (its back-end category) that a bottom can be added to. */
+export const isTopGarment = (category: string | null | undefined): boolean =>
+  !!category && (TOP_BACKEND_CATEGORIES as readonly string[]).includes(category.toLowerCase());
+
+/** A saved garment (its back-end category) that can be worn as the bottom. */
+export const isBottomGarment = (category: string | null | undefined): boolean =>
+  !!category && (BOTTOM_BACKEND_CATEGORIES as readonly string[]).includes(category.toLowerCase());
+
 export function bottomBackendCategory(type: BottomType | null | undefined): string {
   const t = BOTTOM_TYPES.find((b) => b.id === type);
   if (!t) throw new Error(BOTTOM_TYPE_REQUIRED);

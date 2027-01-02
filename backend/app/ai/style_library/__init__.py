@@ -148,8 +148,12 @@ def _rows():
 
 
 def load_library(include_retired: bool = False) -> list[dict]:
+    return merge_entries(_rows(), include_retired)
+
+
+def merge_entries(rows, include_retired: bool = False) -> list[dict]:
     entries = {e["id"]: e for e in _data()["entries"]}
-    for row in _rows():
+    for row in rows:
         if row.retired and not include_retired:
             entries.pop(row.id, None)
         else:
@@ -289,10 +293,10 @@ def preview_webp(entry: dict | str) -> bytes:
 def _preview_webp(entry_id: str, file: str) -> bytes:
     """Cached per photo, not per entry: building one costs seconds of CPU and the picker asks for all of them at once.
     Safe although admins edit entries at runtime, because replacing a photo always stores it under a new `file` key."""
-    img = imaging.load(original_photo({"id": entry_id, "file": file}))
+    img = imaging.load(original_photo({"id": entry_id, "file": file}), jpeg_decode_max_side=2 * PREVIEW_MAX_SIDE)
     img.thumbnail((PREVIEW_MAX_SIDE, PREVIEW_MAX_SIDE), imaging.Image.Resampling.LANCZOS)
     buf = io.BytesIO()
-    img.save(buf, "WEBP", quality=82, method=4)
+    img.save(buf, "WEBP", quality=82, method=2)
     return buf.getvalue()
 
 

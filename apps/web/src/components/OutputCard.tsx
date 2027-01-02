@@ -1,11 +1,17 @@
 "use client";
 import Link from "next/link";
-import { TOOLS, toolPath } from "@/config/studio";
+import { Bookmark, Maximize2 } from "lucide-react";
+import { outputActionAllowed, verification, WORKSPACE_TOOLS } from "@/lib/workspace";
+import { getSavedLooks, toggleSavedLook } from "@/lib/studio-api";
+import { TOOLS, toolPath, toolSlug } from "@/config/studio";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
-import { Badge, Button, Card, ErrorNote, Spinner, statusTone } from "@/components/ui";
+import { useEffect, useRef, useState } from "react";
+import { ImageFeedback, type SaveDraft } from "@/components/ImageFeedback";
+import { Badge, Button, ErrorNote, Spinner, statusTone } from "@/components/ui";
 import { ImageLightbox, PreviewCaption, ProtectedImage } from "@/components/ProtectedImage";
-import { api, type Output, type RedoReason, type Shoot } from "@/lib/api";
+import { GenerationLoading } from "@/components/GenerationLoading";
+import { ReferenceImage } from "@/components/workspace/Workspace";
+import { api, type Me, type Output, type RedoReason, type Shoot, type StyleLibraryEntry } from "@/lib/api";
 const REASONS: { value: RedoReason; label: string }[] = [
   { value: "colour", label: "Colour is wrong" },
   { value: "logo", label: "Logo or text wrong" },
@@ -40,44 +46,72 @@ export function useShootEvents(id: string, active: boolean) {
   return live;
 }
 
-export function OutputCard({ shoot, output, onChange }: { shoot: Shoot; output: Output; onChange: () => void }) {
+export function OutputCard({ shoot, output, onChange, reference }: { shoot: Shoot; output: Output; onChange: () => void; reference?: StyleLibraryEntry }) {
   const [split, setSplit] = useState(50);
   const [askReason, setAskReason] = useState(false);
   const [open, setOpen] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [saveError, setSaveError] = useState(false);
+  const [feedback, setFeedback] = useState(false);
+  const saveDraft = useRef<SaveDraft | null>(null);
+  const qc = useQueryClient();
+  const account = qc.getQueryData<Me>(["me"]);
+  useEffect(() => setSaved(getSavedLooks().some((look) => look.imageId === output.id)), [output.id]);
   const keep = useMutation({ mutationFn: () => api.keep(shoot.id, output.id), onSuccess: onChange });
   // Keep answers with the clean display copy: swap to it at once instead of waiting for the refetch
   const o = keep.data && keep.data.id === output.id && !output.kept ? { ...output, ...keep.data } : output;
   // refresh either way: a download that had to clean (or failed to) changes clean_status
   const download = useMutation({ mutationFn: () => api.downloadOutput(o), onSettled: onChange });
   const redo = useMutation({
-    mutationFn: (r: RedoReason) => api.redo(shoot.id, o.id, r),
-    onSuccess: () => {
+    mutationFn: async (r: RedoReason) => {
+      // Text the customer typed but did not save counts too: it would be ignored otherwise
+      if (saveDraft.current && !(await saveDraft.current())) throw new Error("Your feedback could not be saved, so nothing was regenerated.");
+      return api.redo(shoot.id, o.id, r);
+    },
+    onSuccess: (next) => {
       setAskReason(false);
+      // Show the new attempt at once instead of flashing the old image until the refetch
+      qc.setQueryData<Shoot>(["shoot", shoot.id], (s) => s && { ...s, outputs: s.outputs.map((item) => (item.id === next.id ? next : item)) });
       onChange();
     },
   });
+  const accepted = outputActionAllowed(o.accepted, o.status, o.qa_details.quality_report, shoot.params.reference_locked === true);
+  const qa = verification(o.accepted, o.status, o.qa_details.quality_report);
   const generating = ["pending", "generating"].includes(o.status);
+  // The loading screen stays until the finished image is decoded, then fades out over it.
+  const [awaiting, setAwaiting] = useState(generating);
+  if (generating && !awaiting) setAwaiting(true);
+  const covered = generating || redo.isPending || (awaiting && !!o.image_url);
+  // Every poll signs a new link to the same image: keep one per version so finished photos do not reload.
+  const version = [o.status, o.preview, o.redo_count].join();
+  const [link, setLink] = useState({ version, url: o.image_url });
+  if (link.version !== version || (!link.url && o.image_url)) setLink({ version, url: o.image_url });
+  const renewLink = async () => {
+    const fresh = await qc.fetchQuery({ queryKey: ["shoot", shoot.id], queryFn: () => api.shoot(shoot.id) });
+    setLink({ version, url: fresh.outputs.find((item) => item.id === o.id)?.image_url ?? null });
+  };
   const canAct = !shoot.finalized && !o.kept && ["ready", "needs_review", "failed"].includes(o.status);
+  const canShowRedo = shoot.tool !== "colour_changer";
 
   return (
-    <Card className={`overflow-hidden ${o.kept ? "ring-2 ring-ink" : ""}`}>
+    <article id={"output-" + o.id} className="dc-card content-surface">
       <div
-        className="relative aspect-[2/3] visual-card"
+        className="dc-output-image relative aspect-[4/5]"
         style={
           shoot.tool === "remove_background"
             ? { background: "repeating-conic-gradient(#e2e8f0 0 25%, white 0 50%) 0 / 20px 20px" }
             : undefined
         }
       >
-        {o.image_url && !generating && (
+        {link.url && !generating && (
           <ProtectedImage
-            src={o.image_url}
+            src={link.url}
             alt={`Output ${o.position + 1}${o.preview ? " (preview)" : ""}`}
             preview={o.preview}
             fit="contain"
             fill
-            onOpen={() => setOpen(true)}
-            onRefresh={onChange}
+            onRefresh={renewLink}
+            onSettled={() => setAwaiting(false)}
           >
             {shoot.tool === "enhance_image" && shoot.source_url && (
               <>
@@ -111,40 +145,42 @@ export function OutputCard({ shoot, output, onChange }: { shoot: Shoot; output: 
             alt={`Output ${o.position + 1}`}
             preview={o.preview}
             onClose={() => setOpen(false)}
+            comparison={reference && <ReferenceImage entry={reference} />}
           />
         )}
-        {generating && (
-          <div className="absolute inset-0 flex animate-pulse items-center justify-center text-sm text-ink-mute">
-            Generating…
-          </div>
+        {!o.image_url && !generating && (
+          <p className="absolute inset-0 grid place-items-center p-4 text-center text-sm text-ink-mute">
+            {o.status === "failed" ? "This photo could not be generated" : "Preview unavailable"}
+          </p>
         )}
+        <GenerationLoading
+          active={covered}
+          reference={reference}
+          src={shoot.params.reference_locked === true ? null : shoot.source_url}
+          message={o.status === "generating" && !WORKSPACE_TOOLS.includes(shoot.tool) ? "Generating your photoshoot…" : undefined}
+        />
         {o.kept && (
           <span className="absolute left-2 top-2 rounded-full bg-ink px-2 py-0.5 text-xs text-white">Kept</span>
         )}
-        {o.recommended && !o.kept && (
-          <span className="absolute right-2 top-2 rounded-full bg-amber-500 px-2 py-0.5 text-xs font-medium text-white">
-            ★ Best shot
-          </span>
+        {o.image_url && !covered && (
+          <button type="button" className="dc-icon absolute right-2 top-2 bg-white" onClick={() => setOpen(true)} aria-label={"Preview photo " + (o.position + 1)}><Maximize2 size={17} aria-hidden /></button>
         )}
       </div>
       <div className="space-y-3 p-3">
         {o.preview && o.image_url && !generating && <PreviewCaption />}
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge tone={statusTone(o.status)}>{o.status === "needs_review" ? "check closely" : o.status}</Badge>
-          {o.qa_score !== null && (
-            <span className="text-xs text-ink-mute" title={`Colour difference (ΔE): ${o.qa_details.delta_e ?? "n/a"}`}>
-              accuracy {Math.round(o.qa_score * 100)}%
-            </span>
-          )}
+          <Badge tone={qa === "Verified" ? statusTone("ready") : undefined}>{qa}</Badge>
         </div>
         {o.status === "failed" && o.qa_details.error && <p className="text-xs text-red-700">{o.qa_details.error}</p>}
-        {o.kept && <DownloadRow output={o} pending={download.isPending} onDownload={() => download.mutate()} />}
+        {o.kept && accepted && o.download_url && <DownloadRow output={o} pending={download.isPending} onDownload={() => download.mutate()} />}
+        {o.blocked_reason && <p className="text-xs text-red-700">{o.blocked_reason}</p>}
         {o.status !== "failed" && o.qa_details.low_confidence && (
           <p className="text-xs text-amber-700">
             Low accuracy score - compare colour and logo with your product before keeping.
           </p>
         )}
-        {askReason ? (
+        {askReason && canShowRedo ? (
           <div className="space-y-1">
             <p className="text-xs font-medium">What&apos;s wrong?</p>
             {REASONS.map((r) => (
@@ -165,29 +201,45 @@ export function OutputCard({ shoot, output, onChange }: { shoot: Shoot; output: 
             </button>
           </div>
         ) : (
-          canAct && (
+          canAct && (accepted || canShowRedo) && (
             <div className="flex flex-wrap gap-2">
-              {o.status !== "failed" && (
-                <Button className="min-w-[4.5rem] flex-1 px-2" loading={keep.isPending} onClick={() => keep.mutate()}>
+              {accepted && (
+                <Button className="dc-primary min-w-[4.5rem] flex-1 px-2" loading={keep.isPending} onClick={() => keep.mutate()}>
                   Keep
                 </Button>
               )}
-              <Button
+              {canShowRedo && <Button
                 variant="secondary"
-                className="min-w-[4.5rem] flex-1 whitespace-nowrap px-2"
+                className="min-w-[4.5rem] flex-1 whitespace-nowrap !rounded-lg px-2"
                 disabled={o.redos_left === 0}
                 title={o.redos_left === 0 ? "No free redos left" : `${o.redos_left} free redos left`}
                 onClick={() => setAskReason(true)}
               >
                 Redo ({o.redos_left})
-              </Button>
+              </Button>}
             </div>
           )
         )}
-        {o.image_url && ["ready", "needs_review"].includes(o.status) && (
+        {o.image_url && !generating && account && (
+          <button type="button" aria-pressed={saved} className="dc-textlink" onClick={() => {
+            try {
+              setSaved(toggleSavedLook({ shootId: shoot.id, imageId: o.id, url: o.image_url!, preview: o.preview, title: "Photo " + (o.position + 1), workspaceId: account.workspace_id }));
+              setSaveError(false);
+            } catch { setSaveError(true); }
+          }}><Bookmark size={16} aria-hidden /> {saved ? "Saved look" : "Save look"}</button>
+        )}
+        {saveError && <p role="alert">Could not update saved looks in this browser.</p>}
+        {o.image_url && !generating && !shoot.finalized && (
+          <details className="text-sm" onToggle={(e) => { if (e.currentTarget.open) setFeedback(true); }}>
+            <summary className="cursor-pointer font-medium">Give feedback</summary>
+            {/* loaded on first open, then kept so typed text survives closing */}
+            {feedback && <ImageFeedback key={o.redo_count} shootId={shoot.id} outputId={o.id} version={o.redo_count} saveDraftRef={saveDraft} />}
+          </details>
+        )}
+        {o.image_url && accepted && (
           <details className="text-sm">
             <summary className="cursor-pointer font-medium">Use this image in another tool</summary>
-            {TOOLS.slice(2, 9).map((t) => (
+            {TOOLS.filter((tool) => WORKSPACE_TOOLS.includes(toolSlug(tool.id).replaceAll("-", "_"))).map((t) => (
               <Link className="block py-2 hover:underline" key={t.id} href={toolPath(t.id) + "?source=" + o.id}>
                 {t.label}
               </Link>
@@ -196,7 +248,7 @@ export function OutputCard({ shoot, output, onChange }: { shoot: Shoot; output: 
         )}
         <ErrorNote error={keep.error || redo.error || download.error} />
       </div>
-    </Card>
+    </article>
   );
 }
 
@@ -205,7 +257,7 @@ function DownloadRow({ output: o, pending, onDownload }: { output: Output; pendi
   const failed = o.clean_status === "failed";
   return (
     <div className="space-y-1.5">
-      <Button variant={failed ? "danger" : "primary"} className="w-full px-2" loading={pending} onClick={onDownload}>
+      <Button variant={failed ? "danger" : "primary"} className={`w-full px-2 ${failed ? "!rounded-lg" : "dc-primary"}`} loading={pending} onClick={onDownload}>
         {failed ? "Retry download" : "Download"}
       </Button>
       <p className="flex items-center gap-1.5 text-xs" aria-live="polite">

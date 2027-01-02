@@ -92,6 +92,9 @@ export function rejectionMessage(check: ScanCheck): string {
     default: return "We couldn't clearly identify your garment. Try uploading a clearer photo with the entire product visible.";
   }
 }
+/** Why a garment cannot be used. Garments checked before verification existed have no scan state and need a new scan. */
+export const garmentNotice = (check: ScanCheck) =>
+  check.state && check.state in SCAN_LABEL ? rejectionMessage(check) : "This garment needs a new check before you can use it.";
 export function extractedDetails(a?: GarmentAnalysis) {
   return {
     colours: [a?.primary_colour, ...(a?.secondary_colours ?? [])].filter(Boolean).join(", "),

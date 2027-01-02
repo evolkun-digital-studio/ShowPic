@@ -2,69 +2,20 @@
 import { useEffect, useCallback, useRef, useState, Suspense } from "react";
 import { ImageIcon } from "lucide-react";
 import Link from "next/link";
-import { notFound, useParams, useSearchParams } from "next/navigation";
+import { notFound, redirect, useParams, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient, useInfiniteQuery } from "@tanstack/react-query";
-import { TOOLS, toolPath, toolSlug } from "@/config/studio";
+import { WORKSPACE_TOOLS } from "@/lib/workspace";
+import { TOOLS, toolSlug } from "@/config/studio";
 import { api, uploadFiles, newIdempotencyKey, type ToolSpec, type Job } from "@/lib/api";
-import { useRequireAuth } from "@/lib/auth";
-import { useDrawer } from "@/components/useDrawer";
+import { GenerationLoading } from "@/components/GenerationLoading";
 import { OutputCard, busy, useShootEvents } from "@/components/OutputCard";
-import { StudioShell, IconBadge, Img, btnPrimary, cx } from "@/components/studio/StudioShell";
+import { Img, btnPrimary, cx } from "@/components/studio/StudioShell";
 import { ErrorNote } from "@/components/ui";
 import { ProtectedImage } from "@/components/ProtectedImage";
 import { failedScan, rejectionMessage, scanCheck, SCAN_LABEL, type ScanCheck } from "@/lib/garment-scan";
 import { waitForApparel } from "@/lib/studio-api";
 import { forms, defaults, type Values } from "./Forms";
 import { buildParams } from "./params";
-
-function Tools({ name }: { name: string }) {
-  const [open, toggle] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null),
-    panel = useRef<HTMLElement>(null);
-  const close = useCallback(() => toggle(false), []);
-  useDrawer(open, close, panel, trigger);
-  const links = TOOLS.map((t) => (
-    <Link
-      key={t.id}
-      href={toolPath(t.id)}
-      onClick={close}
-      aria-current={toolSlug(t.id) === name ? "page" : undefined}
-      className="badge-host flex min-h-11 items-center gap-3 rounded-full p-1 text-sm font-medium text-sp-secondary hover:bg-sp-sidebar-hover aria-[current=page]:bg-sp-sidebar-active aria-[current=page]:text-sp-primary"
-    >
-      <IconBadge icon={t.icon} />
-      {t.label}
-    </Link>
-  ));
-  return (
-    <>
-      <button ref={trigger} className="rounded-full bg-white px-5 py-3 text-sm md:hidden" onClick={() => toggle(true)}>
-        Choose tool ▾
-      </button>
-      <nav aria-label="Tools" className="sidebar-nav card-glow hidden flex-col gap-1 rounded-[24px] p-3 md:flex lg:min-h-0 lg:overflow-y-auto" data-lenis-prevent>
-        {links}
-      </nav>
-      {open && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Choose tool"
-          className="fixed inset-0 z-50 bg-black/30 md:hidden"
-          onClick={close}
-        >
-          <nav
-            ref={panel}
-            className="sidebar-nav flex h-full w-[85vw] max-w-xs flex-col gap-1 overflow-y-auto bg-sp-card p-4"
-          >
-            <button className="py-3 text-right" onClick={close}>
-              Close ×
-            </button>
-            {links}
-          </nav>
-        </div>
-      )}
-    </>
-  );
-}
 
 type Input = Pick<Job, "garment_id" | "source_output_id" | "source_keys">;
 const dresses = ["dress", "gown", "lehenga", "saree", "skirt", "other"];
@@ -167,9 +118,7 @@ function InputPicker({ spec, input, pick }: { spec: ToolSpec; input: Input; pick
                   show("");
                 }}
               >
-                {(spec.name === "dress_tryon"
-                  ? dresses
-                  : [...dresses, "top", "shirt", "tshirt", "trousers", "jacket", "jeans", "coat", "knitwear"]
+                {([...dresses, "top", "shirt", "tshirt", "trousers", "jacket", "jeans", "coat", "knitwear"]
                 ).map((x) => (
                   <option key={x}>{x}</option>
                 ))}
@@ -290,7 +239,7 @@ function ToolHistory({ name, select }: { name: string; select: (id: string) => v
     getNextPageParam: (r) => r.next_cursor ?? undefined,
   });
   return (
-    <div className="card-glow shrink-0 rounded-[20px] border border-sp-border p-4 lg:max-h-[180px]">
+    <div className="content-surface shrink-0 rounded-[20px] border p-4 lg:max-h-[180px]">
       <h2 className="text-base font-semibold">Recent jobs</h2>
       <div className="mt-2 flex max-h-[110px] gap-3 overflow-auto text-[13px] text-sp-secondary" data-lenis-prevent>
         {history.data?.pages
@@ -334,16 +283,17 @@ function ResultsGrid({ id, refresh }: { id: string; refresh: () => void }) {
   const finish = useMutation({ mutationFn: () => api.finalize(id), onSuccess: refresh });
   if (!s) return <ErrorNote error={job.error} />;
   return (
-    <div className="card-glow min-h-[280px] rounded-[20px] border border-sp-border p-5 lg:flex lg:min-h-0 lg:flex-1 lg:flex-col">
+    <div className="content-surface min-h-[280px] rounded-[20px] border p-5 lg:flex lg:min-h-0 lg:flex-1 lg:flex-col">
       <h2 className="text-base font-semibold" aria-live="polite">
         Preview · {s.status}
       </h2>
       {s.status === "done" && (
-        <Link className="underline" href={"/looks/" + s.id}>
-          Open the look
+        <Link className="underline" href={"/shoots/" + s.id}>
+          Review photos
         </Link>
       )}
       {s.error && <p role="alert">{s.error}</p>}
+      {job.isError && <p role="status">Connection interrupted. Retrying…</p>}
       {s.warnings?.length > 0 && <p>Input warnings · {s.warnings.join(", ").replaceAll("_", " ")}</p>}
       <div className="mt-3 grid gap-3 overflow-auto rounded-xl border border-dashed border-sp-border p-3 sm:grid-cols-2 lg:min-h-0 lg:flex-1" data-lenis-prevent>
         {s.source_url && (
@@ -373,9 +323,15 @@ function Workspace({ spec }: { spec: ToolSpec }) {
   const [input, select] = useState<Input>(
     query.get("source") && !spec.needs_garment ? { source_output_id: query.get("source")! } : {},
   );
-  const [values, update] = useState<Values>({ ...defaults, mode: name === "model_changer" ? "look" : "preset" });
+  const [values, update] = useState<Values>(defaults);
   const [count, setCount] = useState(1);
-  const [id, display] = useState(query.get("shoot") ?? "");
+  // The open job lives in the URL, so a refresh returns to it while it is still generating.
+  const id = query.get("shoot") ?? "";
+  const display = (next: string) => {
+    const params = new URLSearchParams(window.location.search);
+    params.set("shoot", next);
+    window.history.replaceState(null, "", "?" + params);
+  };
   const [key, renew] = useState(newIdempotencyKey);
   const pick = useCallback((next: Input) => {
     select(next);
@@ -391,22 +347,19 @@ function Workspace({ spec }: { spec: ToolSpec }) {
     renew(newIdempotencyKey());
   };
   const credits = useQuery({ queryKey: ["credits"], queryFn: api.credits });
-  const presets = useQuery({ queryKey: ["presets"], queryFn: api.presets, enabled: name === "ai_model_tryon" });
-  const options = presets.data ?? [];
-  const preset =
-    options.find((p) => p.id === values.preset_id) ?? options.find((p) => p.slug === "studio-white") ?? options[0];
-  const v: Values = { ...values, preset_id: preset?.id ?? "" };
-  const price = name === "ai_model_tryon" ? (preset?.credits_per_image ?? 1) : spec.credits_per_image;
+  const v = values;
+  const price = spec.credits_per_image;
   const Form = forms[name];
   const upload = !!input.source_keys && name !== "remove_background";
   const params = buildParams(name, v, upload);
   const refresh = () => {
-    for (const k of ["shoot", "shoots", "credits", "studio-credits", "tool-history", "Apparels"])
+    for (const k of ["shoot", "shoots", "credits", "tool-history", "Apparels"])
       qc.invalidateQueries({ queryKey: [k] });
   };
   const run = useMutation({
     mutationFn: (body: Job) => api.runTool(name, body, key),
     onSuccess: (s) => {
+      qc.setQueryData(["shoot", s.id], s);
       display(s.id);
       renew(newIdempotencyKey());
       refresh();
@@ -418,7 +371,7 @@ function Workspace({ spec }: { spec: ToolSpec }) {
   return (
     <>
       <form
-        className="card-glow tool-form flex min-w-0 flex-col rounded-[20px] border border-sp-border text-sm lg:min-h-0 lg:overflow-hidden"
+        className="content-surface tool-form flex min-w-0 flex-col rounded-[20px] border text-sm lg:min-h-0 lg:overflow-hidden"
         onSubmit={(e) => {
           e.preventDefault();
           if (params && !disabled && !run.isPending) run.mutate({ ...input, num_images: count, params });
@@ -427,10 +380,7 @@ function Workspace({ spec }: { spec: ToolSpec }) {
         <div className="tool-body p-5 lg:min-h-0 lg:flex-1 lg:overflow-y-auto" data-lenis-prevent>
         <h1 className="text-xl font-semibold">{spec.label}</h1>
         <InputPicker spec={spec} input={input} pick={pick} />
-        <Form spec={spec} v={v} set={set} presets={options} />
-        {(v.angle === "back" || (v.pose === "back_view" && v.mode !== "style_library")) && (
-          <p>Back details are guessed unless the garment includes a back photo.</p>
-        )}
+        <Form spec={spec} v={v} set={set} />
         {upload && (
           <label>
             <input
@@ -467,20 +417,25 @@ function Workspace({ spec }: { spec: ToolSpec }) {
             </select>
           </label>
         )}
-        <ErrorNote error={run.error || credits.error || presets.error} />
+        <ErrorNote error={run.error || credits.error} />
         </div>
-        <div className="sticky bottom-0 z-20 space-y-2 rounded-b-[20px] border-t border-sp-border bg-sp-card px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3">
+        <div className="sticky bottom-0 z-20 space-y-2 rounded-b-[20px] border-t border-line bg-white px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3">
         <CreditsSummary count={count} price={price} balance={credits.data?.balance} />
         <RunButton disabled={disabled} pending={run.isPending} />
         </div>
       </form>
       <section id="results" className="flex min-w-0 scroll-mt-20 flex-col gap-5 lg:min-h-0">
-        {id ? (
+        {run.isPending ? (
+          <div className="content-surface rounded-[20px] border p-5">
+            <h2 className="text-base font-semibold" aria-live="polite">Preview · starting</h2>
+            <div className="dc-output-image relative mt-3 aspect-[4/5] max-w-sm overflow-hidden rounded-[10px]"><GenerationLoading active /></div>
+          </div>
+        ) : id ? (
           <ResultsGrid key={id} id={id} refresh={refresh} />
         ) : (
-          <div className="card-glow flex min-h-[280px] flex-col rounded-[20px] border border-sp-border p-5 lg:min-h-0 lg:flex-1">
+          <div className="content-surface flex min-h-[280px] flex-col rounded-[20px] border p-5 lg:min-h-0 lg:flex-1">
             <h2 className="text-base font-semibold">Preview</h2>
-            <div className="mt-3 flex min-h-[180px] flex-1 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-sp-border p-5 text-center text-[13px] text-sp-secondary">
+            <div className="mt-3 flex min-h-[180px] flex-1 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-sp-border bg-sp-page p-5 text-center text-[13px] text-sp-secondary">
               <ImageIcon size={24} aria-hidden />
               <p>Run {spec.label} to compare the result with your original.</p>
             </div>
@@ -494,23 +449,29 @@ function Workspace({ spec }: { spec: ToolSpec }) {
 function Studio() {
   const slug = useParams<{ tool: string }>().tool;
   const query = useSearchParams();
-  const me = useRequireAuth();
-  const specs = useQuery({ queryKey: ["tools"], queryFn: api.tools, enabled: !!me.data });
-  if (!TOOLS.some((t) => toolSlug(t.id) === slug)) notFound();
-  const spec = specs.data?.find((t) => t.name === slug.replaceAll("-", "_"));
+  const specs = useQuery({ queryKey: ["tools"], queryFn: api.tools });
+  const name = slug.replaceAll("-", "_");
+  const retired = name === "colour_changer";
+  if (!retired && !TOOLS.some((t) => toolSlug(t.id) === slug)) notFound();
+  if (!WORKSPACE_TOOLS.includes(name)) {
+    const id = query.get("shoot");
+    if (id && !id.startsWith("mock-")) redirect("/shoots/" + encodeURIComponent(id));
+    redirect(retired ? "/model-shoot" : "/shoot");
+  }
+  const spec = specs.data?.find((t) => t.name === name);
   return (
-    <StudioShell fit sidebar={false} breadcrumb={[{ label: "Home", href: "/" }, { label: "Model shoot" }]}>
-      <div className="grid gap-5 p-4 md:grid-cols-[230px_minmax(0,1fr)_minmax(0,0.62fr)] md:px-8 lg:min-h-0 lg:flex-1 lg:grid-cols-[230px_minmax(0,1.4fr)_minmax(300px,1fr)] lg:pb-5">
-        <Tools name={slug} />
+    <>
+      <Link href="/model-shoot" className="dc-textlink dc-crumb">&larr; Image tools</Link>
+      <div className="grid min-w-0 gap-5 xl:grid-cols-[minmax(0,1.4fr)_minmax(260px,1fr)]">
         {spec ? (
-          <Workspace key={slug + query.toString()} spec={spec} />
+          <Workspace key={slug + (query.get("source") ?? "")} spec={spec} />
         ) : specs.error ? (
           <ErrorNote error={specs.error} />
         ) : (
           <p>Loading tools…</p>
         )}
       </div>
-    </StudioShell>
+    </>
   );
 }
 export default function Page() {

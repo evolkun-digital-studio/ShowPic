@@ -96,14 +96,14 @@ export function ImageFeedback({ shootId, outputId, version, saveDraftRef }: {
   // Never hidden by the rating, a failed request or an older server: what cannot be saved is said below the box
   const box = (
     <div>
-      <label htmlFor="feedback-comment" className="text-[13px] font-semibold">Write your feedback (optional)</label>
+      <label htmlFor={`feedback-comment-${outputId}`} className="text-[13px] font-semibold">Write your feedback (optional)</label>
       <textarea
-        id="feedback-comment"
+        id={`feedback-comment-${outputId}`}
         rows={3}
         maxLength={COMMENT_MAX}
         value={text}
         onChange={(e) => { setDraft(e.target.value); save.reset(); }}
-        aria-describedby="feedback-count"
+        aria-describedby={`feedback-count-${outputId}`}
         placeholder="Describe what you would like us to improve..."
         className="mt-2 block w-full resize-y rounded-2xl border border-[#DEDEDA] bg-white px-4 py-3 text-[14px] text-sp-text outline-none placeholder:text-sp-text3 focus:border-[#0A0A0A]"
       />
@@ -124,7 +124,7 @@ export function ImageFeedback({ shootId, outputId, version, saveDraftRef }: {
             Restore deleted feedback
           </button>
         )}
-        <span id="feedback-count" className="ml-auto text-[12px] tabular-nums text-sp-text2">{text.length}/{COMMENT_MAX}</span>
+        <span id={`feedback-count-${outputId}`} className="ml-auto text-[12px] tabular-nums text-sp-text2">{text.length}/{COMMENT_MAX}</span>
       </div>
     </div>
   );
@@ -140,7 +140,7 @@ export function ImageFeedback({ shootId, outputId, version, saveDraftRef }: {
         {me.data?.role === "owner" ? (
           <>
             <p className="text-[13px] text-sp-text2">
-              This also allows ShowPic to use your generated images, their settings and your feedback to improve its
+              This also allows Drapecam to use your generated images, their settings and your feedback to improve its
               models. Your uploaded photos are never used. You can turn it off any time in{" "}
               <Link href="/settings" className="font-semibold text-sp-text underline underline-offset-4">Settings</Link>.
             </p>
@@ -173,9 +173,9 @@ export function ImageFeedback({ shootId, outputId, version, saveDraftRef }: {
     <Card className="!p-5 sm:!p-6">
       {data.outcome && (
         <div className="border-b border-sp-inset pb-4">
-          <h2 id="fixed-title" className="text-[15px] font-bold">Did we fix your issue?</h2>
+          <h2 id={`fixed-title-${outputId}`} className="text-[15px] font-bold">Did we fix your issue?</h2>
           <p className="mb-3 mt-1 text-[13px] text-sp-text2">You asked us to correct: {data.outcome.issues.join(", ")}.</p>
-          <div role="group" aria-labelledby="fixed-title" className="flex flex-wrap gap-2">
+          <div role="group" aria-labelledby={`fixed-title-${outputId}`} className="flex flex-wrap gap-2">
             {FIX_ANSWERS.map((a) => (
               <Pill key={a.id} active={(answer.isPending ? answer.variables : data.outcome?.answer) === a.id}
                 onClick={() => { if (!busy) answer.mutate(a.id); }}>{a.label}</Pill>
@@ -184,14 +184,14 @@ export function ImageFeedback({ shootId, outputId, version, saveDraftRef }: {
         </div>
       )}
       <div>
-        <h2 id="feedback-title" className="text-[15px] font-bold">How is this image? (optional)</h2>
+        <h2 id={`feedback-title-${outputId}`} className="text-[15px] font-bold">How is this image? (optional)</h2>
         <p className="mt-1 text-[13px] text-sp-text2">
           {data.corrects === false
             ? "Your rating helps us improve later images."
             : "Tell us what is wrong, then regenerate: the AI is told to correct it. Problems you report often are also corrected in later shoots."}
         </p>
       </div>
-      <div role="group" aria-labelledby="feedback-title" className="flex flex-wrap gap-2">
+      <div role="group" aria-labelledby={`feedback-title-${outputId}`} className="flex flex-wrap gap-2">
         <Pill active={chosen.includes("like")} onClick={() => click("like")}>Good</Pill>
         <Pill active={chosen.includes("dislike")} onClick={() => click("dislike")}>Not good</Pill>
       </div>

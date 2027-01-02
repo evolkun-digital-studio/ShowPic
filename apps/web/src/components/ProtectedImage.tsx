@@ -30,6 +30,7 @@ export function ProtectedImage({
   style,
   onOpen,
   onRefresh,
+  onSettled,
   children,
 }: {
   src: string;
@@ -47,6 +48,8 @@ export function ProtectedImage({
   onOpen?: () => void;
   /** fetch fresh image URLs (refetch the shoot); called once when the image fails to load */
   onRefresh?: () => unknown;
+  /** the image is decoded and shown, or gave up loading */
+  onSettled?: () => void;
   /** Overlays drawn above the shield (badges, a before/after slider) */
   children?: ReactNode;
 }) {
@@ -54,10 +57,12 @@ export function ProtectedImage({
   const [attempt, setAttempt] = useState(0);
   const refreshed = useRef(false);
   const refresh = useRef(onRefresh);
+  const settled = useRef(onSettled);
   // Keep the latest callback without re-running the load effect (refs may only be written outside render)
   useEffect(() => {
     refresh.current = onRefresh;
-  }, [onRefresh]);
+    settled.current = onSettled;
+  }, [onRefresh, onSettled]);
 
   useEffect(() => registerProtectedImage(preview), [preview]);
 
@@ -65,13 +70,18 @@ export function ProtectedImage({
     let alive = true;
     setState("loading");
     const img = new Image();
-    img.onload = () => alive && setState("ok");
+    const settle = (next: "ok" | "error") => {
+      if (!alive) return;
+      setState(next);
+      settled.current?.();
+    };
+    img.onload = () => void img.decode().catch(() => {}).then(() => settle("ok"));
     img.onerror = () => {
       if (!alive) return;
       if (!refreshed.current && refresh.current) {
         refreshed.current = true; // the signed link may have expired: get a fresh one, once
         Promise.resolve(refresh.current()).finally(() => alive && setAttempt((a) => a + 1));
-      } else setState("error");
+      } else settle("error");
     };
     img.src = src;
     return () => {
@@ -145,27 +155,43 @@ export function ImageLightbox({
   alt,
   preview,
   onClose,
+  comparison,
 }: {
   src: string;
   alt: string;
   preview: boolean;
   onClose: () => void;
+  comparison?: ReactNode;
 }) {
+  const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+    const element = dialog.current;
+    if (!element || element.open) return;
+    const trigger = document.activeElement;
+    element.showModal();
+    return () => {
+      element.close();
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
+    };
+  }, []);
+
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
+    <dialog
+      ref={dialog}
       aria-label={alt}
-      className="fixed inset-0 z-[900] flex items-center justify-center bg-black/85 p-4"
-      onClick={onClose}
+      className="m-0 h-[100dvh] max-h-none w-screen max-w-none bg-black/90 p-4 text-white backdrop:bg-black/85 open:flex open:items-center open:justify-center"
+      onCancel={(e) => { e.preventDefault(); onClose(); }}
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
-      <div className="relative h-[88vh] w-[92vw]" onClick={(e) => e.stopPropagation()}>
-        <ProtectedImage src={src} alt={alt} preview={preview} fit="contain" fill />
+      <div className={comparison ? "grid h-[84dvh] w-full max-w-6xl grid-rows-2 gap-3 sm:grid-cols-2 sm:grid-rows-1" : "relative h-[88dvh] w-[92vw]"}>
+        {comparison && <figure className="flex min-h-0 flex-col gap-1">
+          <figcaption className="text-sm">Model reference</figcaption>
+          <div className="min-h-0 flex-1 [&>div]:h-full [&_.dc-frame]:h-full [&_.dc-frame]:aspect-auto">{comparison}</div>
+        </figure>}
+        {comparison ? <figure className="flex min-h-0 flex-col gap-1">
+          <figcaption className="text-sm">Generated photo</figcaption>
+          <div className="relative min-h-0 flex-1"><ProtectedImage src={src} alt={alt} preview={preview} fit="contain" fill /></div>
+        </figure> : <ProtectedImage src={src} alt={alt} preview={preview} fit="contain" fill />}
       </div>
       <button
         type="button"
@@ -180,7 +206,7 @@ export function ImageLightbox({
           Preview · download for full quality
         </p>
       )}
-    </div>
+    </dialog>
   );
 }
 

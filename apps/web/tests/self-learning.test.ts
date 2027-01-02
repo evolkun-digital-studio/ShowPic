@@ -69,7 +69,7 @@ describe("the admin page", () => {
 
   it("is reachable through the admin proxy and the admin navigation", () => {
     assert.match(read("../src/app/internal/admin/backend/[...path]/route.ts"), /"settings"/);
-    assert.match(read("../src/app/admin/(protected)/layout.tsx"), /href="\/admin\/settings"/);
+    assert.match(read("../src/components/AdminSidebar.tsx"), /href: "\/admin\/settings"/);
   });
 
   it("says when the setting was never changed", () => {

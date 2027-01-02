@@ -1,9 +1,24 @@
-// Choices for the guided shoot flow (/shoot). A library photo's tile shows the photograph the customer is actually
-// choosing, fetched for the signed-in session from /v1/style-library/{id}/preview (downscaled; the full-resolution
-// reference stays admin-only and is never copied into /public). `image` below is the fallback artwork used before
-// that preview arrives, for the demo flow, and if the preview cannot be read; null renders a plain tone tile.
+import type { Preset } from "@/lib/api";
 
-import { pickerTile } from "./picker-tiles";
+// Keep the existing preset association for billing. Library identity and imagery come from the API.
+const REFERENCE_PRESETS: Readonly<Record<string, string>> = {
+  red_studio: "studio-grey",
+  street_walk: "street-lifestyle",
+  street_overhead: "street-lifestyle",
+  fence: "street-lifestyle",
+  car_golden: "rooftop-golden",
+  car_windscreen: "street-lifestyle",
+  court_fisheye: "skatepark",
+  ledge_seated: "street-lifestyle",
+  bar_flash: "urban-night",
+  sofa_flash: "studio-grey",
+  garage: "concrete-studio",
+  cafe_doorway: "street-lifestyle",
+  lift_mirror: "urban-night",
+  lift_mirror_full: "urban-night",
+  green_seamless: "studio-grey",
+  white_studio: "studio-white",
+};
 
 const H = "/images/homepage";
 
@@ -28,6 +43,17 @@ export type LibraryPhoto = {
   /** null until this tile's artwork exists: the picker renders a plain tone tile with the label. */
   image: string | null;
 };
+
+/** Example uploads shown on the first screen. */
+export const UPLOAD_EXAMPLES = [
+  { label: "On the floor", image: `${H}/product/denim-flat.webp` },
+  { label: "Flat on a bed", image: `${H}/product/sweatshirt-flat.webp` },
+  { label: "On a table", image: `${H}/product/workwear-flat.webp` },
+];
+
+/** Tiles whose artwork exists in public/images/pickers. Any other tile renders as a plain tone tile. */
+const PICKER_TILES: readonly string[] = [];
+const pickerTile = (id: string): string | null => PICKER_TILES.includes(id) ? `/images/pickers/${id}.webp` : null;
 
 export const LIBRARY_PHOTOS: LibraryPhoto[] = [
   { id: "red-studio", label: "Red studio", group: "studio", preset: "studio-grey", styleId: "red_studio", credits: 1, image: pickerTile("scene-red-studio") },
@@ -72,9 +98,7 @@ export const LIBRARY_PHOTOS: LibraryPhoto[] = [
  *  4- and 8-image shoots stay valid, replayable and redoable. */
 export const PHOTO_COUNTS = [1, 2] as const;
 
-/** Example uploads shown on the first screen. */
-export const UPLOAD_EXAMPLES = [
-  { label: "On the floor", image: `${H}/product/denim-flat.webp` },
-  { label: "Flat on a bed", image: `${H}/product/sweatshirt-flat.webp` },
-  { label: "On a table", image: `${H}/product/workwear-flat.webp` },
-];
+export function referencePreset(presets: Preset[], styleId: string) {
+  const slug = Object.hasOwn(REFERENCE_PRESETS, styleId) ? REFERENCE_PRESETS[styleId] : "studio-grey";
+  return presets.find((preset) => preset.slug === slug) ?? presets.find((preset) => preset.kind !== "flatlay");
+}
