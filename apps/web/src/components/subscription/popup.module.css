@@ -1,0 +1,114 @@
+/* The stage is the whole screen in the app and a scaled box in the admin preview, so sizes follow the stage
+   (container queries), never the window. */
+.stage { container: popup / size; position: relative; width: 100%; height: 100%; display: grid; place-items: center; font-family: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif; }
+.overlay { position: absolute; inset: 0; background: rgb(22 21 26 / var(--dim)); }
+.blur { backdrop-filter: blur(6px); }
+.card {
+  position: relative; display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box;
+  width: 100%; height: 100%; background: #fff; color: #16151a;
+}
+.media { position: relative; flex: none; height: 168px; margin: calc(10px + env(safe-area-inset-top)) 10px 0; overflow: hidden; border-radius: 16px; background: #FFD6DB; }
+.body { display: flex; min-height: 0; flex: 1; flex-direction: column; }
+/* No scrolling: PopupCard tightens the card until this fits. Only text enlarged past the last step can still scroll. */
+.content { min-height: 0; flex: 1; overflow: hidden; padding: 22px 20px 16px; }
+.actions { flex: none; display: grid; gap: 8px; padding: 14px 20px calc(16px + env(safe-area-inset-bottom)); border-top: 1px solid #F3E4E7; }
+.close {
+  position: absolute; z-index: 2; top: calc(18px + env(safe-area-inset-top)); right: 18px; display: grid; width: 44px; height: 44px; place-items: center;
+  border-radius: 50%; background: rgb(255 255 255 / .94); color: #16151a; box-shadow: 0 1px 4px rgb(22 21 26 / .12); transition: background .15s;
+}
+.close:hover { background: #FFD6DB; }
+.stage :focus-visible { outline: 2px solid #16151a; outline-offset: 2px; }
+.stage h2:focus { outline: none; }
+
+.label { font-size: 12px; font-weight: 500; letter-spacing: .08em; color: #D1003C; }
+.heading { margin-top: 8px; font-size: 26px; font-weight: 500; line-height: 1.18; letter-spacing: -.02em; text-wrap: balance; }
+.text { margin-top: 10px; font-size: 15px; line-height: 1.55; color: #4a4852; text-wrap: pretty; }
+.facts { display: grid; gap: 10px; margin-top: 20px; }
+.fact { align-content: center; padding: 14px 16px; border-radius: 14px; background: #FFF1F3; }
+.fact strong, .planName { display: block; font-size: 16px; font-weight: 500; }
+.fact span { display: block; margin-top: 3px; font-size: 13px; line-height: 1.45; color: #4a4852; }
+.progress { margin-top: 16px; font-size: 13px; color: #4a4852; }
+.track { height: 6px; margin-top: 8px; overflow: hidden; border-radius: 3px; background: #FFD6DB; }
+.track i { display: block; height: 100%; border-radius: 3px; background: #FF0049; }
+.subhead { margin-top: 22px; font-size: 14px; font-weight: 500; }
+.list { display: grid; gap: 9px 20px; margin-top: 12px; font-size: 14px; line-height: 1.45; color: #2d2b33; }
+.list li { display: flex; gap: 10px; }
+.list svg { flex: none; margin-top: 2px; color: #FF0049; }
+.plan { margin-top: 20px; padding: 16px 18px; border: 1px solid #FFD6DB; border-radius: 16px; }
+.price { margin-top: 4px; font-size: 22px; font-weight: 500; letter-spacing: -.01em; }
+.price small { font-size: 13px; font-weight: 400; letter-spacing: 0; color: #4a4852; }
+
+.primary, .secondary { display: inline-flex; min-height: 50px; align-items: center; justify-content: center; padding: 10px 20px; border-radius: 12px; font-size: 15px; font-weight: 500; text-align: center; transition: background .15s; }
+.primary { background: #FF0049; color: #fff; }
+.primary:hover { background: #E00040; }
+.secondary { background: #fff; color: #16151a; box-shadow: inset 0 0 0 1px #E6D5D9; }
+.secondary:hover { background: #FFF1F3; }
+.compare { justify-self: center; min-height: 44px; padding: 10px; font-size: 14px; font-weight: 500; text-decoration: underline; text-underline-offset: 4px; }
+.footnote { font-size: 12.5px; text-align: center; color: #5d5a66; }
+
+/* A phone on its side: the words matter more than the photo */
+@container popup (max-height: 520px) and (max-width: 767px) { .media, .footnote { display: none; } .content { padding-top: 20px; } .label, .heading { padding-right: 52px; } .actions { grid-auto-flow: column; grid-auto-columns: 1fr; padding-top: 10px; } }
+
+@container popup (min-width: 768px) {
+  .card {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
+    width: min(1100px, 100% - 64px); height: auto; max-height: 90%; border-radius: 24px; box-shadow: 0 24px 64px -24px rgb(58 20 32 / .35);
+  }
+  .plain { grid-template-columns: minmax(0, 1fr); max-width: 560px; }
+  .media { height: auto; min-height: 0; margin: 12px 0 12px 12px; border-radius: 16px; }
+  .content { align-content: safe center; padding: 36px 28px 18px; }
+  .actions { padding: 16px 28px 24px; }
+  .close { top: 16px; right: 16px; }
+  .label { padding-right: 48px; }
+}
+/* A narrow upright tablet with little height to spare keeps its two columns; a tall one stacks */
+@container popup (min-width: 768px) and (max-width: 1023px) and (min-height: 1000px) {
+  .card { display: flex; width: 620px; }
+  .media { height: 300px; margin: 12px 12px 0; }
+  .close { top: 22px; right: 22px; }
+  .pair { grid-template-columns: 1fr 1fr; }
+}
+@container popup (min-width: 1024px) {
+  .card { min-height: min(640px, 90%); }
+  .content { padding: 44px 44px 20px; }
+  .actions { grid-template-columns: 1fr 1fr; gap: 12px; padding: 18px 44px 30px; }
+  .single, .compare, .footnote { grid-column: 1 / -1; }
+  .heading { font-size: 34px; }
+  .pair { grid-template-columns: 1fr 1fr; }
+  .long { grid-template-columns: 1fr 1fr; }
+}
+
+/* ---- steps taken until the content fits, each keeping the ones before it ---- */
+.card:is([data-fit="1"], [data-fit="2"], [data-fit="3"], [data-fit="4"], [data-fit="5"]) {
+  .content { padding-top: 16px; padding-bottom: 10px; }
+  .actions { padding-top: 10px; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+  .heading { margin-top: 4px; font-size: 24px; }
+  .text { margin-top: 6px; font-size: 14px; line-height: 1.45; }
+  .facts { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin-top: 12px; }
+  .fact { padding: 9px 12px; }
+  .fact strong { font-size: 14px; }
+  .progress, .subhead, .plan { margin-top: 12px; }
+  .list { gap: 5px 16px; margin-top: 8px; font-size: 13px; line-height: 1.35; }
+  .list svg { margin-top: 1px; }
+}
+.card:is([data-fit="2"], [data-fit="3"], [data-fit="4"], [data-fit="5"]) { .fact span { display: none; } }
+.card:is([data-fit="3"], [data-fit="4"], [data-fit="5"]) { .long { grid-template-columns: 1fr 1fr; font-size: 12.5px; } }
+.card:is([data-fit="4"], [data-fit="5"]) .subhead, .card:is([data-fit="4"], [data-fit="5"]) .subhead + .list { display: none; }
+.card[data-fit="5"] { .text { display: none; } .content { overflow-y: auto; } }
+/* Stacked layouts give up photo height first; side by side the photo costs no height */
+@container popup (max-width: 767px) {
+  .card:is([data-fit="1"], [data-fit="2"]) .media { height: 130px; }
+  .card:is([data-fit="3"]) .media { height: 96px; }
+  .card:is([data-fit="4"], [data-fit="5"]) .media { height: 96px; }
+}
+
+/* ---- the real dialog ---- */
+.dialog { position: fixed; inset: 0; width: 100%; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; overflow: hidden; background: none; }
+.dialog::backdrop { background: none; }
+.fade .overlay, .rise .overlay, .fade .card { animation: appear .24s ease-out both; }
+.rise .card { animation: rise .32s cubic-bezier(.2, .8, .2, 1) both; }
+.closing .overlay, .closing .card { animation: vanish .18s ease-in both; }
+@keyframes appear { from { opacity: 0; } }
+@keyframes vanish { to { opacity: 0; } }
+@keyframes rise { from { opacity: 0; transform: translateY(20px); } }
+@media (prefers-reduced-motion: reduce) { .stage * { animation: none !important; transition: none !important; } }

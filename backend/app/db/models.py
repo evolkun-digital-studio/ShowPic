@@ -45,6 +45,19 @@ class LearningSettings(Base):
     worker_revision: Mapped[int | None] = mapped_column(Integer)
 
 
+class AuthPageSettings(Base):
+    """Picture beside the login and sign-up forms (app.modules.admin.appearance). NULL published = bundled default."""
+
+    __tablename__ = "auth_page_settings"
+    __table_args__ = (CheckConstraint("id = 1", name="ck_auth_page_settings_singleton"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    published: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
+    draft: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
+    revision: Mapped[int] = mapped_column(Integer, server_default="1", nullable=False)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class StyleLibraryEntry(Base):
     __tablename__ = "style_library_entries"
     id: Mapped[str] = mapped_column(String(100), primary_key=True)
@@ -98,6 +111,14 @@ class BlogPost(Base):
     og_image: Mapped[str | None] = mapped_column(String(1000))
     twitter_card: Mapped[str | None] = mapped_column(String(40))
     breadcrumb_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    robots_follow: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    featured: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    views: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    reading_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    related_ids: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    editorial: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
+    review_status: Mapped[str] = mapped_column(String(24), nullable=False, default="draft", server_default="draft")
+    review_note: Mapped[str | None] = mapped_column(Text)
 
 
 class BlogPostRevision(Base):
@@ -117,6 +138,46 @@ class BlogMediaAsset(Base):
     content_type: Mapped[str] = mapped_column(String(100), nullable=False)
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
     created_at: Mapped[datetime] = created_at_col()
+    alt_text: Mapped[str] = mapped_column(String(300), nullable=False, default="", server_default="")
+    caption: Mapped[str] = mapped_column(String(400), nullable=False, default="", server_default="")
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class BlogTerm(Base):
+    __tablename__ = "blog_terms"
+    __table_args__ = (UniqueConstraint("kind", "slug"), UniqueConstraint("kind", "name"))
+    id: Mapped[uuid.UUID] = uuid_pk()
+    kind: Mapped[str] = mapped_column(String(12), nullable=False)
+    slug: Mapped[str] = mapped_column(String(120), nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    image: Mapped[str | None] = mapped_column(String(1000))
+
+
+class BlogPostMedia(Base):
+    __tablename__ = "blog_post_media"
+    post_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("blog_posts.id", ondelete="CASCADE"), primary_key=True)
+    media_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("blog_media_assets.id", ondelete="RESTRICT"), primary_key=True, index=True)
+
+
+class BlogSettings(Base):
+    __tablename__ = "blog_settings"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    config: Mapped[dict] = mapped_column(JSONB, nullable=False)
+
+
+class BlogPostTerm(Base):
+    __tablename__ = "blog_post_terms"
+    post_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("blog_posts.id", ondelete="CASCADE"), primary_key=True)
+    term_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("blog_terms.id", ondelete="RESTRICT"), primary_key=True, index=True)
+
+
+class BlogRedirect(Base):
+    __tablename__ = "blog_redirects"
+    slug: Mapped[str] = mapped_column(String(240), primary_key=True)
+    post_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("blog_posts.id", ondelete="CASCADE"), nullable=False, index=True)
 
 
 class User(Base):
@@ -128,6 +189,28 @@ class User(Base):
     name: Mapped[str | None] = mapped_column(String(200))
     locale: Mapped[str] = mapped_column(String(10), default="en", nullable=False)
     country: Mapped[str | None] = mapped_column(String(2))
+    avatar_url: Mapped[str | None] = mapped_column(String(1000))
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # NULL = never proven
+    # active | restricted | suspended | blocked. Read it with app.security.accounts.status_of: an expiry may have passed
+    account_status: Mapped[str] = mapped_column(String(12), default="active", server_default="active", nullable=False)
+    status_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    restricted_features: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]", nullable=False)
+    permissions_revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_active_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = created_at_col()
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), onupdate=func.now())
+
+
+class UserIdentity(Base):
+    """An external sign-in (Google) that opens a user's account. Its own table: signing in with a password never reads it."""
+
+    __tablename__ = "user_identities"
+    __table_args__ = (UniqueConstraint("provider", "subject", name="uq_user_identities_subject"),)
+    id: Mapped[uuid.UUID] = uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    provider: Mapped[str] = mapped_column(String(20), nullable=False)
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
     created_at: Mapped[datetime] = created_at_col()
 
 
@@ -169,6 +252,53 @@ class BrandModel(Base):
     # Curated house models owned by the system workspace and visible to every workspace (read-only to brands)
     is_house: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    created_at: Mapped[datetime] = created_at_col()
+
+
+class SubscriptionSettings(Base):
+    """Free trial and popup configuration (app.modules.subscriptions.config). NULL published = the defaults."""
+
+    __tablename__ = "subscription_settings"
+    __table_args__ = (CheckConstraint("id = 1", name="ck_subscription_settings_singleton"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    published: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
+    draft: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
+    revision: Mapped[int] = mapped_column(Integer, server_default="1", nullable=False)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class WorkspaceTrial(Base):
+    """One free trial, written with the account and never changed. No row = an account older than trials."""
+
+    __tablename__ = "workspace_trials"
+    __table_args__ = (
+        CheckConstraint("ends_at > started_at", name="ck_workspace_trials_dates"),
+        CheckConstraint("credits_granted >= 0", name="ck_workspace_trials_credits"),
+    )
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True, nullable=False)
+    credits_granted: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class PopupEvent(Base):
+    """What people did with the subscription popup. `session` is a hash that names one login."""
+
+    __tablename__ = "popup_events"
+    __table_args__ = (
+        CheckConstraint("kind IN ('impression', 'pro', 'trial', 'dismiss', 'converted')", name="ck_popup_events_kind"),
+        Index("ix_popup_events_user", "user_id", "kind", "created_at"),
+        Index("ix_popup_events_workspace", "workspace_id"),
+        Index("ix_popup_events_created_at", "created_at"),
+    )
+    id: Mapped[uuid.UUID] = uuid_pk()
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    state: Mapped[str | None] = mapped_column(String(20))
+    device: Mapped[str | None] = mapped_column(String(10))
+    session: Mapped[str | None] = mapped_column(String(40))
     created_at: Mapped[datetime] = created_at_col()
 
 
@@ -506,6 +636,8 @@ class LearningRun(Base):
 
 
 class AuditLog(Base):
+    """Append-only: a database trigger refuses UPDATE, DELETE and TRUNCATE (migration 0039)."""
+
     __tablename__ = "audit_log"
     id: Mapped[uuid.UUID] = uuid_pk()
     workspace_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
@@ -515,6 +647,8 @@ class AuditLog(Base):
     entity_id: Mapped[str | None] = mapped_column(String(100))
     before: Mapped[dict | None] = mapped_column(JSONB)
     after: Mapped[dict | None] = mapped_column(JSONB)
+    reason: Mapped[str | None] = mapped_column(String(500))
+    request_id: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = created_at_col()
 
 
@@ -577,3 +711,13 @@ class ModelIdentityAsset(Base):
     width: Mapped[int] = mapped_column(Integer, nullable=False)
     height: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = created_at_col()
+
+
+# Module-only import keeps Base registration safe when optional intelligence modules import this first.
+from app.intelligence import models as _intelligence_models  # noqa: E402,F401
+from app.intelligence import fashion_models as _fashion_models  # noqa: E402,F401
+from app.intelligence import learning_models as _intelligence_learning_models  # noqa: E402,F401
+
+
+# Registered last: these tables reference users
+from app.security import models as _security_models  # noqa: E402, F401

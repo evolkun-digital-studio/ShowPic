@@ -104,7 +104,7 @@ export default function ShootPage({ params }: { params: Promise<{ id: string }> 
   if (!s) return <LoadingCards label="Loading photoshoot" />;
   const historicalLook = locked ? [] : lookBadges(s.look ?? {}, lookOptions.data);
   const kept = s.outputs.filter((o) => o.kept).length;
-  const zipAllowed = kept > 0 && s.outputs.filter((o) => o.kept).every((o) => outputActionAllowed(o.accepted, o.status, o.qa_details.quality_report, locked));
+  const zipAllowed = kept > 0 && s.outputs.filter((o) => o.kept).every((o) => outputActionAllowed(o.accepted, o.status, o.qa_details.quality_report, locked, o.qa_override));
   const perImage = s.num_images ? s.credits_held / s.num_images : 1;
 
   return (

@@ -90,7 +90,15 @@ def saved_state(db, shoot, output) -> dict:
         GenerationFeedback.output_id == output.id, GenerationFeedback.undo.is_not(None),
         GenerationFeedback.source == "explicit").limit(1))  # fmt: skip
     outcome = current_outcome(db, output)
+    rating_fields = {}
+    if settings.intelligence_enabled:
+        from app.intelligence.learning_models import FeedbackRating
+        rating = db.scalar(select(FeedbackRating).where(FeedbackRating.output_id == output.id,
+            FeedbackRating.workspace_id == output.workspace_id, FeedbackRating.image_version == runtime.image_version(output)))
+        rating_fields = {'rating_available': True, 'stars': rating.stars if rating else None,
+                         'preferred': rating.preferred if rating else False}
     return {
+        **rating_fields,
         "available": True, "needs_consent": False, "signals": row.signals if row else [],
         "comment": row.comment if row else None,
         "corrects": reads,
@@ -144,6 +152,72 @@ async def put_feedback(
     )
     if not saved:
         raise AppError("learning_unavailable", "Feedback requires self-learning to be on and workspace consent in Settings.", 409)
+    if settings.intelligence_enabled:
+        from app.intelligence.learning_models import FeedbackRating
+        rating = await db.scalar(select(FeedbackRating).where(FeedbackRating.output_id == output_id,
+            FeedbackRating.image_version == runtime.image_version(output)))
+        if rating:
+            rating_label = (True if rating.preferred or rating.stars is not None and rating.stars >= 4 else
+                            False if rating.stars is not None and rating.stars <= 2 else None)
+            if rating_label != saved.label:
+                rating.stars, rating.preferred, rating.revision = None, False, rating.revision + 1
+    return await _committed(db, shoot, output, [saved])
+
+
+class RatingIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    stars: StrictInt | None = Field(default=None, ge=1, le=5)
+    preferred: bool | None = None
+    expected_redo_count: StrictInt = Field(ge=0)
+
+    @model_validator(mode='after')
+    def changed_field(self):
+        if not {'stars', 'preferred'} & self.model_fields_set:
+            raise ValueError('Choose a rating or a preferred image')
+        return self
+
+
+@router.post('/{shoot_id}/outputs/{output_id}/feedback/rating')
+async def rate_image(shoot_id: uuid.UUID, output_id: uuid.UUID, body: RatingIn,
+                     user: CurrentUser = Depends(current_user), db: AsyncSession = Depends(get_db)):
+    if not settings.intelligence_enabled:
+        raise AppError('ratings_unavailable', 'Additional image ratings are not activated.', 503)
+    from app.intelligence.events import capture_output
+    from app.intelligence.learning_models import FeedbackRating
+    await rate_limit(f'feedback:{user.workspace_id}', settings.feedback_rate_limit_per_minute)
+    shoot, output = await own_image(db, user, shoot_id, output_id, lock=True)
+    if output.redo_count != body.expected_redo_count:
+        raise AppError('stale_image', 'Refresh this regenerated image before rating.', 409)
+    if output.status not in ('ready', 'needs_review') or not output.image_key:
+        raise AppError('output_not_ready', 'Only finished images can be rated.', 409)
+    allowed = await db.run_sync(lambda session: runtime.context(session, user.workspace_id, lock=True))
+    if not allowed:
+        raise AppError('learning_unavailable', 'Feedback requires learning consent and the master switch.', 409)
+    version = runtime.image_version(output)
+    row = await db.scalar(select(FeedbackRating).where(FeedbackRating.output_id == output_id,
+        FeedbackRating.workspace_id == user.workspace_id, FeedbackRating.image_version == version))
+    stars = body.stars if 'stars' in body.model_fields_set else row.stars if row else None
+    preferred = body.preferred if body.preferred is not None else row.preferred if row else False
+    if preferred and stars is not None and stars < 3:
+        raise AppError('contradictory_rating', 'A preferred image cannot have a negative star rating.', 422)
+    if preferred:
+        from sqlalchemy import update
+        await db.execute(update(FeedbackRating).where(FeedbackRating.workspace_id == user.workspace_id,
+            FeedbackRating.shoot_id == shoot_id, FeedbackRating.preferred.is_(True),
+            FeedbackRating.output_id != output_id).values(preferred=False))
+        await db.flush()
+    signals = ['like'] if preferred or stars is not None and stars >= 4 else ['dislike'] if stars is not None and stars <= 2 else []
+    saved = await db.run_sync(lambda session: runtime.record(session, shoot, output, signals,
+                                                            locked=allowed, user_id=user.user_id))
+    if row is None:
+        row = FeedbackRating(workspace_id=user.workspace_id, shoot_id=shoot_id, output_id=output_id,
+                             image_version=version, stars=stars, preferred=preferred)
+        db.add(row)
+    elif (row.stars, row.preferred) != (stars, preferred):
+        row.stars, row.preferred, row.revision = stars, preferred, row.revision + 1
+    await db.flush()
+    await db.run_sync(lambda session: capture_output(session, output_id, 'customer_rating',
+        event_key=f'rating:{row.id}:{row.revision}', extra={'stars': stars, 'preferred': preferred}))
     return await _committed(db, shoot, output, [saved])
 
 

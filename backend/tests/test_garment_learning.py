@@ -36,6 +36,10 @@ async def test_only_reviewed_labels_export_and_withdrawn_consent_stops_learning(
     reviewed = await client.post(f"/v1/admin/garment-classifications/{proposed.json()['id']}/review",
                                  headers=admin, json={"approved": True})
     assert reviewed.status_code == 200, reviewed.text
+    # The proposal stays in the audit log as it was; it is decided once and leaves the review list
+    again = await client.post(f"/v1/admin/garment-classifications/{proposed.json()['id']}/review", headers=admin, json={"approved": False})
+    assert again.status_code == 404
+    assert proposed.json()["id"] not in {r["id"] for r in (await client.get("/v1/admin/garment-classifications", headers=admin)).json()}
     assert export(workspace_id, tmp_path / "reviewed")["exported"] == 1
     rows = json.loads((tmp_path / "reviewed" / "manifest.json").read_text())
     assert rows[0]["category"] == "non_garment" and rows[0]["reviewed"] is True

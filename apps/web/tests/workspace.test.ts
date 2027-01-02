@@ -59,6 +59,9 @@ describe("photoshoot states", () => {
     assert.equal(outputActionAllowed(true, "ready", unknown, true), false);
     assert.equal(outputActionAllowed(true, "ready", undefined, true), false);
     assert.equal(outputActionAllowed(true, "ready", undefined, false), true);
+    assert.equal(outputActionAllowed(true, "needs_review", unknown, true, true), true);
+    assert.equal(outputActionAllowed(false, "needs_review", failed, true, true), false);
+    assert.equal(outputActionAllowed(true, "generating", unknown, true, true), false);
   });
   it("uses server preset pricing and skips flat lay for unmapped references", () => {
     const preset = { id: "s", name: "Studio", slug: "studio-grey", kind: "studio", credits_per_image: 4, params: {} };

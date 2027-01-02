@@ -57,6 +57,7 @@ def dispatch_ready(limit: int = 50, *, logical_key: str | None = None) -> dict:
     """Publish committed, due rows. FOR UPDATE SKIP LOCKED: several dispatchers never publish the same row at once."""
     from app.workers import learning as _learning  # noqa: F401 - these register the named tasks in API processes
     from app.workers import tasks as _tasks  # noqa: F401
+    from app.workers import intelligence as _intelligence  # noqa: F401
 
     owner = uuid.uuid4()
     published = failed = 0

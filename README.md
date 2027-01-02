@@ -52,7 +52,7 @@ security bindings, benchmark instructions and remaining calibration/training wor
 
 ### Admin CMS: homepage images and blog
 
-Apply migrations through the latest version (currently `0020`) and start the updated services:
+Apply migrations through the latest version (currently `0039`) and start the updated services:
 
 ```powershell
 docker compose build migrate api web
@@ -77,7 +77,15 @@ try {
 
 The password must contain 12–72 UTF-8 bytes. The script hashes it with bcrypt, creates a site admin without a customer workspace, and does nothing if that admin email already exists. To promote an existing website account, also set `ADMIN_PROMOTE_EXISTING=1`; promotion succeeds only when `ADMIN_PASSWORD` matches that account's current password. If the owner explicitly wants to replace that existing password, set `ADMIN_RESET_EXISTING_PASSWORD=1` as well; this also changes their normal website password. Set these variables in the shell only for this command; no public admin registration exists.
 
-Open `http://localhost:3000/admin` or `/admin/login` to sign in. The admin session uses its own HTTP-only cookie and does not affect website login. `/admin/homepage` manages the apparel, AI model and result photos. `/admin/blog` provides the article table and focused editor, with search, status filters, sorting, pagination, duplicate, preview, rich text, publishing, unpublishing, recoverable deletion, categories, tags, cover image URLs, and SEO metadata (`/admin/blogs` redirects to the same CMS). Published articles appear at `/blog`, with individual posts at `/blog/{slug}`. JPEG, PNG and WebP homepage uploads are supported up to `MAX_UPLOAD_BYTES` (20 MB by default); an unconfigured slot shows its bundled example. Existing `SITE_ADMIN_USER_IDS` entries can still use the dedicated admin login during migration to database roles.
+Open `http://localhost:3000/admin` or `/admin/login` to sign in. The admin session uses its own HTTP-only cookie and does not affect website login. `/admin/homepage` manages the apparel, AI model and result photos. `/admin/blog` provides the article table and focused editor, with search, status filters, sorting, pagination, duplicate, preview, rich text, publishing, unpublishing, recoverable deletion, categories, tags, cover image URLs, and SEO metadata (`/admin/blogs` redirects to the same CMS). Published articles appear at `/blog`, with individual posts at `/blog/{slug}`. JPEG, PNG and WebP homepage uploads are supported up to `MAX_UPLOAD_BYTES` (20 MB by default); an unconfigured slot shows its bundled example.
+
+Administrators sign in with a password and an authenticator app, which is set up at the first login. Roles, permissions, users, sessions, the blacklist, security events and the audit log are managed in the same panel. The first super admin is named on the server, never through the web:
+
+```powershell
+docker compose exec api python -m app.scripts.super_admin promote person@example.com
+```
+
+See the [deployment guide](docs/DRAPECAM_ADMIN_DEPLOYMENT_GUIDE.md) and the [architecture](docs/DRAPECAM_ADMIN_ARCHITECTURE.md).
 
 Images are stored in the configured S3-compatible bucket under `site/homepage/hero/` and served by the API, so the bucket need not be public. Configure the backend S3 endpoint, bucket and credentials for Cloudflare R2 in production. The local Compose file overrides the endpoints to use MinIO; use production deployment settings without those overrides for R2. No storage credentials are exposed to the browser.
 
@@ -229,7 +237,7 @@ docker compose exec worker celery -A app.workers.celery_app call maintenance.bui
 ```
 
 **Tracing a leak**: `POST /v1/workspace/trace-image` (owner/admin, multipart `file`) returns the output, workspace, shoot
-and creation time behind a capture. Owners search their own workspace; legacy site admins listed in `SITE_ADMIN_USER_IDS` search all.
+and creation time behind a capture. Owners search their own workspace; accounts listed in `SITE_ADMIN_USER_IDS` search all.
 Crop the capture to the image first. Screenshots at any zoom, JPEG re-saves and moderate downscaling are traced;
 heavy cropping, rotation, strong resizing, filters or heavy compression can destroy the mark, so "not found" proves
 nothing.

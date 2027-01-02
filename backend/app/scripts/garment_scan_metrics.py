@@ -17,7 +17,7 @@ def main():
              "category": "unlabelled", "subcategory": None, "status": "unlabelled", "can_proceed": False}
             for d in data]
     report = metrics(rows)
-    classified = [{**r, "latency_ms": d["timings"]["classification_ms"]} for r, d in zip(rows, data)
+    classified = [{**r, "latency_ms": d["timings"]["classification_ms"]} for r, d in zip(rows, data, strict=False)
                   if "classification_ms" in d["timings"]]
     classification = metrics(classified)
     print(json.dumps({"sample_count": len(rows), **{k: report[k] for k in ("average_ms", "p50_ms", "p95_ms")},

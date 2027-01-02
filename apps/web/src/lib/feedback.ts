@@ -9,6 +9,9 @@ export type FixAnswer = "yes" | "partially" | "no";
 export type Correction = { category: string; problem: string; location: string | null; correction: string; label: string };
 
 export type Feedback = {
+  rating_available?: boolean;
+  stars?: number | null;
+  preferred?: boolean;
   available: boolean;
   /** Feedback is open, and only the workspace owner's agreement is missing. */
   needs_consent?: boolean;

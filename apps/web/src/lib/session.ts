@@ -80,6 +80,25 @@ export function createSessionStore(storage: () => KV | null): SessionStore {
   };
 }
 
+/** What stays the same while a login lasts. The token itself is replaced every few minutes. */
+export function loginOf(token: string | null): string | null {
+  return token && ((claim(token, "sid") as string | undefined) ?? token);
+}
+
+/** Seconds until the token expires; Infinity when it does not say. */
+export function secondsLeft(token: string, now = Date.now()): number {
+  const exp = claim(token, "exp");
+  return typeof exp === "number" ? exp - now / 1000 : Infinity;
+}
+
+function claim(token: string, name: string): unknown {
+  try {
+    return JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")))[name];
+  } catch {
+    return undefined;
+  }
+}
+
 /** `/login?next=…` for a page; `expired` adds the "session expired" notice. */
 export function loginHref(next: string, expired = false): string {
   const q = new URLSearchParams({ next });

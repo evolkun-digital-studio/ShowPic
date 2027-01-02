@@ -11,10 +11,10 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import AppError, not_found
-from app.core.security import CurrentAdmin, current_admin
-from app.db.models import AuditLog, CorrectionOutcome, GlobalWeakness, LearningRun, LearningSettings, Workspace
 from app.core.config import settings
+from app.core.errors import AppError, not_found
+from app.core.security import CurrentAdmin, permit
+from app.db.models import AuditLog, CorrectionOutcome, GlobalWeakness, LearningRun, LearningSettings, Workspace
 from app.db.session import get_db
 from app.learning import catalogue
 
@@ -69,7 +69,7 @@ async def read_setting(db: AsyncSession, *, lock: bool = False) -> LearningSetti
 
 @router.get("/self-learning", response_model=SelfLearningOut)
 async def get_self_learning(
-    admin: CurrentAdmin = Depends(current_admin), db: AsyncSession = Depends(get_db),
+    admin: CurrentAdmin = Depends(permit("learning.view")), db: AsyncSession = Depends(get_db),
 ):
     try:
         setting = await read_setting(db)
@@ -91,7 +91,7 @@ async def get_self_learning(
 
 @router.patch("/self-learning", response_model=SelfLearningOut)
 async def patch_self_learning(
-    body: SelfLearningPatch, admin: CurrentAdmin = Depends(current_admin), db: AsyncSession = Depends(get_db),
+    body: SelfLearningPatch, admin: CurrentAdmin = Depends(permit("learning.configure")), db: AsyncSession = Depends(get_db),
 ):
     try:
         setting = await read_setting(db, lock=True)
@@ -148,7 +148,7 @@ def effectiveness(rows) -> list[dict]:
 
 
 @router.get("/self-learning/insights")
-async def insights(admin: CurrentAdmin = Depends(current_admin), db: AsyncSession = Depends(get_db)):
+async def insights(admin: CurrentAdmin = Depends(permit("learning.view")), db: AsyncSession = Depends(get_db)):
     weaknesses = (await db.scalars(select(GlobalWeakness).order_by(GlobalWeakness.images.desc()))).all()
     since = datetime.now(UTC) - timedelta(days=90)
     outcomes = (await db.scalars(
@@ -167,7 +167,7 @@ async def insights(admin: CurrentAdmin = Depends(current_admin), db: AsyncSessio
 @router.patch("/self-learning/weaknesses/{weakness_id}")
 async def patch_weakness(
     weakness_id: uuid.UUID, body: WeaknessPatch,
-    admin: CurrentAdmin = Depends(current_admin), db: AsyncSession = Depends(get_db),
+    admin: CurrentAdmin = Depends(permit("learning.configure")), db: AsyncSession = Depends(get_db),
 ):
     """Send this fixed correction with every new image of that garment type (workspaces that use self-learning)."""
     row = await db.get(GlobalWeakness, weakness_id, with_for_update=True)

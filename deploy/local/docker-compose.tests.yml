@@ -1,0 +1,5 @@
+# Applied only by the isolated test runner; never changes the normal app services.
+services:
+  api:
+    mem_limit: ${DRAPECAM_TEST_MEMORY:-4g}
+    cpus: ${DRAPECAM_TEST_CPUS:-2.0}

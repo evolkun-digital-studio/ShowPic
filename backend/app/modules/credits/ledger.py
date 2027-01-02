@@ -64,6 +64,17 @@ def grant(db: Session, workspace_id, amount: int, type_: str = "grant", note: st
     _insert(db, workspace_id, amount, type_, "purchase" if type_ == "purchase" else None, ref_id, note)
 
 
+def adjust(db: Session, workspace_id, amount: int, note: str) -> tuple[int, int]:
+    """A correction by an administrator: (balance before, balance after). Never below zero, and held credits are safe
+    because a hold has already left the balance."""
+    _lock(db, workspace_id)
+    before = balance(db, workspace_id)
+    if before + amount < 0:
+        raise AppError("insufficient_credits", "The balance cannot go below zero", 409, {"balance": before})
+    _insert(db, workspace_id, amount, "adjust", "admin", None, note)
+    return before, before + amount
+
+
 def hold_for_shoot(db: Session, workspace_id, shoot_id, cost: int) -> None:
     _lock(db, workspace_id)
     available = balance(db, workspace_id)

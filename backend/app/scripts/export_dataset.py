@@ -304,6 +304,19 @@ def drop_conflicting_tool_rows(rows: list[dict]) -> tuple[list[dict], int]:
     return kept, len(rows) - len(kept)
 
 
+_SOURCE_PROOF_FIELDS = frozenset({'verification', 'garment_verification', 'source_keys', 'clean_key',
+                                'back_source_key', 'uploaded_by', 'retired_source_hashes'})
+
+
+def _without_source_proofs(value):
+    """Proofs bind operational uploads, not training features. Keep the final raw-ID/key guard strict."""
+    if isinstance(value, dict):
+        return {key: _without_source_proofs(item) for key, item in value.items() if key not in _SOURCE_PROOF_FIELDS}
+    if isinstance(value, list):
+        return [_without_source_proofs(item) for item in value]
+    return value
+
+
 def _normalise(row: dict, columns: list[tuple[str, str]] = COLUMNS) -> dict:
     for name, kind in columns:
         v = row.get(name)
@@ -315,6 +328,8 @@ def _normalise(row: dict, columns: list[tuple[str, str]] = COLUMNS) -> dict:
             row[name] = float(v)
         elif kind == "float_list":
             row[name] = [float(x) for x in v]
+        elif kind == 'json':
+            row[name] = _without_source_proofs(v)
     return row
 
 

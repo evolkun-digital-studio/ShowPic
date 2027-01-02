@@ -46,7 +46,11 @@ export function ImageFeedback({ shootId, outputId, version, saveDraftRef }: {
   const answer = useMutation({
     mutationFn: (a: FixAnswer) => api.answerFix(shootId, outputId, a, version), onSuccess: stored,
   });
-  const busy = save.isPending || remove.isPending || restore.isPending || answer.isPending;
+  const rating = useMutation({
+    mutationFn: (choice: { stars?: number | null; preferred?: boolean }) => api.rateFeedback(shootId, outputId, version, choice),
+    onSuccess: data => { stored(data); latest.current = null; setPicked(null); return qc.invalidateQueries({ queryKey: ["feedback", shootId] }); },
+  });
+  const busy = save.isPending || remove.isPending || restore.isPending || answer.isPending || rating.isPending;
 
   // The selection while clicks are still being saved. A click made meanwhile builds on it, so none is lost.
   const latest = useRef<FeedbackSignal[] | null>(null);
@@ -163,7 +167,7 @@ export function ImageFeedback({ shootId, outputId, version, saveDraftRef }: {
     });
   };
   const names = correctionNames(data);
-  const failed = save.error ?? remove.error ?? restore.error ?? answer.error;
+  const failed = save.error ?? remove.error ?? restore.error ?? answer.error ?? rating.error;
 
   return (
     <Card className="!p-5 sm:!p-6">
@@ -196,6 +200,20 @@ export function ImageFeedback({ shootId, outputId, version, saveDraftRef }: {
           {PROBLEMS.map((p) => <Pill key={p.id} active={chosen.includes(p.id)} onClick={() => click(p.id)}>{p.label}</Pill>)}
         </div>
       )}
+      {data.rating_available && <div className="space-y-3">
+        <div role="group" aria-label="Rate this image out of five" className="flex flex-wrap items-center gap-2">
+          <span className="mr-1 text-[13px] text-sp-text2">Rating</span>
+          {[1, 2, 3, 4, 5].map(stars => <button key={stars} type="button" aria-label={`Rate ${stars} out of 5`}
+            aria-pressed={data.stars === stars} disabled={busy || !loaded}
+            className={`min-h-11 min-w-11 rounded-full border text-sm disabled:opacity-40 ${data.stars === stars ? "border-black bg-black text-white" : "border-sp-inset"}`}
+            onClick={() => { void saveDraft().then(ok => { if (ok) rating.mutate({ stars }); }); }}>{stars}</button>)}
+        </div>
+        <button type="button" disabled={busy || !loaded || data.stars != null && data.stars < 3}
+          aria-pressed={Boolean(data.preferred)} className="min-h-11 text-[13px] underline disabled:opacity-40"
+          onClick={() => { void saveDraft().then(ok => { if (ok) rating.mutate({ preferred: !data.preferred }); }); }}>
+          {data.preferred ? "Preferred image · undo" : "Prefer this image"}
+        </button>
+      </div>}
       {box}
       {failed ? (
         <p role="alert" className="text-[13px] text-red-600">
@@ -210,10 +228,10 @@ export function ImageFeedback({ shootId, outputId, version, saveDraftRef }: {
         </p>
       ) : (
         <p role="status" className="text-[13px] text-sp-text2">
-          {save.isPending || restore.isPending ? "Saving…"
+          {save.isPending || restore.isPending || rating.isPending ? "Saving…"
             : remove.isPending ? "Deleting…"
               : unsaved ? "Not saved yet."
-                : save.isSuccess || restore.isSuccess || answer.isSuccess ? "Saved."
+                : save.isSuccess || restore.isSuccess || answer.isSuccess || rating.isSuccess ? "Saved."
                   : ""}
         </p>
       )}

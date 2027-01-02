@@ -197,10 +197,10 @@ async def test_implicit_signals_are_weak_and_explicit_removal_suppresses_them(cl
         assert runtime.record_implicit(db, shoot, pair[1], "keep")
         examples = runtime.examples_for(db, db.get(Workspace, ws_id))
         assert {e["weight"] for e in examples} == {0.3}
-        assert {e["label"] for e in examples} == {0, 1}
+        assert {e["label"] for e in examples} == {1}  # Redo alone is ambiguous, not a negative label.
         runtime.record(db, shoot, pair[1], [])
         examples = runtime.examples_for(db, db.get(Workspace, ws_id))
-        assert len(examples) == 1 and examples[0]["label"] == 0
+        assert examples == []  # Missing explicit feedback remains unlabelled, including the redo.
 
 
 def test_insufficient_or_uninformative_feedback_never_activates():

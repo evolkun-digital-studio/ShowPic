@@ -37,11 +37,23 @@ export function useShootEvents(id: string, active: boolean) {
   const [live, setLive] = useState(false);
   useEffect(() => {
     if (!active || typeof EventSource === "undefined") return;
-    const es = new EventSource(api.eventsUrl(id));
-    es.addEventListener("ready", () => setLive(true));
-    es.addEventListener("update", () => qc.invalidateQueries({ queryKey: ["shoot", id] }));
-    es.onerror = () => setLive(false);
-    return () => es.close();
+    let es: EventSource | undefined;
+    let left = false;
+    let again: ReturnType<typeof setTimeout> | undefined;
+    const open = () => void api.eventsUrl(id).then((url) => {
+      if (left) return;
+      es = new EventSource(url);
+      es.addEventListener("ready", () => setLive(true));
+      es.addEventListener("update", () => qc.invalidateQueries({ queryKey: ["shoot", id] }));
+      es.onerror = () => {
+        setLive(false);
+        es?.close(); // its own retry would repeat the old token, which ends after a few minutes
+        clearTimeout(again);
+        again = setTimeout(open, 5_000);
+      };
+    });
+    open();
+    return () => { left = true; clearTimeout(again); es?.close(); };
   }, [id, active, qc]);
   return live;
 }
@@ -61,7 +73,10 @@ export function OutputCard({ shoot, output, onChange, reference }: { shoot: Shoo
   // Keep answers with the clean display copy: swap to it at once instead of waiting for the refetch
   const o = keep.data && keep.data.id === output.id && !output.kept ? { ...output, ...keep.data } : output;
   // refresh either way: a download that had to clean (or failed to) changes clean_status
-  const download = useMutation({ mutationFn: () => api.downloadOutput(o), onSettled: onChange });
+  const download = useMutation({
+    mutationFn: async () => api.downloadOutput(o.kept ? o : await keep.mutateAsync()),
+    onSettled: onChange,
+  });
   const redo = useMutation({
     mutationFn: async (r: RedoReason) => {
       // Text the customer typed but did not save counts too: it would be ignored otherwise
@@ -75,7 +90,7 @@ export function OutputCard({ shoot, output, onChange, reference }: { shoot: Shoo
       onChange();
     },
   });
-  const accepted = outputActionAllowed(o.accepted, o.status, o.qa_details.quality_report, shoot.params.reference_locked === true);
+  const accepted = outputActionAllowed(o.accepted, o.status, o.qa_details.quality_report, shoot.params.reference_locked === true, o.qa_override);
   const qa = verification(o.accepted, o.status, o.qa_details.quality_report);
   const generating = ["pending", "generating"].includes(o.status);
   // The loading screen stays until the finished image is decoded, then fades out over it.
@@ -173,6 +188,7 @@ export function OutputCard({ shoot, output, onChange, reference }: { shoot: Shoo
           <Badge tone={qa === "Verified" ? statusTone("ready") : undefined}>{qa}</Badge>
         </div>
         {o.status === "failed" && o.qa_details.error && <p className="text-xs text-red-700">{o.qa_details.error}</p>}
+        {o.qa_override && <p className="text-xs text-amber-700">Available in testing mode. Some quality checks could not run.</p>}
         {o.kept && accepted && o.download_url && <DownloadRow output={o} pending={download.isPending} onDownload={() => download.mutate()} />}
         {o.blocked_reason && <p className="text-xs text-red-700">{o.blocked_reason}</p>}
         {o.status !== "failed" && o.qa_details.low_confidence && (
@@ -204,14 +220,19 @@ export function OutputCard({ shoot, output, onChange, reference }: { shoot: Shoo
           canAct && (accepted || canShowRedo) && (
             <div className="flex flex-wrap gap-2">
               {accepted && (
-                <Button className="dc-primary min-w-[4.5rem] flex-1 px-2" loading={keep.isPending} onClick={() => keep.mutate()}>
-                  Keep
-                </Button>
+                <>
+                  <Button variant="secondary" className="min-w-[4.5rem] flex-1 px-2" loading={keep.isPending && !download.isPending} disabled={keep.isPending || download.isPending} onClick={() => keep.mutate()}>
+                    Keep
+                  </Button>
+                  <Button className="dc-primary flex-1 whitespace-nowrap px-2" loading={download.isPending} disabled={keep.isPending || download.isPending} onClick={() => download.mutate()}>
+                    Keep &amp; download
+                  </Button>
+                </>
               )}
               {canShowRedo && <Button
                 variant="secondary"
                 className="min-w-[4.5rem] flex-1 whitespace-nowrap !rounded-lg px-2"
-                disabled={o.redos_left === 0}
+                disabled={o.redos_left === 0 || keep.isPending || download.isPending}
                 title={o.redos_left === 0 ? "No free redos left" : `${o.redos_left} free redos left`}
                 onClick={() => setAskReason(true)}
               >
@@ -236,7 +257,7 @@ export function OutputCard({ shoot, output, onChange, reference }: { shoot: Shoo
             {feedback && <ImageFeedback key={o.redo_count} shootId={shoot.id} outputId={o.id} version={o.redo_count} saveDraftRef={saveDraft} />}
           </details>
         )}
-        {o.image_url && accepted && (
+        {o.image_url && accepted && !o.qa_override && (
           <details className="text-sm">
             <summary className="cursor-pointer font-medium">Use this image in another tool</summary>
             {TOOLS.filter((tool) => WORKSPACE_TOOLS.includes(toolSlug(tool.id).replaceAll("-", "_"))).map((t) => (

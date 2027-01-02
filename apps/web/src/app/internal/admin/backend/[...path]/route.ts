@@ -1,34 +1,21 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { ADMIN_COOKIE, adminBackendUrl } from "@/lib/admin-server";
+import { ADMIN_COOKIE, adminBackendUrl, crossSite, visitor } from "@/lib/admin-server";
+
+// Login endpoints (auth/*) have their own route, because their answers carry the session.
+const AREAS = ["homepage", "style-library", "datasets", "blogs", "settings", "model-identities", "appearance", "intelligence",
+  "users", "admins", "security", "sessions", "blacklist", "audit-logs"];
 
 async function forward(request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
   const token = request.cookies.get(ADMIN_COOKIE)?.value;
   if (!token) return NextResponse.json({ error: { message: "Administrator session required" } }, { status: 401 });
   const { path } = await context.params;
-  if (!path.length || !["homepage", "style-library", "datasets", "blogs", "settings", "model-identities"].includes(path[0]) ||
+  if (!path.length || !AREAS.includes(path[0]) ||
       path.some((segment) => !/^[a-zA-Z0-9_-]+$/.test(segment))) {
     return NextResponse.json({ error: { message: "Not found" } }, { status: 404 });
   }
-  const origin = request.headers.get("origin");
-  if (request.method !== "GET" && origin) {
-    const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
-    const host = forwardedHost || request.headers.get("host");
-    const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
-    const protocol = forwardedProto || request.nextUrl.protocol.replace(":", "");
-    const allowedOrigins = new Set([request.nextUrl.origin]);
-    if (host) {
-      try { allowedOrigins.add(new URL(`${protocol}://${host}`).origin); } catch { /* Ignore malformed proxy headers. */ }
-    }
-    let requestOrigin: string;
-    try { requestOrigin = new URL(origin).origin; } catch {
-      return NextResponse.json({ error: { message: "Invalid request origin" } }, { status: 403 });
-    }
-    const sameOriginFetch = request.headers.get("sec-fetch-site") === "same-origin";
-    if (!allowedOrigins.has(requestOrigin) && !sameOriginFetch) {
-      return NextResponse.json({ error: { message: "Invalid request origin" } }, { status: 403 });
-    }
-  }
-  const headers = new Headers({ Authorization: `Bearer ${token}` });
+  const refused = crossSite(request);
+  if (refused) return refused;
+  const headers = new Headers({ ...visitor(request.headers), Authorization: `Bearer ${token}` });
   const contentType = request.headers.get("content-type");
   const isMultipart = contentType?.toLowerCase().startsWith("multipart/form-data") ?? false;
   if (contentType && !isMultipart) headers.set("Content-Type", contentType);
@@ -61,7 +48,7 @@ async function forward(request: NextRequest, context: { params: Promise<{ path: 
     if (value) responseHeaders.set(name, value);
   }
   const response = new NextResponse(upstream.body, { status: upstream.status, headers: responseHeaders });
-  if (upstream.status === 401 || upstream.status === 403) response.cookies.delete(ADMIN_COOKIE);
+  if (upstream.status === 401) response.cookies.delete(ADMIN_COOKIE); // 403: signed in, but not allowed to do this
   return response;
 }
 

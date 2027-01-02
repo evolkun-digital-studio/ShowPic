@@ -1,8 +1,8 @@
 """Idempotent site-admin bootstrap; existing accounts keep their data and password by default."""
 
 import os
-from dataclasses import dataclass
 import uuid
+from dataclasses import dataclass
 
 from email_validator import EmailNotValidError, validate_email
 from sqlalchemy import func, select, text
@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.security import hash_password
 from app.db.models import User
 from app.db.session import sync_session
+from app.security.permissions import STAFF
 
 
 class BootstrapError(ValueError):
@@ -56,9 +57,9 @@ def bootstrap_admin(
         raise BootstrapError("Multiple case-insensitive email matches; resolve the duplicate accounts manually")
     if matches:
         existing = matches[0]
-        if existing.site_role != "admin" and not promote_existing:
+        if existing.site_role not in STAFF and not promote_existing:
             raise BootstrapError("Account exists; set ADMIN_PROMOTE_EXISTING=1 to authorize promotion")
-        promoted = existing.site_role != "admin"
+        promoted = existing.site_role not in STAFF
         if reset_existing_password:
             existing.password_hash = hash_password(_validated_password(password))
         if promoted:

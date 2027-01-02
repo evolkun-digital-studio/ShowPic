@@ -483,7 +483,7 @@ def test_bias_report_flags_small_categories():
 
 @pytest.mark.asyncio(loop_scope="session")
 async def test_only_the_owner_changes_ml_consent(client):
-    from app.core.security import create_token, hash_password
+    from app.core.security import hash_password
     from app.db.models import AuditLog, Member, User
     from tests.conftest import signup
 
@@ -504,7 +504,9 @@ async def test_only_the_owner_changes_ml_consent(client):
         db.add(u)
         db.flush()
         db.add(Member(workspace_id=ws_id, user_id=u.id, role="member"))
-        member_h = {"Authorization": f"Bearer {create_token(u.id, ws_id)}"}
+        email = u.email
+    r = await client.post("/v1/auth/login", json={"email": email, "password": "password123"})
+    member_h = {"Authorization": f"Bearer {r.json()['access_token']}"}
     assert (await client.get("/v1/workspace/ml-consent", headers=member_h)).json()["ml_consent"] is True
     r = await client.patch("/v1/workspace/ml-consent", headers=member_h, json={"ml_consent": False})
     assert r.status_code == 403

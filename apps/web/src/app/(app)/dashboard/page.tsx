@@ -3,8 +3,13 @@
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
-import { EmptyState, GarmentCard, LoadingCards, ModelCard, PhotoshootRow, RecentOutput, useGarments, useLibrary, usePhotoshoots, WorkspaceError, WorkspaceHeading, WorkspaceSection } from "@/components/workspace/Workspace";
+import { EmptyState, GarmentCard, LoadingCards, PhotoshootRow, RecentOutput, useGarments, usePhotoshoots, WorkspaceError, WorkspaceHeading, WorkspaceSection } from "@/components/workspace/Workspace";
 import type { Me } from "@/lib/api";
+
+const MODEL_COLLECTIONS = [
+  { href: "/gallery/female", label: "Female models" },
+  { href: "/gallery/male", label: "Male models" },
+];
 
 function useVisibleCards<T>(cards: T[], imageUrl: (card: T) => string | null) {
   const urls = [...new Set(cards.map(imageUrl))].filter((src) => src !== null);
@@ -28,7 +33,6 @@ export default function Dashboard() {
   const me = useQueryClient().getQueryData<Me>(["me"]);
   const garments = useGarments();
   const shoots = usePhotoshoots();
-  const library = useLibrary();
   const recentGarments = useVisibleCards(
     (garments.data ?? []).filter((garment) => garment.image_url).slice(0, 4),
     (garment) => garment.image_url,
@@ -53,9 +57,14 @@ export default function Dashboard() {
       {!!recentResults.length && <WorkspaceSection title="Recent results">
         <div className="dc-grid dc-recent-grid">{recentResults.map(({ shoot, output }) => <RecentOutput key={output.id} shoot={shoot} output={output} />)}</div>
       </WorkspaceSection>}
-      <WorkspaceSection title="Model library" href="/gallery" linkLabel="Browse library">
-        {library.isPending ? <LoadingCards label="Loading models" /> : library.isError ? <WorkspaceError retry={library.refetch}>Could not load the model library.</WorkspaceError> :
-          library.data.length ? <div className="dc-grid dc-recent-grid">{library.data.slice(0, 4).map((entry) => <ModelCard key={entry.id} entry={entry} />)}</div> : <EmptyState title="No model references available" />}
+      <WorkspaceSection title="Model library">
+        <div className="grid gap-3 sm:grid-cols-2">
+          {MODEL_COLLECTIONS.map(({ href, label }) => (
+            <Link key={href} href={href} className="dc-card flex items-center justify-between gap-3 px-5 py-4 font-semibold hover:underline">
+              {label}<ArrowRight size={17} aria-hidden />
+            </Link>
+          ))}
+        </div>
       </WorkspaceSection>
     </>
   );

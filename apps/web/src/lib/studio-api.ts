@@ -1,5 +1,9 @@
-import { API_URL, api, newIdempotencyKey, streamApparel, uploadFiles, type RedoReason, type Shoot } from "@/lib/api";
-import { monitorScan } from "@/lib/garment-scan";
+// Studio-screen client. Every action takes an explicit mode:
+//   "live" - the real FastAPI back end; requires an authenticated session (StudioAuthError otherwise)
+//   "demo" - an in-browser sample flow with canned images (MOCK_RESULTS); only via an explicit demo entry point
+// A missing or expired token NEVER falls back to demo (see studio-mode.ts).
+import { API_URL, ApiError, api, newIdempotencyKey, streamApparel, uploadFiles, type RedoReason, type Shoot } from "@/lib/api";
+import { confirmationValidationMessage, monitorScan } from "@/lib/garment-scan";
 import { session } from "@/lib/session";
 import { isDemoId, readPath, shootPath, uploadPath, type StudioMode } from "@/lib/studio-mode";
 import { ANGLES, MOCK_MODELS, MOCK_RESULTS, POSES, toBackendCategory } from "@/config/studio";
@@ -96,7 +100,14 @@ export type ApparelDetails = { colour_names: string[]; material?: string; patter
 /** Saves the confirmed details (POST /v1/Apparels/{id}/confirm). Demo uploads have nothing to save. */
 export async function confirmApparelDetails(id: string, details: ApparelDetails): Promise<void> {
   if (isMock(id)) return;
-  await api.confirmApparel(id, details);
+  try { await api.confirmApparel(id, details); }
+  catch (error) {
+    if (error instanceof ApiError && error.status === 422) {
+      const message = confirmationValidationMessage(error.details);
+      if (message) throw new Error(message);
+    }
+    throw error;
+  }
 }
 
 /** Runs the input checks again on a rejected upload without uploading it again (POST /v1/Apparels/{id}/reanalyse),

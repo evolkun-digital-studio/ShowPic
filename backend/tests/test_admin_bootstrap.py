@@ -4,6 +4,7 @@ import uuid
 
 import pytest
 from sqlalchemy import func, select, text
+from sqlalchemy.exc import IntegrityError
 
 from app.core.security import verify_password
 from app.db.models import User
@@ -114,12 +115,15 @@ def test_explicit_reset_is_the_only_way_to_replace_existing_password():
 def test_ambiguous_case_insensitive_duplicates_are_refused():
     email = address()
     from app.core.security import hash_password
-    with sync_session() as db:
-        db.add_all([User(email=email, password_hash=hash_password("initial-test-secret")),
-                    User(email=email.upper(), password_hash=hash_password("other-initial-secret"))])
-    with pytest.raises(BootstrapError, match="Multiple case-insensitive"):
+    # Since migration 0039 the database itself refuses them, so the bootstrap never has to choose between two accounts
+    with pytest.raises(IntegrityError, match="uq_users_email_normalized"):
         with sync_session() as db:
-            bootstrap_admin(db, email=email, promote_existing=True)
+            db.add_all([User(email=email, password_hash=hash_password("initial-test-secret")),
+                        User(email=email.upper(), password_hash=hash_password("other-initial-secret"))])
+
+
+# Used before there is a session: the password, the 2FA challenge or the invitation token is what they check
+PUBLIC = {f"/v1/admin/auth/{path}" for path in ("login", "2fa/verify", "2fa/enroll", "2fa/enroll/confirm", "invitations/accept")}
 
 
 @pytest.mark.asyncio(loop_scope="session")
@@ -129,7 +133,7 @@ async def test_every_existing_admin_operation_rejects_a_normal_user(client):
     h = await signup(client, address())
     checked = 0
     for route in app.routes:
-        if not isinstance(route, APIRoute) or not route.path.startswith("/v1/admin/") or route.path == "/v1/admin/auth/login":
+        if not isinstance(route, APIRoute) or not route.path.startswith("/v1/admin/") or route.path in PUBLIC:
             continue
         path = route.path
         for param in route.param_convertors:

@@ -24,7 +24,9 @@ export function useRequireAuth() {
 export function useLogout() {
   const router = useRouter();
   const qc = useQueryClient();
-  return () => {
+  return async () => {
+    // Ending it here must work offline too; the server is told if it can be reached
+    await Promise.race([api.logout().catch(() => undefined), new Promise((done) => setTimeout(done, 2_000))]);
     session.signOut();
     qc.clear();
     router.replace("/login");

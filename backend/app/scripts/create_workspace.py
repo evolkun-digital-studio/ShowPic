@@ -1,7 +1,7 @@
 """Attach the first brand workspace to an existing account, without duplicating its identity."""
 import argparse
-from dataclasses import dataclass
 import uuid
+from dataclasses import dataclass
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session

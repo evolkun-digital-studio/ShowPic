@@ -11,7 +11,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
@@ -26,15 +26,17 @@ from app.core.cleaner import CleanerError
 from app.core.config import settings
 from app.core.errors import AppError, not_found
 from app.core.redis import async_redis, rate_limit, shoot_channel
-from app.core.security import CurrentUser, current_user, current_user_sse
+from app.core.security import CurrentUser, allowed, current_user, current_user_sse
 from app.db.models import Apparel, BrandModel, Output, Preset, ProviderCall, Shoot
 from app.db.session import get_db
 from app.identity import MODEL_IDENTITY_REFERENCE, is_identity
 from app.identity import scene as identity_scene
 from app.identity import store as identity_store
+from app.intelligence.events import capture_output
 from app.locked import preflight
 from app.modules.credits import ledger, output_credits
 from app.modules.shoots import cleaning
+from app.modules.subscriptions import service as subscriptions
 from app.workers import previews
 
 router = APIRouter(prefix="/v1", tags=["shoots"])
@@ -68,6 +70,7 @@ class OutputOut(BaseModel):
     # The shared QA gate (app.contracts.quality): False = a mandatory check is FAIL or UNKNOWN, so keep and
     # download refuse it. blocked_reason is the gate's summary, for the customer and reviewers.
     accepted: bool = True
+    qa_override: bool = False
     blocked_reason: str | None = None
 
 
@@ -154,6 +157,7 @@ def output_out(o: Output) -> OutputOut:
         clean_status=o.clean_status or "none",
         download_url=_api_url(f"/v1/shoots/{o.shoot_id}/outputs/{o.id}/download") if kept else None,
         accepted=gate.accepted,
+        qa_override=gate.accepted and bool(gate.blocking),
         blocked_reason=None if gate.accepted else gate.summary,
     )
 
@@ -373,7 +377,7 @@ async def reference_compatibility(
 async def create_shoot(
     body: ShootIn,
     idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=8, max_length=200),
-    user: CurrentUser = Depends(current_user),
+    user: CurrentUser = Depends(allowed("image_generation", "credit_consumption")),
     db: AsyncSession = Depends(get_db),
 ):
     existing = await db.scalar(
@@ -382,6 +386,7 @@ async def create_shoot(
     if existing:
         return await shoot_out(db, existing)
 
+    await subscriptions.require(db, user, "photoshoots", style=body.style_id, model=body.model_identity_id)
     await rate_limit(f"shoots:{user.workspace_id}", settings.shoot_rate_limit_per_minute)
     if body.num_images > settings.max_images_per_shoot:
         raise AppError("too_many_images", f"Max {settings.max_images_per_shoot} images per shoot")
@@ -417,6 +422,13 @@ async def create_shoot(
     preset = await db.get(Preset, body.preset_id)
     if not preset or not preset.active:
         raise not_found("Preset")
+    if body.auto_styling:
+        from app.intelligence.models import IntelligenceControl
+        if not settings.intelligence_enabled:
+            raise AppError('styling_unavailable', 'Automatic styling is not activated.', 409)
+        control = await db.get(IntelligenceControl, 1)
+        if not control or not control.flags.get('auto_styling') or preset.slug != 'studio-white':
+            raise AppError('styling_unavailable', 'Automatic styling is not available for this shoot.', 409)
     if body.brand_model_id:
         bm = await db.get(BrandModel, body.brand_model_id)
         if not bm or (bm.workspace_id != user.workspace_id and not bm.is_house):
@@ -562,7 +574,7 @@ async def _get_output_locked(db: AsyncSession, user: CurrentUser, shoot_id: uuid
 async def keep_output(
     shoot_id: uuid.UUID,
     output_id: uuid.UUID,
-    user: CurrentUser = Depends(current_user),
+    user: CurrentUser = Depends(allowed("credit_consumption")),
     db: AsyncSession = Depends(get_db),
 ):
     """Keeping an image is what we charge for: one held credit becomes a capture."""
@@ -580,6 +592,7 @@ async def keep_output(
     from app.learning.runtime import record_implicit
 
     await db.run_sync(lambda session: record_implicit(session, shoot, out, "keep"))
+    await db.run_sync(lambda session: capture_output(session, out.id, "customer_saved"))
     await db.commit()
     _enqueue_clean(out.id)  # after the commit, so keeping stays instant; the sweep re-enqueues if this is lost
     if not out.display_key:  # made before previews existed: build its clean display copy now (one resize)
@@ -665,7 +678,7 @@ def _attachment(filename: str) -> dict:
 async def download_output(
     shoot_id: uuid.UUID,
     output_id: uuid.UUID,
-    user: CurrentUser = Depends(current_user),
+    user: CurrentUser = Depends(allowed("downloads")),
     db: AsyncSession = Depends(get_db),
     format: Literal["png", "jpeg"] = Query("png"),
 ):
@@ -677,10 +690,12 @@ async def download_output(
         raise not_found("Output")
     if out.kept_at is None:
         raise AppError("not_kept", "Keep this image to download it", 403)
+    await subscriptions.require(db, user, "downloads", creating=False)
     _require_accepted(out)  # a later re-check can block an image that was kept earlier
     await rate_limit(f"download:{user.workspace_id}", 120)
     filename = f"{await _download_base(db, shoot)}_{out.position + 1}"
-    await db.commit()  # reads only: no connection is held while the copy is cleaned and fetched
+    await db.run_sync(lambda session: capture_output(session, out.id, "download_requested"))
+    await db.commit()  # record the request, not a completed transfer; release before storage calls
     key = await (_clean_jpeg_key(out) if format == "jpeg" else _clean_key(out))
     obj = await run_in_threadpool(storage.internal.get_object, Bucket=settings.s3_bucket, Key=key)
     ext = os.path.splitext(key)[1] or ".png"
@@ -694,9 +709,10 @@ async def download_output(
 
 @router.post("/shoots/{shoot_id}/download-zip")
 async def download_zip(
-    shoot_id: uuid.UUID, user: CurrentUser = Depends(current_user), db: AsyncSession = Depends(get_db)
+    shoot_id: uuid.UUID, user: CurrentUser = Depends(allowed("downloads")), db: AsyncSession = Depends(get_db)
 ):
     """Zip of the metadata-free copies of every kept image (missing copies are cleaned first)."""
+    await subscriptions.require(db, user, "downloads", creating=False)
     shoot = await get_shoot(db, user, shoot_id)
     kept = (
         await db.scalars(
@@ -709,7 +725,9 @@ async def download_zip(
         _require_accepted(o)
     await rate_limit(f"download:{user.workspace_id}", 120)
     base = await _download_base(db, shoot)
-    await db.commit()  # reads only: no connection is held while copies are cleaned and the zip is built
+    for image in kept:
+        await db.run_sync(lambda session, oid=image.id: capture_output(session, oid, "download_requested"))
+    await db.commit()  # requests are operational events; no completed-transfer claim
     keys = [(o.position, await _clean_key(o)) for o in kept]
 
     def build():
@@ -745,11 +763,12 @@ async def redo_output(
     shoot_id: uuid.UUID,
     output_id: uuid.UUID,
     body: RedoIn,
-    user: CurrentUser = Depends(current_user),
+    user: CurrentUser = Depends(allowed("image_generation", "credit_consumption")),
     db: AsyncSession = Depends(get_db),
 ):
     """Regenerate one image. Free up to MAX_FREE_REDOS_PER_OUTPUT; the reason is stored as a labelled failure."""
     shoot, out = await _get_output_locked(db, user, shoot_id, output_id)
+    await subscriptions.require(db, user, "gallery")  # a new image: only while the trial runs
     if shoot.tool in RETIRED_TOOLS:
         raise AppError("tool_retired", "This image tool is no longer available", 410)
     if shoot.Apparel_id:
@@ -775,6 +794,7 @@ async def redo_output(
     from app.learning.runtime import record_implicit
 
     await db.run_sync(lambda session: record_implicit(session, shoot, out, "redo"))
+    await db.run_sync(lambda session: capture_output(session, out.id, "regeneration_requested"))
     out.redo_count += 1
     out.redo_reasons = [
         *out.redo_reasons,
@@ -798,6 +818,39 @@ async def redo_output(
     await db.commit()
     await run_in_threadpool(outbox.nudge, redo_key)
     return output_out(out)
+
+
+@router.post("/shoots/{shoot_id}/cancel", response_model=ShootOut)
+async def cancel_shoot(
+    shoot_id: uuid.UUID, user: CurrentUser = Depends(current_user), db: AsyncSession = Depends(get_db),
+):
+    """Fence unfinished outputs and release reservations; an in-flight provider call may still finish remotely."""
+    shoot = await db.scalar(select(Shoot).where(
+        Shoot.id == shoot_id, Shoot.workspace_id == user.workspace_id).with_for_update())
+    if shoot is None:
+        raise not_found("Shoot")
+    if shoot.finalized_at is not None and shoot.error == "Cancelled by customer":
+        return await shoot_out(db, shoot)
+    if shoot.finalized_at is not None or shoot.status not in ("queued", "processing"):
+        raise AppError("shoot_not_running", "This shoot has already finished", 409)
+    ids = (await db.execute(text(
+        "UPDATE outputs SET status='failed', updated_at=now(), "
+        "qa_details=qa_details || '{\"error\":\"Cancelled by customer\"}'::jsonb, "
+        "claim_owner=NULL, claimed_at=NULL, heartbeat_at=NULL, lease_expires_at=NULL "
+        "WHERE shoot_id=:sid AND status IN ('pending','generating') RETURNING id"
+    ), {"sid": shoot.id})).scalars().all()
+    await db.run_sync(lambda session: output_credits.release_failed_in_shoot(session, shoot.id))
+    for oid in ids:
+        await db.run_sync(lambda session, output_id=oid: capture_output(
+            session, output_id, "generation_cancelled", extra={"failure_code": "CUSTOMER_CANCELLED"}))
+    await db.run_sync(lambda session: output_credits.release_unkept(
+        session, user.workspace_id, shoot.id, note="customer cancelled"))
+    usable = await db.scalar(select(func.count()).select_from(Output).where(
+        Output.shoot_id == shoot.id, Output.status.in_(("ready", "needs_review"))))
+    shoot.status = "done" if usable else "failed"
+    shoot.error, shoot.finalized_at = "Cancelled by customer", datetime.now(UTC)
+    await db.commit()
+    return await shoot_out(db, shoot)
 
 
 @router.post("/shoots/{shoot_id}/finalize", response_model=ShootOut)
@@ -906,7 +959,7 @@ async def start_job(
     tool: str,
     body: JobIn,
     key: str = Header(..., alias="Idempotency-Key", min_length=8, max_length=200),
-    user: CurrentUser = Depends(current_user),
+    user: CurrentUser = Depends(allowed("image_editing", "credit_consumption")),
     db: AsyncSession = Depends(get_db),
 ):
     engine = get_tool(tool)
@@ -932,6 +985,7 @@ async def start_job(
         return await create_shoot(
             ShootIn(Apparel_id=body.garment_id, num_images=body.num_images, **p.model_dump()), key, user, db
         )
+    await subscriptions.require(db, user, "tools", tool=tool)
     await rate_limit(f"shoots:{ws}", settings.shoot_rate_limit_per_minute)
     if not engine.local:
         await _check_spend_cap(db)

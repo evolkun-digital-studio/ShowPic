@@ -119,7 +119,7 @@ async def test_moderation_release_never_commits_business_state(client, monkeypat
 
     h = await signup(client, f"moderation-release-{uuid.uuid4().hex[:8]}@example.com")
     claims = decode_token(h["Authorization"][7:])
-    user = CurrentUser(uuid.UUID(claims["sub"]), uuid.UUID(claims["ws"]), "owner")
+    user = CurrentUser(claims["sub"], uuid.UUID(claims["ws"]), "owner")
     garment = await ready_Apparel(client, h)
     preset = next(p for p in (await client.get("/v1/presets", headers=h)).json() if p["slug"] == "studio-white")
     body = ShootIn.model_validate({"Apparel_id": garment["id"], "preset_id": preset["id"], "num_images": 1,

@@ -37,8 +37,9 @@ export function verification(accepted: boolean | undefined, status: string, repo
   return ["ready", "needs_review"].includes(status) && accepted === true && checked ? "Verified" : "Verification unknown";
 }
 
-export function outputActionAllowed(accepted: boolean | undefined, status: string, report: unknown, locked: boolean) {
+export function outputActionAllowed(accepted: boolean | undefined, status: string, report: unknown, locked: boolean, qaOverride = false) {
   if (accepted !== true || !["ready", "needs_review"].includes(status)) return false;
+  if (qaOverride) return true;
   if (!locked && report == null) return true; // Historical results use the backend's existing legacy gate.
   return verification(accepted, status, report) === "Verified";
 }

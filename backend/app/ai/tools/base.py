@@ -75,13 +75,24 @@ class TryParams(Params):
     # requests, unchanged. The two fields are left out of stored params when unused (stored_params).
     generation_mode: Literal[MODES] | None = None  # type: ignore[valid-type]
     model_identity_id: uuid.UUID | None = None
+    auto_styling: bool = False
+    styling_color: Literal['black', 'white', 'cream', 'grey', 'navy', 'blue', 'brown', 'beige', 'olive',
+                          'green', 'red', 'pink', 'purple', 'yellow', 'orange', 'silver', 'gold'] | None = None
 
     def stored_params(self, **kwargs) -> dict:
-        unused = {k for k in ("generation_mode", "model_identity_id") if getattr(self, k) is None}
+        unused = {k for k in ("generation_mode", "model_identity_id", "styling_color") if getattr(self, k) is None}
+        if not self.auto_styling:
+            unused.add('auto_styling')
         return self.model_dump(mode="json", exclude={*kwargs.pop("exclude", ()), *unused}, **kwargs)
 
     @model_validator(mode="after")
     def _lock_to_reference(self):
+        if self.styling_color and not self.auto_styling:
+            raise AppError('styling_disabled', 'Enable automatic styling to choose a supporting colour.', 409)
+        if self.auto_styling and (self.reference_locked or self.generation_mode is not None
+                                 or self.style_id != 'none' or self.prompt_mode != 'realistic'):
+            raise AppError('styling_preservation_required',
+                           'Automatic styling is currently available only for an unreferenced studio shoot.', 409)
         if self.generation_mode == MODEL_IDENTITY_REFERENCE:
             if self.reference_locked:
                 raise AppError("mode_conflict", "Choose one generation mode", 422)

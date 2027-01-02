@@ -1,0 +1,35 @@
+{
+  "date": "2027-01-02T07:09:45.121Z",
+  "environment": "isolated local Postgres / mock AI",
+  "url": "http://localhost:3001/admin/intelligence",
+  "checks": [
+    "Anonymous dashboard request requires admin login",
+    "Real admin login, cookie proxy and dashboard load",
+    "Refresh and real analytics API",
+    "Database-backed event switch persists after refresh",
+    "Switch persists after real API restart; original value restored",
+    "Master self-learning switch persists and restores",
+    "Optional model health does not block dashboard",
+    "Background operation invokes actual admin action API",
+    "No browser runtime errors or section failures"
+  ],
+  "page_errors": [],
+  "metrics": {
+    "events": 0,
+    "observations": 0,
+    "sources": 0,
+    "trends": 0,
+    "eligible_events": 0,
+    "generations": 2,
+    "failed_generations": 0,
+    "successful_generations": 2,
+    "feedback": 0,
+    "training_examples": 0,
+    "active_models": 0,
+    "shadow_models": 0,
+    "outfit_recommendations": 0,
+    "pending_events": 0,
+    "shadow_predictions": 0
+  },
+  "production_or_paid_provider_tested": false
+}

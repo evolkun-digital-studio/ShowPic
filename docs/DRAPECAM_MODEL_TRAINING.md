@@ -1,5 +1,14 @@
 # Drapecam model training
 
+> 2027-01-01 addendum: the older report below remains historical. A real incremental output-acceptance SGD
+> model now updates from authorized synthetic feedback in isolated local tests, persists checksummed JSON
+> checkpoints, reloads, changes predictions and rolls back. This does not establish training on real customer
+> labels, fashion quality improvement or image-provider fine-tuning. See [online learning](DRAPECAM_ONLINE_LEARNING.md)
+> and [registry](DRAPECAM_MODEL_REGISTRY.md). The existing batch preference evaluator keeps its minimum-data/
+> held-out checks. When optional intelligence is enabled it also obeys scheduled-training and human-approval
+> controls; passing candidates remain in shadow mode. Complete new production approval/deployment tooling
+> and additional fashion-task training remain incomplete.
+
 **Status: collecting. No model has been trained on real feedback, so nothing has been learned yet.** Training works on
 synthetic data in tests.
 

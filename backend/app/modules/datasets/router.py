@@ -21,10 +21,9 @@ from starlette.concurrency import run_in_threadpool
 from app.core.config import settings
 from app.core.errors import AppError
 from app.core.redis import async_redis
-from app.core.security import CurrentUser
+from app.core.security import CurrentUser, permit
 from app.db.models import AuditLog
 from app.db.session import get_db
-from app.modules.admin.router import site_admin
 from app.scripts.export_dataset import UNITS, version_dir
 from app.workers.exports import build_dataset, build_lock_key
 
@@ -89,7 +88,7 @@ def _root() -> Path:
 
 
 @router.post("", response_model=DatasetBuildOut, status_code=202)
-async def build(body: DatasetBuildIn, user: CurrentUser = Depends(site_admin), db=Depends(get_db)):
+async def build(body: DatasetBuildIn, user: CurrentUser = Depends(permit("datasets.create")), db=Depends(get_db)):
     target = version_dir(_root(), body.version, body.unit)
     if target.exists():
         raise AppError("dataset_exists", f"{target.name} already exists; dataset versions are immutable", 409)
@@ -153,7 +152,7 @@ def _version_key(v: str) -> tuple[int, ...]:
 
 
 @router.get("", response_model=list[DatasetOut])
-async def list_datasets(user: CurrentUser = Depends(site_admin)):
+async def list_datasets(user: CurrentUser = Depends(permit("datasets.view"))):
     items = await run_in_threadpool(_read_exports, _root())
     ready = {(i["version"], i["unit"]) for i in items}
     async for key in async_redis.scan_iter(match="dataset-build:*"):

@@ -4,10 +4,11 @@
 // Relative by default: the Next.js server proxies /api/* to the API container (see next.config.mjs), so the
 // browser only ever talks to the origin it loaded the page from. Set NEXT_PUBLIC_API_URL only to bypass the proxy.
 import type { Feedback, FeedbackSignal, FixAnswer } from "@/lib/feedback";
-import { authFetch } from "./http";
+import { authFetch as sendWithSession, createRefresh, freshToken } from "./http";
 import type { LockedShootBody, ReferenceCompatibility } from "./locked-shoot";
 import type { ModelCollection, ModelIdentity, ModelReference, ModelShootBody } from "./model-shoot";
-import { session } from "./session";
+import { session, loginOf } from "./session";
+import type { Device, PopupAnswer, PopupEvent } from "./subscription-popup";
 import type { GarmentAnalysis, ScanState } from "./garment-scan";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL || "/api";
@@ -102,6 +103,7 @@ export type Output = {
   recommended: boolean;
   /** Shared QA gate: false = a mandatory check is FAIL or UNKNOWN, so keep and download are refused. */
   accepted?: boolean;
+  qa_override?: boolean;
   blocked_reason?: string | null;
   clean_status: CleanStatus;
   download_url: string | null;
@@ -178,6 +180,10 @@ export type ModelRefMode = "inspiration" | "same_person";
 
 export type RedoReason = "colour" | "logo" | "print" | "fit" | "face" | "pose" | "background" | "other";
 
+const refresh = createRefresh(session, `${API_URL}/v1/auth/refresh`, (url, init) => fetch(url, init), (work) =>
+  typeof navigator !== "undefined" && navigator.locks ? navigator.locks.request("drapecam-refresh", work) as ReturnType<typeof work> : work());
+const authFetch = (store: typeof session, url: string, init?: RequestInit) => sendWithSession(store, url, init, undefined, refresh);
+
 /** Compatibility view of the session store. Use `session` (and useSession) for state; never clear the token here on
  * your own: a 401 expires the session inside authFetch, sign-out goes through session.signOut(). */
 export const tokenStore = {
@@ -232,6 +238,9 @@ export async function streamApparel(id: string, signal: AbortSignal, receive: (g
 
 /** The separate agreement for uploaded garment photos and written feedback. Ends with the general one. */
 export type TrainingConsent = { training_consent: boolean; granted_at: string | null; requires_ml_consent: boolean };
+export type StylePreferences = { available: boolean; enabled?: boolean; revision?: number;
+  explicit?: { colors?: string[] }; learned_colors?: { color: string; positive: number; negative: number }[];
+  evidence_count?: number; status?: string };
 
 export type MlConsent = {
   ml_consent: boolean;
@@ -262,7 +271,7 @@ async function fetchStylePreview(previewUrl: string): Promise<Blob> {
 
 type PreviewRequest = {
   entry: StyleLibraryEntry;
-  token: ReturnType<typeof session.getToken>;
+  token: ReturnType<typeof loginOf>;
   resolve: (image: Blob | Promise<Blob>) => void;
   reject: (error: unknown) => void;
 };
@@ -278,7 +287,7 @@ async function loadPreviewBatch(batch: PreviewRequest[]) {
     const params = new URLSearchParams(batch.map(({ entry }) => ["ids", entry.id]));
     const images = await request<Record<string, string>>(`/v1/style-library/previews?${params}`);
     for (const { entry, resolve, token, reject } of batch) {
-      if (session.getToken() !== token) {
+      if (loginOf(session.getToken()) !== token) {
         reject(new DOMException("Session changed", "AbortError"));
         continue;
       }
@@ -299,7 +308,7 @@ function queueStylePreview(entry: StyleLibraryEntry): Promise<Blob> {
   return new Promise((resolve, reject) => {
     if (!queuedPreviews.length) {
       setTimeout(() => {
-        const token = session.getToken();
+        const token = loginOf(session.getToken());
         const current = queuedPreviews.splice(0).filter((item) => {
           if (item.token === token) return true;
           item.reject(new DOMException("Session changed", "AbortError"));
@@ -310,9 +319,19 @@ function queueStylePreview(entry: StyleLibraryEntry): Promise<Blob> {
         }
       }, 24);
     }
-    queuedPreviews.push({ entry, token: session.getToken(), resolve, reject });
+    queuedPreviews.push({ entry, token: loginOf(session.getToken()), resolve, reject });
   });
 }
+
+/** access_token when the login is complete, otherwise what has to happen first. */
+export type LoginResult = { access_token?: string; two_factor?: "verify" | "enroll"; challenge?: string; recovery_codes?: string[] };
+export type TwoFactorSetup = { secret: string; qr_svg: string };
+export type TwoFactorStatus = { available: boolean; enabled: boolean; enabled_at: string | null; recovery_codes_left: number; required: boolean };
+export type Proof = { password?: string; code?: string };
+export type AccountSession = {
+  id: string; kind: "user" | "admin"; auth_method: string; created_at: string; last_seen_at: string; expires_at: string;
+  two_factor: boolean; user_agent: string | null; ip: string | null; current: boolean;
+};
 
 export const api = {
   styleLibrary: () => request<StyleLibraryEntry[]>("/v1/style-library"),
@@ -329,17 +348,46 @@ export const api = {
   runTool: (name:string, body:Job, idempotencyKey:string) =>
     post<Shoot>("/v1/tools/"+name+"/jobs",body,{idempotencyKey}),
   signup: (d: { email: string; password: string; name?: string; brand_name: string }) =>
-    post<{ access_token: string }>("/v1/auth/signup", d),
-  login: (d: { email: string; password: string }) => post<{ access_token: string }>("/v1/auth/login", d),
+    post<LoginResult>("/v1/auth/signup", d),
+  login: (d: { email: string; password: string }) => post<LoginResult>("/v1/auth/login", d),
+  /** The second login step: a code, or setting two-factor authentication up where it is required. */
+  verifyLogin: (challenge: string, code: string) => post<LoginResult>("/v1/auth/2fa/verify", { challenge, code }),
+  enrollLogin: (challenge: string) => post<TwoFactorSetup>("/v1/auth/2fa/enroll", { challenge }),
+  confirmEnrolledLogin: (challenge: string, code: string) => post<LoginResult>("/v1/auth/2fa/enroll/confirm", { challenge, code }),
+  /** Ends the session on the server too. */
+  logout: () => post<void>("/v1/auth/logout"),
+  mySessions: () => request<AccountSession[]>("/v1/account/sessions"),
+  endSession: (id: string) => request<void>(`/v1/account/sessions/${id}`, { method: "DELETE" }),
+  endOtherSessions: () => post<{ ended: number }>("/v1/account/sessions/revoke-others"),
+  authPage: () => request<{ google: boolean }>("/v1/auth/page"),
+  /** Answers with Google's address; the browser goes there and comes back to the settings. */
+  linkGoogle: (proof: Proof) => post<{ url: string }>("/v1/auth/google/link", proof),
+  twoFactor: () => request<TwoFactorStatus>("/v1/account/2fa"),
+  enrollTwoFactor: (proof: Proof) => post<TwoFactorSetup>("/v1/account/2fa/enroll", proof),
+  confirmTwoFactor: (code: string) => post<{ recovery_codes: string[] }>("/v1/account/2fa/confirm", { code }),
+  newRecoveryCodes: (proof: Proof) => post<{ recovery_codes: string[] }>("/v1/account/2fa/recovery-codes", proof),
+  disableTwoFactor: (proof: Proof) => post<{ ok: boolean }>("/v1/account/2fa/disable", proof),
+  /** Collects the token after the Google callback (an HttpOnly cookie identifies it). */
+  googleSession: () => post<LoginResult>("/v1/auth/google/session"),
+  forgotPassword: (email: string) => post<{ ok: boolean }>("/v1/auth/password/forgot", { email }),
+  resetPassword: (d: { token: string; password: string }) => post<{ ok: boolean }>("/v1/auth/password/reset", d),
   me: () => request<Me>("/v1/auth/me"),
   mlConsent: () => request<MlConsent>("/v1/workspace/ml-consent"),
   setMlConsent: (ml_consent: boolean) =>
     request<MlConsent>("/v1/workspace/ml-consent", { method: "PATCH", body: JSON.stringify({ ml_consent }) }),
   trainingConsent: () => request<TrainingConsent>("/v1/workspace/training-consent"),
+  stylePreferences: () => request<StylePreferences>("/v1/workspace/style-preferences"),
+  setStylePreferences: (enabled: boolean, expected_revision: number, colors: string[]) =>
+    request<StylePreferences>("/v1/workspace/style-preferences", { method: "PATCH", body: JSON.stringify({ enabled, expected_revision, colors }) }),
+  deleteStylePreferences: () => request<{ deleted: boolean }>("/v1/workspace/style-preferences", { method: "DELETE" }),
   setTrainingConsent: (training_consent: boolean) =>
     request<TrainingConsent>("/v1/workspace/training-consent", { method: "PATCH", body: JSON.stringify({ training_consent }) }),
 
   credits: () => request<Credits>("/v1/credits"),
+  /** With `shoot`: the credits left now that its images are ready. */
+  popup: (shoot?: string) => request<PopupAnswer>("/v1/subscription/popup" + (shoot ? `?shoot=${shoot}` : "")),
+  popupEvent: (kind: PopupEvent, device: Device, shoot?: string) =>
+    request<{ recorded: boolean }>("/v1/subscription/popup/events", { method: "POST", body: JSON.stringify({ kind, device, shoot }), keepalive: true }),
   devGrant: (amount: number) => post<Credits>("/v1/credits/dev-grant", { amount }),
 
   presets: () => request<Preset[]>("/v1/presets"),
@@ -364,6 +412,7 @@ export const api = {
   lookOptions: () => request<LookOptions>("/v1/look-options"),
   shoots: () => request<Shoot[]>("/v1/shoots"),
   shoot: (id: string) => request<Shoot>(`/v1/shoots/${id}`),
+  cancelShoot: (id: string) => post<Shoot>(`/v1/shoots/${id}/cancel`),
   /** Reference-locked shoots only (lib/locked-shoot.ts builds the body): no look, camera or light fields. */
   createShoot: (d: LockedShootBody | ModelShootBody, idempotencyKey: string) => post<Shoot>("/v1/shoots", d, { idempotencyKey }),
   referenceCompatibility: (apparelId: string) =>
@@ -373,6 +422,8 @@ export const api = {
     post<Output>(`/v1/shoots/${shootId}/outputs/${outputId}/redo`, { reason }),
   feedback: (shootId: string, outputId: string) =>
     request<Feedback>(`/v1/shoots/${shootId}/outputs/${outputId}/feedback`),
+  rateFeedback: (shootId: string, outputId: string, expectedRedoCount: number, rating: { stars?: number | null; preferred?: boolean }) =>
+    post<Feedback>(`/v1/shoots/${shootId}/outputs/${outputId}/feedback/rating`, { ...rating, expected_redo_count: expectedRedoCount }),
   /** comment left out = the saved comment stays as it is; "" removes it. */
   setFeedback: (shootId: string, outputId: string, signals: FeedbackSignal[], expectedRedoCount: number, comment?: string) =>
     request<Feedback>(`/v1/shoots/${shootId}/outputs/${outputId}/feedback`,
@@ -394,7 +445,8 @@ export const api = {
   },
   /** Saves a zip of the metadata-free copies of every kept image in the shoot. */
   downloadKeptZip: (shootId: string) => downloadFile(`${API_URL}/v1/shoots/${shootId}/download-zip`, "POST", "shoot.zip"),
-  eventsUrl: (shootId: string) => `${API_URL}/v1/shoots/${shootId}/events?token=${encodeURIComponent(session.getToken() ?? "")}`,
+  eventsUrl: async (shootId: string) =>
+    `${API_URL}/v1/shoots/${shootId}/events?token=${encodeURIComponent((await freshToken(session, refresh)) ?? "")}`,
 };
 
 /** Authenticated download: fetches with the bearer token, then saves under the server's attachment filename. */

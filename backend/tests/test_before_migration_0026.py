@@ -14,6 +14,7 @@ from app.core.config import settings
 from app.db.session import async_engine, sync_engine, sync_session
 from tests.conftest import signup
 from tests.fixtures import HERE
+from tests.security_helpers import PASSWORD, login_tables
 from tests.test_reference_locked import FULL_FRONT, _apparel, _locked_shoot
 
 
@@ -27,15 +28,17 @@ async def test_option_1_works_on_the_old_schema_and_rows_survive(client, monkeyp
     await async_engine.dispose()
     sync_engine.dispose()
     try:
-        h = await signup(client, f"old26-{uuid.uuid4().hex[:8]}@example.com")
-        r = await _locked_shoot(client, h, await _apparel(client, h, "top"), FULL_FRONT)
-        assert r.status_code == 201, r.text
-        shoot = (await client.get(f"/v1/shoots/{r.json()['id']}", headers=h)).json()
-        assert shoot["status"] == "done" and shoot["generation_mode"] == "REFERENCE_LOCKED"
-        path = f"/v1/shoots/{shoot['id']}/outputs/{shoot['outputs'][0]['id']}"
-        assert (await client.post(f"{path}/redo", headers=h, json={"reason": "colour"})).status_code == 200
-        with sync_session() as db:
-            before = db.scalar(text("SELECT count(*) FROM shoots"))
+        with login_tables():
+            email = f"old26-{uuid.uuid4().hex[:8]}@example.com"
+            h = await signup(client, email)
+            r = await _locked_shoot(client, h, await _apparel(client, h, "top"), FULL_FRONT)
+            assert r.status_code == 201, r.text
+            shoot = (await client.get(f"/v1/shoots/{r.json()['id']}", headers=h)).json()
+            assert shoot["status"] == "done" and shoot["generation_mode"] == "REFERENCE_LOCKED"
+            path = f"/v1/shoots/{shoot['id']}/outputs/{shoot['outputs'][0]['id']}"
+            assert (await client.post(f"{path}/redo", headers=h, json={"reason": "colour"})).status_code == 200
+            with sync_session() as db:
+                before = db.scalar(text("SELECT count(*) FROM shoots"))
     finally:
         command.upgrade(cfg, "head")
         await async_engine.dispose()
@@ -45,4 +48,7 @@ async def test_option_1_works_on_the_old_schema_and_rows_survive(client, monkeyp
         assert db.scalar(text("SELECT generation_mode FROM shoots WHERE id = :i"), {"i": shoot["id"]}) is None
         assert db.scalar(text("SELECT count(*) FROM pg_class WHERE relname IN ('model_identities', "
                               "'model_identity_assets') AND relrowsecurity")) == 2  # fmt: skip
+    # The session went with its table: log in again, as everyone does after the real deployment
+    login = await client.post("/v1/auth/login", json={"email": email, "password": PASSWORD})
+    h = {"Authorization": f"Bearer {login.json()['access_token']}"}
     assert (await client.get(f"/v1/shoots/{shoot['id']}", headers=h)).json()["status"] == "done"

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -11,6 +11,8 @@ const origin = process.env.DRAPECAM_TEST_ORIGIN ?? "http://localhost:3042";
 assert.ok(["localhost", "127.0.0.1"].includes(new URL(origin).hostname));
 const chrome = process.env.DRAPECAM_CHROME ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
 const profile = await mkdtemp(path.join(tmpdir(), "drapecam-chrome-"));
+const downloads = path.join(profile, "test-downloads");
+await mkdir(downloads);
 const screenshotDir = process.env.DRAPECAM_SCREENSHOTS;
 const referenceDir = new URL("../../../backend/app/ai/style_library/", import.meta.url);
 const { entries } = JSON.parse(await readFile(new URL("library.json", referenceDir), "utf8"));
@@ -34,6 +36,7 @@ const output = (id, position, status, accepted) => ({
   blocked_reason: accepted === false ? "Reference identity check failed" : null,
 });
 const examples = [output("verified", 0, "ready", true), { ...output("unknown", 1, "needs_review"), accepted: true }, output("failed", 2, "failed", false)];
+let downloadCheck = { ...examples[1], qa_override: true };
 const shoot = (id, status = "done", outputs = examples) => ({
   id, status, Apparel_id: "denim", source_url: garments[0].image_url, tool: "photoshoot",
   params: { reference_locked: true, style_id: reference.id }, warnings: [], preset_id: "studio", preset_name: "Studio",
@@ -126,6 +129,10 @@ try {
       uploadCalls++;
       return send(200, {});
     }
+    if (route === "/v1/auth/login" && request.method === "POST") {
+      assert.deepEqual(JSON.parse(request.postData), { email: me.email, password: "test-password" });
+      return send(200, { access_token: sessionToken, token_type: "bearer" });
+    }
     if (headers.authorization !== "Bearer " + sessionToken && !route.endsWith("/events")) return send(401, {});
     if (route === "/v1/auth/me") return send(200, me);
     if (route === "/v1/credits") return expire ? send(401, {}) : failCredits ? send(400, {}) : send(200, { balance: credits, entries: [] });
@@ -181,6 +188,11 @@ try {
       return send(200, { ...record, outputs: record.outputs.map((o) => o.image_url ? { ...o, image_url: o.image_url + "?signed=" + ++signed } : o) });
     }
     if (route === "/v1/shoots/example") return send(200, shoot("example"));
+    if (route === "/v1/shoots/download-check") return send(200, shoot("download-check", "done", [downloadCheck]));
+    if (route === "/v1/shoots/download-check/outputs/unknown/keep" && request.method === "POST") {
+      downloadCheck = { ...downloadCheck, kept: true, clean_status: "clean", download_url: "/api/v1/download-test" };
+      return send(200, downloadCheck);
+    }
     if (route === "/v1/download-test") {
       downloadCalls++;
       return send(200, await previewFor(reference.id), "image/webp", [{ name: "Content-Disposition", value: 'attachment; filename="fixture.webp"' }]);
@@ -206,8 +218,8 @@ try {
     }
   };
   await cdp("Page.enable");
+  await cdp("Browser.setDownloadBehavior", { behavior: "allowAndName", downloadPath: downloads });
   await cdp("Fetch.enable", { patterns: [{ urlPattern: origin + "/api/*" }] });
-  await cdp("Page.addScriptToEvaluateOnNewDocument", { source: 'if (!sessionStorage.testStarted) { localStorage.setItem("studio_token", "drapecam-browser-test"); sessionStorage.testStarted = "1"; }' });
 
   async function evaluate(expression) {
     if (fixtureError) throw fixtureError;
@@ -216,6 +228,7 @@ try {
     return reply.result.value;
   }
   const check = (expression, label) => until(() => evaluate(expression), label);
+  const completedDownloads = async () => (await readdir(downloads)).filter((name) => !name.endsWith(".crdownload"));
   const title = (text) => check('document.querySelector("h1")?.textContent === ' + JSON.stringify(text), text);
   async function visit(route, heading) {
     await cdp("Page.navigate", { url: origin + route });
@@ -278,8 +291,28 @@ try {
 
   await viewport(1440, 960);
   await cdp("Page.navigate", { url: origin + "/" });
-  await check('location.pathname === "/dashboard"', "signed-in home redirects to the redesigned dashboard");
+  await check('location.pathname === "/login" && !localStorage.getItem("studio_token") && !!document.querySelector("#auth-email")', "first visit opens the Drapecam sign-in form");
+  await evaluate('document.querySelector("#auth-email").focus()');
+  await cdp("Input.insertText", { text: me.email });
+  await evaluate('document.querySelector("#auth-password").focus()');
+  await cdp("Input.insertText", { text: "test-password" });
+  await click('form[aria-label="Log in"] button[type="submit"]');
+  await check('location.pathname === "/dashboard"', "first sign-in opens the Drapecam dashboard");
   await title("Welcome, Taylor");
+  await cdp("Page.navigate", { url: origin + "/" });
+  await check('location.pathname === "/dashboard"', "returning signed-in visitors open the dashboard");
+  await title("Welcome, Taylor");
+  const modelLibrary = '[...document.querySelectorAll(".dc-section")].find(section => section.querySelector("h2")?.textContent === "Model library")';
+  assert.deepEqual(await evaluate(`[...${modelLibrary}.querySelectorAll("a")].map(link => [link.textContent.trim(), link.pathname])`), [
+    ["Female models", "/gallery/female"],
+    ["Male models", "/gallery/male"],
+  ]);
+  for (const [collection, gender] of [["female", "woman"], ["male", "man"]]) {
+    await click(`.dc-content a[href="/gallery/${collection}"]`);
+    const modelCount = models.filter((model) => model.subject_gender === gender).length;
+    await check(`location.pathname === "/gallery/${collection}" && document.querySelectorAll('.dc-content .dc-card a[href^="/shoot?reference="]').length === ${modelCount}`, `dashboard opens the ${collection} collection`);
+    await visit("/dashboard", "Welcome, Taylor");
+  }
   await profileMenu("desktop-account");
   for (const label of ["Home", "Garments", "Photoshoots", "Gallery", "Image tools"]) {
     const item = '[...document.querySelectorAll(".dc-sidebar .dc-nav > :is(a, button)")].find(node => node.textContent.trim() === ' + JSON.stringify(label) + ')';
@@ -425,8 +458,13 @@ try {
   await check('document.querySelector("dialog[open]").textContent.includes("Model reference") && getComputedStyle(document.querySelector(".protected-image__print")).display === "none"', "comparison and screen-only preview");
   await escape();
   await check('!document.querySelector("dialog[open]") && document.activeElement.getAttribute("aria-label") === "Preview photo 1"', "close preview with Escape and restore focus");
+  assert.equal(downloadCalls, 0, "opening generated photos and previews must not download them");
   await evaluate('[...document.querySelectorAll("#output-verified button")].find(b => b.textContent === "Download").click()');
-  await until(() => downloadCalls === 1, "authorized download request");
+  await until(async () => downloadCalls === 1 && (await completedDownloads()).length === 1, "download saved to the temporary browser profile");
+  await visit("/shoots/download-check", "Denim jacket");
+  await check('document.querySelector("#output-unknown").textContent.includes("Verification unknown") && document.querySelector("#output-unknown").textContent.includes("Available in testing mode")', "testing override preserves the verification status");
+  await evaluate('[...document.querySelectorAll("#output-unknown button")].find(b => b.textContent === "Keep & download").click()');
+  await until(async () => downloadCheck.kept && downloadCalls === 2 && (await completedDownloads()).length === 2, "keep and download saves to the temporary browser profile");
   await visit("/garments?upload=1", "Upload garment");
   await evaluate('(() => {const input = document.querySelector("input[type=file]"); const files = new DataTransfer(); files.items.add(new File(["fixture"], "test.jpg", {type:"image/jpeg"})); input.files = files.files; input.dispatchEvent(new Event("change",{bubbles:true}));})()');
   await check('!!document.querySelector("form button[type=submit]:not(:disabled)")', "valid upload selected");

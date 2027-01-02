@@ -1,0 +1,6 @@
+
+> studio-web@1.0.0 typecheck
+> next typegen && tsc -p tsconfig.typecheck.json --noEmit
+
+Generating route types...
+✓ Route types generated successfully

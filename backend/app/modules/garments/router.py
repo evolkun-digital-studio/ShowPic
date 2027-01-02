@@ -6,19 +6,28 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import String, cast, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 from starlette.concurrency import run_in_threadpool
 
-from app.ai.garment_analysis import ACTIVE, POLICY_VERSION, TERMINAL, TAXONOMY, digest, require_verified
-
+from app.ai.garment_analysis import (
+    ACTIVE,
+    MAX_COLOUR_NAMES,
+    POLICY_VERSION,
+    TAXONOMY,
+    TERMINAL,
+    digest,
+    require_verified,
+)
 from app.core import storage
 from app.core.config import settings
 from app.core.errors import AppError, not_found
 from app.core.redis import rate_limit
-from app.core.security import CurrentAdmin, CurrentUser, current_admin, current_user
+from app.core.security import CurrentAdmin, CurrentUser, allowed, current_user, permit
 from app.db.models import Apparel, AuditLog, LearningSettings, TrainingConsent, Workspace
 from app.db.session import AsyncSessionLocal, get_db
+from app.modules.subscriptions import service as subscriptions
 
 router = APIRouter(prefix="/v1", tags=["Apparels"])
 
@@ -42,7 +51,8 @@ class SignedUpload(BaseModel):
 
 
 @router.post("/uploads/sign", response_model=list[SignedUpload])
-async def sign_uploads(body: SignIn, user: CurrentUser = Depends(current_user)):
+async def sign_uploads(body: SignIn, user: CurrentUser = Depends(allowed("garment_uploads")), db: AsyncSession = Depends(get_db)):
+    await subscriptions.require(db, user, "uploads")
     out = []
     for f in body.files:
         if f.content_type not in storage.ALLOWED_TYPES:
@@ -66,7 +76,7 @@ class ApparelIn(BaseModel):
 class ApparelConfirmIn(BaseModel):
     """The brand corrects and confirms what we read. Confirmed fields become must-keep constraints."""
 
-    colour_names: list[str] = Field(default_factory=list, max_length=5)
+    colour_names: list[str] = Field(default_factory=list, max_length=MAX_COLOUR_NAMES)
     material: str | None = None
     pattern: str | None = None  # solid | stripes | check | print | logo | other
     must_keep: list[str] = Field(default_factory=list, max_length=12, description="e.g. '3 gold buttons'")
@@ -87,13 +97,17 @@ class ApparelOut(BaseModel):
 
 
 def Apparel_out(g: Apparel) -> ApparelOut:
+    from app.intelligence.garment import profile
+    data = dict(g.Apparel_json or {})
+    if data.get("analysis"):
+        data["intelligence_profile"] = profile(data["analysis"], g.input_quality)
     return ApparelOut(
         id=g.id,
         name=g.name,
         category=g.category,
         status=g.status,
         confirmed=g.confirmed,
-        Apparel_json=g.Apparel_json,
+        Apparel_json=data,
         input_quality=g.input_quality,
         image_url=storage.presign_get(g.clean_key or (g.source_keys[0] if g.source_keys else None)),
         clean_url=storage.presign_get(g.clean_key),
@@ -110,7 +124,7 @@ async def get_Apparel(db: AsyncSession, user: CurrentUser, Apparel_id: uuid.UUID
 
 @router.post("/Apparels", response_model=ApparelOut, status_code=201)
 async def create_Apparel(
-    body: ApparelIn, user: CurrentUser = Depends(current_user), db: AsyncSession = Depends(get_db)
+    body: ApparelIn, user: CurrentUser = Depends(allowed("garment_uploads")), db: AsyncSession = Depends(get_db)
 ):
     if body.category not in CATEGORIES:
         raise AppError("invalid_category", f"Category must be one of {sorted(CATEGORIES)}")
@@ -291,10 +305,17 @@ async def classification_correction(Apparel_id: uuid.UUID, body: ClassificationC
     return {"id": str(record.id), "status": "pending_review", "can_override_verification": False}
 
 
+def _decision(record_id):
+    """Audit rows never change, so a review is a row of its own that points to the proposal."""
+    decided = aliased(AuditLog)
+    return select(decided.id).where(decided.entity == "garment_classification", decided.entity_id == cast(record_id, String),
+                                    decided.action.in_(["garment_classification_reviewed", "garment_classification_discarded"])).exists()
+
+
 @router.get("/admin/garment-classifications")
-async def classification_reviews(admin: CurrentAdmin = Depends(current_admin), db: AsyncSession = Depends(get_db)):
+async def classification_reviews(admin: CurrentAdmin = Depends(permit("garments.view")), db: AsyncSession = Depends(get_db)):
     rows = (await db.scalars(select(AuditLog).where(
-        AuditLog.action == "garment_classification_proposed").order_by(AuditLog.created_at.desc()).limit(100))).all()
+        AuditLog.action == "garment_classification_proposed", ~_decision(AuditLog.id)).order_by(AuditLog.created_at.desc()).limit(100))).all()
     eligible = []
     for row in rows:
         if await _learning_eligible(db, row.workspace_id):
@@ -309,9 +330,11 @@ class ClassificationReview(BaseModel):
 
 @router.post("/admin/garment-classifications/{record_id}/review")
 async def review_classification(record_id: uuid.UUID, body: ClassificationReview,
-                                 admin: CurrentAdmin = Depends(current_admin), db: AsyncSession = Depends(get_db)):
+                                 admin: CurrentAdmin = Depends(permit("garments.review")), db: AsyncSession = Depends(get_db)):
     row = await db.get(AuditLog, record_id, with_for_update=True)
-    if row is None or row.action != "garment_classification_proposed":
+    # The lock on the proposal makes two reviewers wait for each other
+    if row is None or row.action != "garment_classification_proposed" or await db.scalar(
+            select(AuditLog.id).where(AuditLog.id == record_id, _decision(AuditLog.id))):
         raise not_found("Pending classification")
     if not await _learning_eligible(db, row.workspace_id):
         raise AppError("learning_disabled", "Training consent or self-learning is disabled", 409)
@@ -319,7 +342,8 @@ async def review_classification(record_id: uuid.UUID, body: ClassificationReview
     hashes = await run_in_threadpool(lambda: [digest(storage.get_bytes(k)) for k in label["source_keys"]])
     if hashes != label["source_hashes"]:
         raise AppError("stale_example", "The image has changed since this correction was proposed", 409)
-    row.action = "garment_classification_reviewed" if body.approved else "garment_classification_discarded"
-    row.after = {**label, "reviewed": True, "approved": body.approved, "reviewed_by": str(admin.user_id)}
+    db.add(AuditLog(workspace_id=row.workspace_id, actor_id=admin.user_id, entity="garment_classification", entity_id=str(row.id),
+                    action="garment_classification_reviewed" if body.approved else "garment_classification_discarded",
+                    before=row.before, after={**label, "reviewed": True, "approved": body.approved, "reviewed_by": str(admin.user_id)}))
     await db.commit()
     return {"status": "reviewed", "garment_verification_unchanged": True}

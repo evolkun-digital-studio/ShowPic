@@ -11,14 +11,14 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
-from app.core.security import CurrentAdmin, CurrentUser, current_admin, require_role
-from app.core.security import current_user
+from app.core import storage
 from app.core.config import settings
 from app.core.errors import AppError
-from app.core import storage
 from app.core.redis import rate_limit
+from app.core.security import CurrentAdmin, CurrentUser, permit, require_role
 from app.db.models import Output, Shoot, Workspace
 from app.db.session import get_db
+from app.security.records import audit
 
 router = APIRouter(prefix="/v1/admin", tags=["admin"])
 workspace_router = APIRouter(prefix="/v1/workspace", tags=["workspace"])
@@ -63,10 +63,6 @@ def _is_site_admin(user: CurrentUser) -> bool:
     return str(user.user_id).lower() in allowed
 
 
-async def site_admin(user: CurrentAdmin = Depends(current_admin)) -> CurrentAdmin:
-    return user
-
-
 @public_router.get("/hero/{slot}")
 async def hero_image(slot: str):
     key = hero_key(slot)
@@ -77,14 +73,17 @@ async def hero_image(slot: str):
 
 
 @router.get("/homepage/hero")
-async def hero_admin(user: CurrentUser = Depends(site_admin)):
+async def hero_admin(user: CurrentAdmin = Depends(permit("homepage.view"))):
     return {slot: bool(storage.head(hero_key(slot))) for slot in HERO_SLOTS}
 
 
 @router.put("/homepage/hero/{slot}")
-async def upload_hero(slot: str, file: UploadFile = File(...), user: CurrentUser = Depends(site_admin)):
+async def upload_hero(slot: str, file: UploadFile = File(...), user: CurrentAdmin = Depends(permit("homepage.edit")),
+                      db: AsyncSession = Depends(get_db)):
     key = hero_key(slot)
     storage.put_bytes(key, await validated_image(file), file.content_type)
+    audit(db, "homepage_image_changed", "homepage_image", slot, actor_id=user.user_id)
+    await db.commit()
     return {"ok": True}
 
 
@@ -105,16 +104,21 @@ async def site_image(slot: str):
 
 
 @router.put("/homepage/images/{slot}")
-async def upload_site_image(slot: str, file: UploadFile = File(...), user: CurrentUser = Depends(site_admin)):
+async def upload_site_image(slot: str, file: UploadFile = File(...), user: CurrentAdmin = Depends(permit("homepage.edit")),
+                            db: AsyncSession = Depends(get_db)):
     key = site_key(slot)
     storage.put_bytes(key, await validated_image(file), file.content_type)
+    audit(db, "homepage_image_changed", "homepage_image", slot, actor_id=user.user_id)
+    await db.commit()
     return {"ok": True}
 
 
 @router.delete("/homepage/images/{slot}")
-async def reset_site_image(slot: str, user: CurrentUser = Depends(site_admin)):
+async def reset_site_image(slot: str, user: CurrentAdmin = Depends(permit("homepage.edit")), db: AsyncSession = Depends(get_db)):
     """Remove the uploaded image so the slot falls back to the bundled example."""
     storage.delete_key(site_key(slot))
+    audit(db, "homepage_image_reset", "homepage_image", slot, actor_id=user.user_id)
+    await db.commit()
     return {"ok": True}
 
 

@@ -25,10 +25,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai import style_library
 from app.core import storage
 from app.core.errors import AppError
-from app.core.security import CurrentUser, current_user
+from app.core.security import CurrentUser, current_user, permit
 from app.db.models import StyleLibraryEntry
 from app.db.session import get_db
-from app.modules.admin.router import site_admin, validated_image
+from app.modules.admin.router import validated_image
 
 router = APIRouter(prefix="/v1/style-library", tags=["style-library"])
 admin_router = APIRouter(prefix="/v1/admin/style-library", tags=["style-library"])
@@ -138,7 +138,7 @@ async def entry_preview(entry_id: str, user: CurrentUser = Depends(current_user)
 
 
 @admin_router.get("/{entry_id}/image")
-async def entry_image(entry_id: str, user: CurrentUser = Depends(site_admin)):
+async def entry_image(entry_id: str, user: CurrentUser = Depends(permit("style_library.view"))):
     """The reference photo itself. Site admins only; everyone else gets 403 from the dependency.
 
     entry_id is matched against the loaded library before any file is touched, so a caller cannot reach a path
@@ -156,14 +156,14 @@ async def entry_image(entry_id: str, user: CurrentUser = Depends(site_admin)):
 
 
 @admin_router.get("", response_model=list[EntryFull])
-async def admin_list_entries(user: CurrentUser = Depends(site_admin)):
+async def admin_list_entries(user: CurrentUser = Depends(permit("style_library.view"))):
     retired = {r.id: r.retired for r in style_library._rows()}
     return [_full(e).model_copy(update={"retired": retired.get(e["id"], False)})
             for e in style_library.load_library(include_retired=True)]
 
 
 @admin_router.get("/schema")
-async def entry_schema(user: CurrentUser = Depends(site_admin)):
+async def entry_schema(user: CurrentUser = Depends(permit("style_library.view"))):
     """UI controls derive from the validator's vocabulary, never a second schema."""
     return {"keys": sorted(style_library.ENTRY_KEYS),
             "choices": {"subject_gender": sorted(style_library.SUBJECT_GENDERS),
@@ -201,7 +201,7 @@ async def commit_row(db: AsyncSession):
 
 @admin_router.post("", response_model=EntryFull, status_code=201)
 async def create_entry(metadata: str = Form(...), file: UploadFile = File(...),
-                       user: CurrentUser = Depends(site_admin), db: AsyncSession = Depends(get_db)):
+                       user: CurrentUser = Depends(permit("style_library.create")), db: AsyncSession = Depends(get_db)):
     try:
         entry = json.loads(metadata)
     except ValueError as exc:
@@ -221,7 +221,7 @@ async def create_entry(metadata: str = Form(...), file: UploadFile = File(...),
 
 
 @admin_router.put("/{entry_id}", response_model=EntryFull)
-async def update_entry(entry_id: str, entry: dict = Body(...), user: CurrentUser = Depends(site_admin),
+async def update_entry(entry_id: str, entry: dict = Body(...), user: CurrentUser = Depends(permit("style_library.edit")),
                        db: AsyncSession = Depends(get_db)):
     checked(entry)
     row = await existing_row(entry_id, db)
@@ -233,7 +233,7 @@ async def update_entry(entry_id: str, entry: dict = Body(...), user: CurrentUser
 
 
 @admin_router.put("/{entry_id}/image", response_model=EntryFull)
-async def replace_photo(entry_id: str, file: UploadFile = File(...), user: CurrentUser = Depends(site_admin),
+async def replace_photo(entry_id: str, file: UploadFile = File(...), user: CurrentUser = Depends(permit("style_library.edit")),
                         db: AsyncSession = Depends(get_db)):
     row = await existing_row(entry_id, db)
     data = await validated_image(file)
@@ -246,7 +246,7 @@ async def replace_photo(entry_id: str, file: UploadFile = File(...), user: Curre
 
 
 @admin_router.delete("/{entry_id}")
-async def retire_entry(entry_id: str, user: CurrentUser = Depends(site_admin), db: AsyncSession = Depends(get_db)):
+async def retire_entry(entry_id: str, user: CurrentUser = Depends(permit("style_library.delete")), db: AsyncSession = Depends(get_db)):
     row = await existing_row(entry_id, db)
     row.retired = True
     await commit_row(db)

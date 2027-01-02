@@ -3,6 +3,13 @@
 import { useState, type FormEvent } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import Link from "next/link";
+import { CodeForm, Enrol, RecoveryCodes } from "@/components/security/TwoFactor";
+import type { TwoFactorSetup } from "@/lib/api";
+import { adminNext } from "@/lib/admin-access";
+import { AdminError, adminSession } from "@/lib/admin-client";
+
+type Answer = { signed_in: boolean; two_factor?: "verify" | "enroll"; challenge?: string; recovery_codes?: string[] };
+type Step = { challenge: string; purpose: "verify" | "enroll" } | { codes: string[] };
 
 export default function AdminLoginPage() {
   const [email, setEmail] = useState("");
@@ -10,28 +17,23 @@ export default function AdminLoginPage() {
   const [visible, setVisible] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [step, setStep] = useState<Step | null>(null);
+
+  const open = () => window.location.assign(adminNext(new URLSearchParams(window.location.search).get("next")));
+  function proceed(answer: Answer) {
+    if (answer.recovery_codes) setStep({ codes: answer.recovery_codes });
+    else if (answer.signed_in) open();
+    else if (answer.challenge && answer.two_factor) setStep({ challenge: answer.challenge, purpose: answer.two_factor });
+  }
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
     setLoading(true);
     try {
-      const response = await fetch("/internal/admin/session", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
-      });
-      if (!response.ok) {
-        const body = await response.json().catch(() => null);
-        setError(body?.error || "Could not sign in. Please try again.");
-        return;
-      }
-      const requested = new URLSearchParams(window.location.search).get("next");
-      const next = requested?.startsWith("/admin") && !requested.startsWith("//") &&
-        !requested.startsWith("/admin/login") ? requested : "/admin";
-      window.location.assign(next);
-    } catch {
-      setError("Sign in is unavailable. Please try again.");
+      proceed(await adminSession<Answer>("login", { email, password }));
+    } catch (problem) {
+      setError(problem instanceof AdminError ? problem.message : "Sign in is unavailable. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -40,10 +42,18 @@ export default function AdminLoginPage() {
   return (
     <main className="flex min-h-[100dvh] items-center justify-center bg-sp-page px-5 py-10 text-[#0A0A0A] font-jakarta">
       <div className="w-full max-w-[380px]">
-        <Link href="/" className="text-[22px] font-bold tracking-[2px]">ShowPic</Link>
+        <Link href="/" className="text-[22px] font-bold tracking-[2px]">Drapecam</Link>
         <h1 className="mt-10 text-[30px] font-normal">Admin Login</h1>
-        <p className="mt-2 text-sm text-[#6B6B6B]">Sign in to manage the ShowPic site.</p>
-        <form onSubmit={signIn} className="mt-8 space-y-5">
+        <p className="mt-2 text-sm text-[#6B6B6B]">{!step ? "Sign in to manage the Drapecam site." : "codes" in step ? "Two-factor authentication is on."
+          : step.purpose === "verify" ? "Enter the code from your authenticator app." : "Administrators need two-factor authentication. Set it up once to continue."}</p>
+        {step ? (
+          <div className="mt-8 space-y-4">
+            {"codes" in step ? <RecoveryCodes codes={step.codes} done={open} />
+              : step.purpose === "verify" ? <CodeForm label="Sign In" submit={async (code) => proceed(await adminSession<Answer>("verify", { challenge: step.challenge, code }))} />
+              : <Enrol begin={() => adminSession<TwoFactorSetup>("enroll", { challenge: step.challenge })} confirm={async (code) => proceed(await adminSession<Answer>("confirm", { challenge: step.challenge, code }))} />}
+            {!("codes" in step) && <button type="button" className="text-sm underline underline-offset-4" onClick={() => { setStep(null); setPassword(""); }}>Start again</button>}
+          </div>
+        ) : <form method="post" onSubmit={signIn} className="mt-8 space-y-5">
           <div className="space-y-2">
             <label className="block text-sm font-medium" htmlFor="admin-email">Email address</label>
             <input id="admin-email" name="email" type="email" autoComplete="username" required value={email}
@@ -67,7 +77,7 @@ export default function AdminLoginPage() {
           <button type="submit" disabled={loading} className="flex min-h-12 w-full items-center justify-center btn-dark px-6 text-sm font-semibold text-white disabled:opacity-60">
             {loading ? "Signing in…" : "Sign In"}
           </button>
-        </form>
+        </form>}
       </div>
     </main>
   );

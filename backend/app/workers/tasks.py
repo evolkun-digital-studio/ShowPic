@@ -9,10 +9,11 @@ from app.ai.providers.base import PermanentProviderError, ProviderError
 from app.core import storage
 from app.core.cleaner import CleanerError
 from app.core.config import settings
-from app.db.models import Apparel, BlogPost, Output, Shoot
+from app.db.models import Apparel, AuditLog, BlogPost, Output, Shoot
 from app.db.session import sync_session
 from app.modules.credits import output_credits
 from app.modules.shoots import cleaning
+from app.security.accounts import may_generate
 from app.workers import pipeline, previews
 from app.workers.celery_app import app
 
@@ -27,13 +28,18 @@ def publish_due_blogs():
     with sync_session() as db:
         posts = db.scalars(
             select(BlogPost)
-            .where(BlogPost.scheduled_at <= now, BlogPost.deleted_at.is_(None), BlogPost.status != "published")
+            .where(BlogPost.scheduled_at <= now, BlogPost.deleted_at.is_(None), BlogPost.status == "draft")
+            .order_by(BlogPost.scheduled_at)
+            .limit(100)
             .with_for_update(skip_locked=True)
         ).all()
         for post in posts:
             post.status = "published"
             post.published_at = post.scheduled_at or now
             post.scheduled_at = None
+            if "draft_publication_at" in post.editorial:
+                post.editorial = {key: value for key, value in post.editorial.items() if key != "draft_publication_at"}
+            db.add(AuditLog(action="blog_schedule_published", entity="blog_post", entity_id=str(post.id)))
         return len(posts)
 
 
@@ -57,6 +63,11 @@ def run_shoot(self, shoot_id: str):
     sid = uuid.UUID(shoot_id)
     if not pipeline.claim_shoot(sid):
         log.info("shoot %s not claimable (already running or finished)", sid)
+        return
+    with sync_session() as db:  # the account may have been blocked while the job waited in the queue
+        eligible = may_generate(db, db.scalar(select(Shoot.workspace_id).where(Shoot.id == sid)))
+    if not eligible:
+        pipeline.fail_shoot(sid, "This account cannot generate images right now")  # gives the held credits back
         return
     pipeline.emit(sid, type="shoot", status="processing")
 
@@ -121,6 +132,11 @@ def regenerate_output(self, output_id: str):
         if not owner:
             return
         shoot_id = out.shoot_id
+        eligible = may_generate(db, out.workspace_id)
+    if not eligible:
+        pipeline.fail_output(oid, "This account cannot generate images right now", lease_owner=owner)
+        pipeline.emit(shoot_id, type="output", output_id=output_id)
+        return
     try:
         with pipeline.lease_keeper(oid, owner):
             pipeline.generate_output(shoot_id, oid, lease_owner=owner)
@@ -231,6 +247,7 @@ def sweep():
                     {"id": row.id},
                 )
                 output_credits.release_failed(db, row.id, note="worker lost")
+                pipeline.capture_output(db, row.id, "generation_failed", extra={"failure_code": "WORKER_LOST"})
                 failed += 1
             else:
                 db.execute(
@@ -296,6 +313,12 @@ def sweep():
         pipeline.fail_Apparel_analysis(gid, "timed out (analysis task lost)")
     for oid in cleaning.stuck_outputs():
         enqueue_clean(oid)
+    if settings.intelligence_enabled:
+        try:
+            from app.intelligence.events import recover_events
+            recover_events()
+        except Exception:
+            log.warning("Optional intelligence recovery unavailable; generation recovery continues", exc_info=True)
     try:
         from app.identity import store as identity_store
 
@@ -429,3 +452,11 @@ def build_previews(force: bool = False, limit: int | None = None):
 def refresh_preview(output_id: str):
     """Rebuild one outdated preview (enqueued by the API when it serves a preview of an older PREVIEW_VERSION)."""
     return previews.ensure(uuid.UUID(output_id))
+
+
+@app.task(name="maintenance.security")
+def security_maintenance():
+    """Sends security mail, ends expired restrictions, records rate-limit signals and removes old security records."""
+    from app.security.jobs import run
+
+    return run()

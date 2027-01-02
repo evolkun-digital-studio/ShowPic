@@ -9,6 +9,10 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     environment: str = "local"
+    # Activate only after the optional schema is migrated. Standard generation remains independent.
+    intelligence_enabled: bool = False
+    intelligence_embedding_model_dir: str = ""
+    fashion_source_interval_hours: int = Field(24, ge=1, le=168)
     # Per-workspace preference ranking; uses existing QA numbers, never uploaded photographs or identity features.
     learning_min_labels: int = Field(default=50, ge=20)
     learning_min_per_class: int = Field(default=10, ge=4)
@@ -34,9 +38,31 @@ class Settings(BaseSettings):
     global_min_images: int = Field(default=20, ge=5)
     global_min_share: float = Field(default=0.15, gt=0.0, le=1.0)  # of the rated images of that garment type
     jwt_secret: str = "dev-secret-change-me"
-    jwt_expiry_minutes: int = 60 * 24
+    access_token_minutes: int = Field(default=15, ge=1, le=60)  # customers renew it with their refresh cookie
+    # Fernet keys for authenticator secrets, newest first, comma-separated (app.security.totp). Required outside
+    # local/test. Generate: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+    two_factor_keys: str = ""
+    # False = nobody is asked for a code or a QR setup, and sensitive changes ask for the password instead. Only for
+    # local work and testing: production refuses to start like this (app.security.startup).
+    two_factor_enabled: bool = True
+    # How many proxies of our own stand in front of the API (web server, load balancer). 0 = X-Forwarded-For is ignored
+    # and nothing is limited per address, because everyone would share the proxy's.
+    trusted_proxy_hops: int = Field(default=0, ge=0, le=5)
     cors_origins: str = "http://localhost:3000"
-    site_admin_user_ids: str = ""  # comma-separated user UUIDs allowed to edit public site content
+    # The address people open the web app at: Google returns here and password reset emails link here
+    web_base_url: str = "http://localhost:3000"
+    # Continue with Google (app.modules.auth.google). Empty = the button is not shown.
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    # Outgoing email, used for password resets (app.core.mailer). Empty = resets by email are off. Port 465 = implicit TLS
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""  # e.g. Drapecam <no-reply@example.com>
+    smtp_starttls: bool = True
+    # No longer opens the admin panel (roles live in the database); only widens the leak-tracing search
+    site_admin_user_ids: str = ""
 
     database_url: str = "postgresql+asyncpg://studio:studio@localhost:5432/studio"
     sync_database_url: str = "postgresql+psycopg://studio:studio@localhost:5432/studio"
@@ -203,6 +229,11 @@ class Settings(BaseSettings):
     dataset_dir: str = "datasets"
     # MLflow tracking server (app.ml.tracking); empty = MLflow's own default (MLFLOW_TRACKING_URI or ./mlruns)
     mlflow_tracking_uri: str = ""
+
+    @property
+    def cookie_path(self) -> str:
+        """Path prefix the browser sees in front of the API ("/api" behind the web app's rewrite)."""
+        return "" if self.public_api_base.startswith("http") else self.public_api_base.rstrip("/")
 
     @property
     def cors_origin_list(self) -> list[str]:

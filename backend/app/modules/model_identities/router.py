@@ -21,11 +21,11 @@ from app.ai import style_library
 from app.ai.garment_analysis import require_verified
 from app.core import storage
 from app.core.errors import AppError, not_found
-from app.core.security import CurrentAdmin, CurrentUser, current_user
+from app.core.security import CurrentAdmin, CurrentUser, current_user, permit
 from app.db.models import Apparel, ModelIdentity, ModelIdentityAsset
 from app.db.session import get_db, sync_session
 from app.identity import faces, scene, sheet, store
-from app.modules.admin.router import site_admin, validated_image
+from app.modules.admin.router import validated_image
 
 router = APIRouter(prefix="/v1/model-identities", tags=["model-identities"])
 admin_router = APIRouter(prefix="/v1/admin/model-identities", tags=["model-identities"])
@@ -218,7 +218,7 @@ async def _read(db: AsyncSession, model_id: uuid.UUID) -> AdminModelDetail:
 
 
 @admin_router.get("", response_model=list[AdminModel])
-async def admin_list(user: CurrentAdmin = Depends(site_admin), db: AsyncSession = Depends(get_db)):
+async def admin_list(user: CurrentAdmin = Depends(permit("models.view")), db: AsyncSession = Depends(get_db)):
     def rows(s):
         models = s.scalars(select(ModelIdentity).order_by(ModelIdentity.sort_order, ModelIdentity.created_at)).all()
         thumbs = {a.model_id: a for m in models if (a := store.thumbnail(s, m))}
@@ -234,7 +234,7 @@ class ModelIn(BaseModel):
 
 
 @admin_router.post("", response_model=AdminModelDetail, status_code=201)
-async def create_model(body: ModelIn, user: CurrentAdmin = Depends(site_admin), db: AsyncSession = Depends(get_db)):
+async def create_model(body: ModelIn, user: CurrentAdmin = Depends(permit("models.create")), db: AsyncSession = Depends(get_db)):
     last = await db.scalar(select(func.max(ModelIdentity.sort_order)))
     model = ModelIdentity(name=body.name, collection=body.collection, sort_order=(last or 0) + 1)
     db.add(model)
@@ -247,14 +247,14 @@ class OrderIn(BaseModel):
 
 
 @admin_router.put("/order")
-async def set_order(body: OrderIn, user: CurrentAdmin = Depends(site_admin), db: AsyncSession = Depends(get_db)):
+async def set_order(body: OrderIn, user: CurrentAdmin = Depends(permit("models.edit")), db: AsyncSession = Depends(get_db)):
     await db.run_sync(lambda s: store.reorder(s, body.ids))
     await db.commit()
     return {"ok": True}
 
 
 @admin_router.get("/{model_id}", response_model=AdminModelDetail)
-async def read_model(model_id: uuid.UUID, user: CurrentAdmin = Depends(site_admin), db: AsyncSession = Depends(get_db)):
+async def read_model(model_id: uuid.UUID, user: CurrentAdmin = Depends(permit("models.view")), db: AsyncSession = Depends(get_db)):
     return await _read(db, model_id)
 
 
@@ -269,7 +269,7 @@ class ModelPatch(BaseModel):
 
 
 @admin_router.patch("/{model_id}", response_model=AdminModelDetail)
-async def edit_model(model_id: uuid.UUID, body: ModelPatch, user: CurrentAdmin = Depends(site_admin),
+async def edit_model(model_id: uuid.UUID, body: ModelPatch, user: CurrentAdmin = Depends(permit("models.edit")),
                      db: AsyncSession = Depends(get_db)):  # fmt: skip
     def change(s):
         m = store.get(s, model_id, lock=True)
@@ -295,7 +295,7 @@ async def edit_model(model_id: uuid.UUID, body: ModelPatch, user: CurrentAdmin =
 
 @admin_router.post("/{model_id}/uploads", response_model=AdminModelDetail, status_code=202)
 async def upload(model_id: uuid.UUID, file: UploadFile = File(...), role: str = Form(...),
-                 user: CurrentAdmin = Depends(site_admin), db: AsyncSession = Depends(get_db)):  # fmt: skip
+                 user: CurrentAdmin = Depends(permit("models.edit")), db: AsyncSession = Depends(get_db)):  # fmt: skip
     """role "sheet": one sheet of one person; otherwise the view this photo shows. The views are cut out by a worker."""
     data = await validated_image(file)
 
@@ -309,7 +309,7 @@ async def upload(model_id: uuid.UUID, file: UploadFile = File(...), role: str = 
 
 
 @admin_router.post("/{model_id}/reprocess", response_model=AdminModelDetail, status_code=202)
-async def reprocess(model_id: uuid.UUID, user: CurrentAdmin = Depends(site_admin), db: AsyncSession = Depends(get_db)):
+async def reprocess(model_id: uuid.UUID, user: CurrentAdmin = Depends(permit("models.edit")), db: AsyncSession = Depends(get_db)):
     key = await _change(db, lambda s: store.reprocess(s, model_id))
     from app.workers import outbox
 
@@ -318,14 +318,14 @@ async def reprocess(model_id: uuid.UUID, user: CurrentAdmin = Depends(site_admin
 
 
 @admin_router.post("/{model_id}/draft", response_model=AdminModelDetail)
-async def start_draft(model_id: uuid.UUID, user: CurrentAdmin = Depends(site_admin), db: AsyncSession = Depends(get_db)):
+async def start_draft(model_id: uuid.UUID, user: CurrentAdmin = Depends(permit("models.edit")), db: AsyncSession = Depends(get_db)):
     """Edit the photos of an approved model: works on a copy, the approved version stays in use."""
     await _change(db, lambda s: store.ensure_draft(s, store.get(s, model_id, lock=True)))
     return await _read(db, model_id)
 
 
 @admin_router.delete("/{model_id}/draft", response_model=AdminModelDetail)
-async def discard_draft(model_id: uuid.UUID, user: CurrentAdmin = Depends(site_admin), db: AsyncSession = Depends(get_db)):
+async def discard_draft(model_id: uuid.UUID, user: CurrentAdmin = Depends(permit("models.edit")), db: AsyncSession = Depends(get_db)):
     keys = await _change(db, lambda s: store.discard_draft(s, model_id))
     await _work(store.delete_files, keys)
     return await _read(db, model_id)
@@ -356,7 +356,7 @@ class RegionsIn(BaseModel):
 
 
 @admin_router.put("/{model_id}/regions", response_model=AdminModelDetail)
-async def save_regions(model_id: uuid.UUID, body: RegionsIn, user: CurrentAdmin = Depends(site_admin),
+async def save_regions(model_id: uuid.UUID, body: RegionsIn, user: CurrentAdmin = Depends(permit("models.edit")),
                        db: AsyncSession = Depends(get_db)):  # fmt: skip
     def run(s):
         if store.get(s, model_id, lock=True).draft_version != body.draft_version:
@@ -374,7 +374,7 @@ class ApproveIn(BaseModel):
 
 
 @admin_router.post("/{model_id}/approve", response_model=AdminModelDetail)
-async def approve(model_id: uuid.UUID, body: ApproveIn, user: CurrentAdmin = Depends(site_admin),
+async def approve(model_id: uuid.UUID, body: ApproveIn, user: CurrentAdmin = Depends(permit("models.approve")),
                   db: AsyncSession = Depends(get_db)):  # fmt: skip
     if not body.same_person_confirmed:
         raise AppError("confirm_same_person", "Confirm that every view shows the same person", 422)
@@ -383,7 +383,7 @@ async def approve(model_id: uuid.UUID, body: ApproveIn, user: CurrentAdmin = Dep
 
 
 @admin_router.delete("/{model_id}/photos", response_model=AdminModelDetail)
-async def purge_photos(model_id: uuid.UUID, user: CurrentAdmin = Depends(site_admin), db: AsyncSession = Depends(get_db)):
+async def purge_photos(model_id: uuid.UUID, user: CurrentAdmin = Depends(permit("models.delete")), db: AsyncSession = Depends(get_db)):
     """Withdrawn authorisation: every photo is deleted for good. Only for an archived model."""
     keys = await _change(db, lambda s: store.purge(s, model_id))
     await _work(store.delete_files, keys)
@@ -391,7 +391,7 @@ async def purge_photos(model_id: uuid.UUID, user: CurrentAdmin = Depends(site_ad
 
 
 @admin_router.get("/{model_id}/assets/{asset_id}/image")
-async def asset_image(model_id: uuid.UUID, asset_id: uuid.UUID, user: CurrentAdmin = Depends(site_admin),
+async def asset_image(model_id: uuid.UUID, asset_id: uuid.UUID, user: CurrentAdmin = Depends(permit("models.view")),
                       db: AsyncSession = Depends(get_db)):  # fmt: skip
     asset = await db.get(ModelIdentityAsset, asset_id)
     if asset is None or asset.model_id != model_id:

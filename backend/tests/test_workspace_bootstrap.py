@@ -1,14 +1,15 @@
-from concurrent.futures import ThreadPoolExecutor
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from sqlalchemy import select, func
+from sqlalchemy import func, select
 
 from app.db.models import Member, User, Workspace
 from app.db.session import sync_session
+from app.modules.credits import ledger
 from app.scripts.create_admin import bootstrap_admin
 from app.scripts.create_workspace import ensure_workspace
-from app.modules.credits import ledger
+from tests.security_helpers import enroll
 
 
 def create_admin():
@@ -37,7 +38,8 @@ async def test_existing_admin_gets_workspace_login_without_duplicate_identity(cl
         assert ledger.balance(db,result.workspace_id) == ledger.ledger_balance(db,result.workspace_id) == 20
         assert db.scalar(select(func.count()).select_from(Member).where(Member.user_id==uid)) == 1
     login = await client.post('/v1/auth/login',json=credentials)
-    assert login.status_code == 200
+    assert login.status_code == 200 and login.json()['two_factor'] == 'enroll'  # an administrator, here too
+    secret, login = await enroll(client, login.json()['challenge'], area='/v1/auth')
     me = await client.get('/v1/auth/me',headers={'Authorization':'Bearer '+login.json()['access_token']})
     assert me.status_code == 200 and me.json()['workspace_name']=='Evolkun' and me.json()['role']=='owner' and me.json()['member_count']==1
     assert (await client.post('/v1/admin/auth/login',json=credentials)).status_code == 200

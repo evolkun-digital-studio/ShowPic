@@ -98,7 +98,7 @@ export function ModelCard({ entry }: { entry: StyleLibraryEntry }) {
   return (
     <article className="dc-card">
       <ReferenceImage entry={entry} />
-      <div className="dc-card-body"><h3>{entry.name}</h3><Link className="dc-primary mt-2" href={shootHref(undefined, entry.id)}>Use Model <ArrowUpRight size={15} aria-hidden /></Link></div>
+      <div className="dc-card-body"><h3>{entry.name}</h3><Link className="dc-primary mt-2 !min-h-9 !py-1.5" href={shootHref(undefined, entry.id)}>Use Model</Link></div>
     </article>
   );
 }

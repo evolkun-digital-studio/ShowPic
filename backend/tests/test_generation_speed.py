@@ -108,6 +108,7 @@ def test_parallel_images_per_priority(monkeypatch):
             return []
 
     monkeypatch.setattr(tasks, "ThreadPoolExecutor", Pool)
+    monkeypatch.setattr(tasks, "may_generate", lambda db, workspace_id: True)
     monkeypatch.setattr(settings, "shoot_parallel_images", 3)
     monkeypatch.setattr(settings, "shoot_parallel_images_batch", 6)
     monkeypatch.setattr(tasks.pipeline, "claim_shoot", lambda sid: True)

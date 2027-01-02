@@ -4,8 +4,9 @@ import { ADMIN_COOKIE, adminIdentity } from "@/lib/admin-server";
 export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
   const token = request.cookies.get(ADMIN_COOKIE)?.value;
-  const admin = token ? await adminIdentity(token) : null;
+  const admin = token ? await adminIdentity(token, request.headers) : null;
 
+  if (path === "/admin/invite") return NextResponse.next(); // the link itself is the proof
   if (path === "/admin/login") {
     return admin ? NextResponse.redirect(new URL("/admin", request.url)) : NextResponse.next();
   }

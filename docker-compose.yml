@@ -8,6 +8,7 @@ x-backend: &backend
   build: ./backend
   env_file: .env
   environment:
+    INTELLIGENCE_ENABLED: ${INTELLIGENCE_ENABLED:-false}
     DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql+asyncpg://studio:studio@db:5432/studio}
     SYNC_DATABASE_URL: ${DOCKER_SYNC_DATABASE_URL:-postgresql+psycopg://studio:studio@db:5432/studio}
     DB_POOL_SIZE: ${DOCKER_DB_POOL_SIZE:-10}
@@ -19,8 +20,8 @@ x-backend: &backend
     # A defined empty override deliberately keeps paid AI disabled during database validation.
     OPENAI_API_KEY: ${DOCKER_OPENAI_API_KEY-${OPENAI_API_KEY:-}}
     SKIP_DB_BOOTSTRAP: ${DOCKER_SKIP_DB_BOOTSTRAP:-0}
-    S3_ENDPOINT_INTERNAL: http://minio:9000
-    S3_ENDPOINT_PUBLIC: http://localhost:9000
+    S3_ENDPOINT_INTERNAL: ${DOCKER_S3_ENDPOINT_INTERNAL:-http://minio:9000}
+    S3_ENDPOINT_PUBLIC: ${DOCKER_S3_ENDPOINT_PUBLIC:-http://localhost:9000}
     METADATA_CLEANER_URL: http://metadata-cleaner:5000
     MLFLOW_TRACKING_URI: http://mlflow:5000  # experiment tracking (app.ml.tracking); optional for the app itself
   depends_on:
@@ -138,6 +139,26 @@ services:
       migrate: { condition: service_completed_successfully }
       metadata-cleaner: { condition: service_healthy }
 
+  # Optional intelligence never competes for a customer generation worker slot.
+  intelligence-worker:
+    <<: *backend
+    command: celery -A app.workers.celery_app worker -Q intelligence -P threads -c 1 --loglevel=INFO
+    environment:
+      INTELLIGENCE_ENABLED: ${INTELLIGENCE_ENABLED:-false}
+      DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql+asyncpg://studio:studio@db:5432/studio}
+      SYNC_DATABASE_URL: ${DOCKER_SYNC_DATABASE_URL:-postgresql+psycopg://studio:studio@db:5432/studio}
+      REDIS_URL: ${DOCKER_REDIS_URL:-redis://redis:6379/0}
+      BROKER_URL: ${DOCKER_BROKER_URL:-redis://redis:6379/1}
+      OPENAI_API_KEY: ""
+      DB_POOL_SIZE: "1"
+      DB_MAX_OVERFLOW: "0"
+      DB_SYNC_POOL_SIZE: "2"
+      DB_SYNC_MAX_OVERFLOW: "0"
+      S3_ENDPOINT_INTERNAL: http://minio:9000
+    volumes: ["./backend/app:/app/app"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
   beat:
     <<: *backend
     command: celery -A app.workers.celery_app beat --loglevel=INFO --schedule=/home/app/celerybeat-schedule
@@ -149,10 +170,14 @@ services:
       context: ./apps/web
       args:
         NEXT_PUBLIC_ASSET_BASE_URL: ${NEXT_PUBLIC_ASSET_BASE_URL:-} # public image asset base URL, baked in at build time
+        NEXT_PUBLIC_BRAND_NAME: ${NEXT_PUBLIC_BRAND_NAME:-Drapecam}
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-http://localhost:3000}
         NEXT_PUBLIC_API_URL: ""                # relative /api -> same origin
         API_INTERNAL_URL: http://api:8000      # rewrite target, baked in at build time (standalone output)
     environment:
       API_INTERNAL_URL: http://api:8000
+      NEXT_PUBLIC_BRAND_NAME: ${NEXT_PUBLIC_BRAND_NAME:-Drapecam}
+      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-http://localhost:3000}
     ports: ["3000:3000"]
     depends_on:
       api: { condition: service_healthy }

@@ -266,8 +266,13 @@ body { overscroll-behavior-y: none; }
 .blog-rich-editor a, .blog-rich-content a { color: #315D9C; text-decoration: underline; text-underline-offset: 2px; }
 .blog-rich-editor img, .blog-rich-content img { max-width: 100%; height: auto; border-radius: 12px; }
 .blog-rich-editor pre, .blog-rich-content pre { overflow-x: auto; border-radius: 10px; background: #F5F5F3; padding: 1em; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9em; }
-.blog-rich-content table { width: 100%; border-collapse: collapse; }
-.blog-rich-content :is(th, td) { border: 1px solid #E7E7E3; padding: .5em .7em; text-align: left; }
+.blog-rich-editor table, .blog-rich-content table { width: 100%; border-collapse: collapse; }
+.blog-rich-editor :is(th, td), .blog-rich-content :is(th, td) { border: 1px solid #E7E7E3; padding: .5em .7em; }
+:is(.blog-rich-editor, .blog-rich-content) :is(h4, h5, h6) { margin: 1.25em 0 .45em; font-weight: 600; }
+:is(.blog-rich-editor, .blog-rich-content) h4 { font-size: 1.1em; }
+:is(.blog-rich-editor, .blog-rich-content) h6 { font-size: .9em; }
+:is(.blog-rich-editor, .blog-rich-content) figcaption { margin-top: .5em; font-size: .85em; }
+.blog-rich-content :is(h1, h2, h3, h4, h5, h6) { scroll-margin-top: 1rem; }
 .blog-editor-focus header:first-child { opacity: .35; transition: opacity .2s ease; }
 .blog-editor-focus header:first-child:hover, .blog-editor-focus header:first-child:focus-within { opacity: 1; }
 

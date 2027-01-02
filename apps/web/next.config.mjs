@@ -27,6 +27,19 @@ const nextConfig = {
     // MAX_UPLOAD_BYTES (20 MB) so the API, not the proxy, enforces the real limit with a clean 413.
     proxyClientMaxBodySize: "25mb",
   },
+  poweredByHeader: false,
+  async headers() {
+    const headers = [
+      { key: "X-Content-Type-Options", value: "nosniff" },
+      { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+      { key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=(), payment=()" },
+      // Not a full CSP: Next.js inlines scripts, which needs nonces and dynamic rendering of every page
+      { key: "Content-Security-Policy", value: "frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com" },
+      ...(process.env.NODE_ENV === "production" ? [{ key: "Strict-Transport-Security", value: "max-age=31536000" }] : []),
+    ];
+    const noFraming = [{ key: "X-Frame-Options", value: "DENY" }, { key: "Cache-Control", value: "no-store" }];
+    return [{ source: "/:path*", headers }, { source: "/admin/:path*", headers: noFraming }];
+  },
   async rewrites() {
     return [{ source: "/api/:path*", destination: `${API_INTERNAL_URL}/:path*` }];
   },

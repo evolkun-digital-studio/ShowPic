@@ -18,6 +18,9 @@ runtime reads merge them with the seed without caching, in both API and worker p
 import io
 import json
 import re
+import threading
+from collections import OrderedDict
+from concurrent.futures import Future
 from functools import cache, lru_cache
 from pathlib import Path
 
@@ -217,16 +220,60 @@ def describe(entry: dict) -> str:
 
 
 def library_png(entry: dict | str) -> bytes:
-    """The current photo re-encoded (metadata stripped, max 2048 px), without a process-local image cache."""
+    """Current photo, metadata stripped; fresh metadata selects a bounded per-photo PNG cache."""
     return _png(entry if isinstance(entry, str) else entry["id"])
+
+
+PNG_CACHE_BYTES = 32 * 1024 * 1024
+PNG_CACHE_ENTRIES = 4
+_png_cache = OrderedDict()
+_png_cache_lock = threading.Lock()
+_png_inflight = {}
 
 
 def _png(entry_id: str) -> bytes:
     entry = get_entry(entry_id)
     if entry is None:
         raise KeyError(entry_id)
-    png, _ = imaging.reencode(original_photo(entry))
-    return png
+    file = entry["file"]
+    # Admin replacements always have a fresh immutable object key. Seed files can change during
+    # development, so also include their resolved path, size and nanosecond modification time.
+    stamp = None
+    if not file.startswith("style-library/"):
+        seed = next(e for e in _data()["entries"] if e["id"] == entry_id)
+        path = (IMAGES_DIR / seed["file"]).resolve()
+        stat = path.stat()
+        stamp = (str(path), stat.st_size, stat.st_mtime_ns)
+    key = (entry_id, file, stamp)
+    # Same-photo requests share one encoding; different photos can still encode concurrently.
+    # No database session is held here. Only encoded bytes are retained, never decoded image tensors.
+    with _png_cache_lock:
+        if key in _png_cache:
+            _png_cache.move_to_end(key)
+            return _png_cache[key]
+        pending = _png_inflight.get(key)
+        owner = pending is None
+        if owner:
+            pending = Future()
+            _png_inflight[key] = pending
+    if not owner:
+        return pending.result()
+    try:
+        png, _ = imaging.reencode(original_photo(entry))
+        with _png_cache_lock:
+            if len(png) <= PNG_CACHE_BYTES:
+                while _png_cache and (len(_png_cache) >= PNG_CACHE_ENTRIES
+                        or sum(map(len, _png_cache.values())) + len(png) > PNG_CACHE_BYTES):
+                    _png_cache.popitem(last=False)
+                _png_cache[key] = png
+        pending.set_result(png)
+        return png
+    except BaseException as error:
+        pending.set_exception(error)
+        raise
+    finally:
+        with _png_cache_lock:
+            _png_inflight.pop(key, None)
 
 
 PREVIEW_MAX_SIDE = 640  # big enough for a picker tile on a retina screen, far too small to be the editorial asset
