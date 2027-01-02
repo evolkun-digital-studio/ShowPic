@@ -1,5 +1,14 @@
 # Drapecam fashion intelligence
 
+> 2027-01-01 implementation addendum: the sections below describe the earlier runtime. Current additions
+> are documented in [continuous learning](DRAPECAM_CONTINUOUS_LEARNING.md),
+> [garment profiles](DRAPECAM_GARMENT_INTELLIGENCE.md), [source ingestion](DRAPECAM_FASHION_CRAWLER.md),
+> [styling/ranking](DRAPECAM_OUTFIT_STYLING_ENGINE.md) and [structured retrieval](DRAPECAM_FASHION_RAG.md).
+> The real Met connector is historical knowledge only; no current-fashion live trend source is operational.
+> Optional features remain disabled in the running application until separately activated. Neural garment
+> embeddings are blocked by absent reviewed weights/dependencies. Local typed styling is verified through
+> the existing unreferenced Studio White API; locked-reference clothing edits remain blocked.
+
 What the system knows about a garment and an outfit today, and what is not installed.
 
 ## Installed

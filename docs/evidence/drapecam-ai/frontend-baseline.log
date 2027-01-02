@@ -1,0 +1,651 @@
+
+> studio-web@1.0.0 test
+> node --test "tests/**/*.test.ts"
+
+TAP version 13
+# (node:82) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///app/tests/asset-url.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /app/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: assetUrl
+    # Subtest: passes absolute, protocol-relative and root-relative URLs through unchanged
+    ok 1 - passes absolute, protocol-relative and root-relative URLs through unchanged
+      ---
+      duration_ms: 3.457102
+      type: 'test'
+      ...
+    # Subtest: joins a storage key onto the base with exactly one slash
+    ok 2 - joins a storage key onto the base with exactly one slash
+      ---
+      duration_ms: 0.6848
+      type: 'test'
+      ...
+    # Subtest: returns undefined, not a broken URL, when no base is configured
+    ok 3 - returns undefined, not a broken URL, when no base is configured
+      ---
+      duration_ms: 0.3105
+      type: 'test'
+      ...
+    1..3
+ok 1 - assetUrl
+  ---
+  duration_ms: 12.30301
+  type: 'suite'
+  ...
+# (node:83) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///app/tests/auth-session.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /app/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: authenticated
+    # Subtest: valid token -> real API with bearer header, live paths
+    ok 1 - valid token -> real API with bearer header, live paths
+      ---
+      duration_ms: 149.939912
+      type: 'test'
+      ...
+    1..1
+ok 2 - authenticated
+  ---
+  duration_ms: 155.390516
+  type: 'suite'
+  ...
+# Subtest: no token
+    # Subtest: requires authentication instead of entering demo
+    ok 1 - requires authentication instead of entering demo
+      ---
+      duration_ms: 3.403702
+      type: 'test'
+      ...
+    # Subtest: different browser origin (empty storage) is unauthenticated, not demo, even if another origin has a token
+    ok 2 - different browser origin (empty storage) is unauthenticated, not demo, even if another origin has a token
+      ---
+      duration_ms: 1.427602
+      type: 'test'
+      ...
+    # Subtest: server-side (no window storage) is unauthenticated
+    ok 3 - server-side (no window storage) is unauthenticated
+      ---
+      duration_ms: 0.5056
+      type: 'test'
+      ...
+    1..3
+ok 3 - no token
+  ---
+  duration_ms: 5.966904
+  type: 'suite'
+  ...
+# Subtest: expired token
+    # Subtest: 401 clears the token and enters the session-expired state
+    ok 1 - 401 clears the token and enters the session-expired state
+      ---
+      duration_ms: 1.890702
+      type: 'test'
+      ...
+    # Subtest: background credits 401 notifies subscribers (ShootFlow re-renders) and blocks the next upload
+    ok 2 - background credits 401 notifies subscribers (ShootFlow re-renders) and blocks the next upload
+      ---
+      duration_ms: 1.413401
+      type: 'test'
+      ...
+    # Subtest: multiple simultaneous 401s cause one transition and one notification
+    ok 3 - multiple simultaneous 401s cause one transition and one notification
+      ---
+      duration_ms: 2.874202
+      type: 'test'
+      ...
+    # Subtest: a late 401 for an old token does not sign out a user who has logged in again
+    ok 4 - a late 401 for an old token does not sign out a user who has logged in again
+      ---
+      duration_ms: 7.007305
+      type: 'test'
+      ...
+    # Subtest: a 401 for a request sent without a token does not invent an expiry
+    ok 5 - a 401 for a request sent without a token does not invent an expiry
+      ---
+      duration_ms: 1.394201
+      type: 'test'
+      ...
+    # Subtest: page refresh after expiration still shows the session-expired state
+    ok 6 - page refresh after expiration still shows the session-expired state
+      ---
+      duration_ms: 1.388901
+      type: 'test'
+      ...
+    # Subtest: sign-out is unauthenticated, not expired
+    ok 7 - sign-out is unauthenticated, not expired
+      ---
+      duration_ms: 0.5511
+      type: 'test'
+      ...
+    # Subtest: another tab's change is picked up by sync()
+    ok 8 - another tab's change is picked up by sync()
+      ---
+      duration_ms: 0.472601
+      type: 'test'
+      ...
+    1..8
+ok 4 - expired token
+  ---
+  duration_ms: 18.114914
+  type: 'suite'
+  ...
+# Subtest: demo is explicit
+    # Subtest: only ?demo=1 selects demo
+    ok 1 - only ?demo=1 selects demo
+      ---
+      duration_ms: 0.691
+      type: 'test'
+      ...
+    # Subtest: explicit demo -> mock flow, whatever the session
+    ok 2 - explicit demo -> mock flow, whatever the session
+      ---
+      duration_ms: 0.4522
+      type: 'test'
+      ...
+    # Subtest: a real garment can never become a mock shoot
+    ok 3 - a real garment can never become a mock shoot
+      ---
+      duration_ms: 0.7283
+      type: 'test'
+      ...
+    # Subtest: a demo garment cannot be sent to the real back end
+    ok 4 - a demo garment cannot be sent to the real back end
+      ---
+      duration_ms: 0.3791
+      type: 'test'
+      ...
+    # Subtest: no input combination maps live mode to the demo path
+    ok 5 - no input combination maps live mode to the demo path
+      ---
+      duration_ms: 0.5973
+      type: 'test'
+      ...
+    1..5
+ok 5 - demo is explicit
+  ---
+  duration_ms: 3.427802
+  type: 'suite'
+  ...
+# Subtest: login links
+    # Subtest: returns to the page after login, without open redirects
+    ok 1 - returns to the page after login, without open redirects
+      ---
+      duration_ms: 0.7901
+      type: 'test'
+      ...
+    1..1
+ok 6 - login links
+  ---
+  duration_ms: 1.016201
+  type: 'suite'
+  ...
+# (node:89) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///app/tests/crop-editor.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /app/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: crop boxes
+    # Subtest: move without changing size and stay on the picture
+    ok 1 - move without changing size and stay on the picture
+      ---
+      duration_ms: 3.165202
+      type: 'test'
+      ...
+    # Subtest: resize from a corner while the opposite corner stays
+    ok 2 - resize from a corner while the opposite corner stays
+      ---
+      duration_ms: 1.248801
+      type: 'test'
+      ...
+    # Subtest: never turn inside out
+    ok 3 - never turn inside out
+      ---
+      duration_ms: 0.843401
+      type: 'test'
+      ...
+    # Subtest: can be drawn in any direction; a click draws nothing
+    ok 4 - can be drawn in any direction; a click draws nothing
+      ---
+      duration_ms: 1.320301
+      type: 'test'
+      ...
+    1..4
+ok 7 - crop boxes
+  ---
+  duration_ms: 17.127012
+  type: 'suite'
+  ...
+# (node:95) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///app/tests/feedback.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /app/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: written feedback
+    # Subtest: knows when the text box differs from what is saved
+    ok 1 - knows when the text box differs from what is saved
+      ---
+      duration_ms: 2.905202
+      type: 'test'
+      ...
+    # Subtest: names each kind of correction once
+    ok 2 - names each kind of correction once
+      ---
+      duration_ms: 0.6941
+      type: 'test'
+      ...
+    # Subtest: limits the box to what the server accepts, and saves unsaved text before regenerating
+    ok 3 - limits the box to what the server accepts, and saves unsaved text before regenerating
+      ---
+      duration_ms: 15.275511
+      type: 'test'
+      ...
+    1..3
+ok 8 - written feedback
+  ---
+  duration_ms: 26.75992
+  type: 'suite'
+  ...
+# Subtest: admin insights
+    # Subtest: shows nothing when the server has none, and reports a failed change
+    ok 1 - shows nothing when the server has none, and reports a failed change
+      ---
+      duration_ms: 202.470851
+      type: 'test'
+      ...
+    1..1
+ok 9 - admin insights
+  ---
+  duration_ms: 202.876852
+  type: 'suite'
+  ...
+# (node:96) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///app/tests/garment-category.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /app/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: garment category is required
+    # Subtest: refuses null instead of sending "top"
+    ok 1 - refuses null instead of sending "top"
+      ---
+      duration_ms: 8.098406
+      type: 'test'
+      ...
+    # Subtest: refuses undefined instead of sending "top"
+    ok 2 - refuses undefined instead of sending "top"
+      ---
+      duration_ms: 0.2591
+      type: 'test'
+      ...
+    # Subtest: refuses "" instead of sending "top"
+    ok 3 - refuses "" instead of sending "top"
+      ---
+      duration_ms: 0.1618
+      type: 'test'
+      ...
+    # Subtest: refuses "Shoes" instead of sending "top"
+    ok 4 - refuses "Shoes" instead of sending "top"
+      ---
+      duration_ms: 0.1516
+      type: 'test'
+      ...
+    # Subtest: sends Dress as dress, unchanged
+    ok 5 - sends Dress as dress, unchanged
+      ---
+      duration_ms: 0.3853
+      type: 'test'
+      ...
+    # Subtest: sends Top as top, unchanged
+    ok 6 - sends Top as top, unchanged
+      ---
+      duration_ms: 0.2368
+      type: 'test'
+      ...
+    # Subtest: sends Bottom as trousers, unchanged
+    ok 7 - sends Bottom as trousers, unchanged
+      ---
+      duration_ms: 0.1724
+      type: 'test'
+      ...
+    # Subtest: sends Set as other, unchanged
+    ok 8 - sends Set as other, unchanged
+      ---
+      duration_ms: 0.4285
+      type: 'test'
+      ...
+    # Subtest: sends Outerwear as jacket, unchanged
+    ok 9 - sends Outerwear as jacket, unchanged
+      ---
+      duration_ms: 0.629801
+      type: 'test'
+      ...
+    # Subtest: offers every mapped category and nothing the back end does not support
+    ok 10 - offers every mapped category and nothing the back end does not support
+      ---
+      duration_ms: 2.140002
+      type: 'test'
+      ...
+    1..10
+ok 10 - garment category is required
+  ---
+  duration_ms: 17.925214
+  type: 'suite'
+  ...
+# (node:103) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///app/tests/garment-scan.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /app/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: authoritative garment scanning
+    # Subtest: requires both VERIFIED state and an accepted decision
+    ok 1 - requires both VERIFIED state and an accepted decision
+      ---
+      duration_ms: 8.751007
+      type: 'test'
+      ...
+    # Subtest: keeps backend stages pending and exposes quality warnings
+    ok 2 - keeps backend stages pending and exposes quality warnings
+      ---
+      duration_ms: 2.414501
+      type: 'test'
+      ...
+    # Subtest: explains the detected frying pan and failures without claiming it is a garment
+    ok 3 - explains the detected frying pan and failures without claiming it is a garment
+      ---
+      duration_ms: 5.331004
+      type: 'test'
+      ...
+    # Subtest: fills detected details without inventing missing attributes
+    ok 4 - fills detected details without inventing missing attributes
+      ---
+      duration_ms: 2.485902
+      type: 'test'
+      ...
+    # Subtest: uses actual streaming stages and stops at a rejected product without polling
+    ok 5 - uses actual streaming stages and stops at a rejected product without polling
+      ---
+      duration_ms: 3.087402
+      type: 'test'
+      ...
+    # Subtest: falls back to polling and only becomes ready on a verified server decision
+    ok 6 - falls back to polling and only becomes ready on a verified server decision
+      ---
+      duration_ms: 37.400328
+      type: 'test'
+      ...
+    # Subtest: ignores an old image's result when replacement cancels an in-flight read
+    ok 7 - ignores an old image's result when replacement cancels an in-flight read
+      ---
+      duration_ms: 2.779903
+      type: 'test'
+      ...
+    # Subtest: returns a retryable failure on a transport failure or scan timeout
+    ok 8 - returns a retryable failure on a transport failure or scan timeout
+      ---
+      duration_ms: 20.937616
+      type: 'test'
+      ...
+    1..8
+ok 11 - authoritative garment scanning
+  ---
+  duration_ms: 93.03657
+  type: 'suite'
+  ...
+# (node:108) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///app/tests/locked-shoot.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /app/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: lockedShootBody
+    # Subtest: sends only the garment, the library photo, the preset and the count
+    ok 1 - sends only the garment, the library photo, the preset and the count
+      ---
+      duration_ms: 14.146811
+      type: 'test'
+      ...
+    # Subtest: never carries a customisation field, whatever the caller passes in
+    ok 2 - never carries a customisation field, whatever the caller passes in
+      ---
+      duration_ms: 0.748701
+      type: 'test'
+      ...
+    # Subtest: refuses a shoot without a library photo
+    ok 3 - refuses a shoot without a library photo
+      ---
+      duration_ms: 2.763402
+      type: 'test'
+      ...
+    1..3
+ok 12 - lockedShootBody
+  ---
+  duration_ms: 21.472716
+  type: 'suite'
+  ...
+# Subtest: selectableStyles
+    # Subtest: offers only photos the server marked compatible
+    ok 1 - offers only photos the server marked compatible
+      ---
+      duration_ms: 2.522102
+      type: 'test'
+      ...
+    # Subtest: offers nothing until the server has answered
+    ok 2 - offers nothing until the server has answered
+      ---
+      duration_ms: 0.8643
+      type: 'test'
+      ...
+    1..2
+ok 13 - selectableStyles
+  ---
+  duration_ms: 9.280606
+  type: 'suite'
+  ...
+# Subtest: /shoot customer workflow
+    # Subtest: has no model, look, camera or light customisation step
+    ok 1 - has no model, look, camera or light customisation step
+      ---
+      duration_ms: 7.067106
+      type: 'test'
+      ...
+    # Subtest: offers library photos only, no plain custom backgrounds
+    ok 2 - offers library photos only, no plain custom backgrounds
+      ---
+      duration_ms: 4.873304
+      type: 'test'
+      ...
+    # Subtest: builds every live shoot request with lockedShootBody
+    ok 3 - builds every live shoot request with lockedShootBody
+      ---
+      duration_ms: 5.396304
+      type: 'test'
+      ...
+    1..3
+ok 14 - /shoot customer workflow
+  ---
+  duration_ms: 22.898517
+  type: 'suite'
+  ...
+# (node:131) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///app/tests/model-shoot.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /app/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: modelShootBody
+    # Subtest: names the mode, the model and the photo, and never the locked mode
+    ok 1 - names the mode, the model and the photo, and never the locked mode
+      ---
+      duration_ms: 5.968705
+      type: 'test'
+      ...
+    # Subtest: needs a model and a photo
+    ok 2 - needs a model and a photo
+      ---
+      duration_ms: 1.696201
+      type: 'test'
+      ...
+    1..2
+ok 15 - modelShootBody
+  ---
+  duration_ms: 12.083609
+  type: 'suite'
+  ...
+# Subtest: reference picker
+    # Subtest: offers only photos the server allows and filters that show something
+    ok 1 - offers only photos the server allows and filters that show something
+      ---
+      duration_ms: 3.177702
+      type: 'test'
+      ...
+    1..1
+ok 16 - reference picker
+  ---
+  duration_ms: 3.503003
+  type: 'suite'
+  ...
+# Subtest: customer screens
+    # Subtest: offer two collections and no other choice about the person
+    ok 1 - offer two collections and no other choice about the person
+      ---
+      duration_ms: 20.563615
+      type: 'test'
+      ...
+    1..1
+ok 17 - customer screens
+  ---
+  duration_ms: 20.978115
+  type: 'suite'
+  ...
+# (node:132) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///app/tests/self-learning.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /app/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: saveSelfLearning
+    # Subtest: sends the wanted state with the revision it was based on, once
+    ok 1 - sends the wanted state with the revision it was based on, once
+      ---
+      duration_ms: 106.263779
+      type: 'test'
+      ...
+    # Subtest: shows the server's reason and the stored state after a stale edit
+    ok 2 - shows the server's reason and the stored state after a stale edit
+      ---
+      duration_ms: 3.240302
+      type: 'test'
+      ...
+    # Subtest: goes back to the stored state when the network fails
+    ok 3 - goes back to the stored state when the network fails
+      ---
+      duration_ms: 1.291501
+      type: 'test'
+      ...
+    # Subtest: claims no state when the stored one can't be read either
+    ok 4 - claims no state when the stored one can't be read either
+      ---
+      duration_ms: 1.342501
+      type: 'test'
+      ...
+    # Subtest: reports a failed load
+    ok 5 - reports a failed load
+      ---
+      duration_ms: 1.292701
+      type: 'test'
+      ...
+    1..5
+ok 18 - saveSelfLearning
+  ---
+  duration_ms: 117.357487
+  type: 'suite'
+  ...
+# Subtest: the admin page
+    # Subtest: has one labelled switch with the agreed helper text
+    ok 1 - has one labelled switch with the agreed helper text
+      ---
+      duration_ms: 0.8394
+      type: 'test'
+      ...
+    # Subtest: is reachable through the admin proxy and the admin navigation
+    ok 2 - is reachable through the admin proxy and the admin navigation
+      ---
+      duration_ms: 12.037009
+      type: 'test'
+      ...
+    # Subtest: says when the setting was never changed
+    ok 3 - says when the setting was never changed
+      ---
+      duration_ms: 1.174201
+      type: 'test'
+      ...
+    1..3
+ok 19 - the admin page
+  ---
+  duration_ms: 14.910111
+  type: 'suite'
+  ...
+# Subtest: toggleSignal
+    # Subtest: never holds a contradiction and can be taken back
+    ok 1 - never holds a contradiction and can be taken back
+      ---
+      duration_ms: 0.842101
+      type: 'test'
+      ...
+    1..1
+ok 20 - toggleSignal
+  ---
+  duration_ms: 1.698501
+  type: 'suite'
+  ...
+# (node:144) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///app/tests/upload-transition.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /app/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: garment upload step
+    # Subtest: puts each photo in the slot it was added to, and waits for Continue
+    ok 1 - puts each photo in the slot it was added to, and waits for Continue
+      ---
+      duration_ms: 2.639202
+      type: 'test'
+      ...
+    # Subtest: replaces only the slot it was dropped on
+    ok 2 - replaces only the slot it was dropped on
+      ---
+      duration_ms: 0.401701
+      type: 'test'
+      ...
+    # Subtest: never keeps a back without a front
+    ok 3 - never keeps a back without a front
+      ---
+      duration_ms: 0.4336
+      type: 'test'
+      ...
+    # Subtest: fills front then back when two photos are dropped on the front, ignoring extras
+    ok 4 - fills front then back when two photos are dropped on the front, ignoring extras
+      ---
+      duration_ms: 0.537401
+      type: 'test'
+      ...
+    # Subtest: swaps front and back only when both exist
+    ok 5 - swaps front and back only when both exist
+      ---
+      duration_ms: 0.44
+      type: 'test'
+      ...
+    # Subtest: promotes the back when the front is removed
+    ok 6 - promotes the back when the front is removed
+      ---
+      duration_ms: 0.372
+      type: 'test'
+      ...
+    # Subtest: continues with a front photo and a chosen type, including Bottom/pants
+    ok 7 - continues with a front photo and a chosen type, including Bottom/pants
+      ---
+      duration_ms: 0.315701
+      type: 'test'
+      ...
+    1..7
+ok 21 - garment upload step
+  ---
+  duration_ms: 7.769006
+  type: 'suite'
+  ...
+1..21
+# tests 75
+# suites 21
+# pass 75
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1651.352933

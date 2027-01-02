@@ -11,6 +11,8 @@ from app.core.errors import register_error_handlers
 from app.core.redis import async_redis
 from app.db.session import async_engine
 from app.learning.router import router as feedback_router
+from app.intelligence.router import router as intelligence_router
+from app.intelligence.customer_router import router as style_preferences_router
 from app.modules.admin.router import public_router as homepage_router
 from app.modules.admin.router import router as admin_router
 from app.modules.admin.router import workspace_router as workspace_admin_router
@@ -79,6 +81,8 @@ for r in (
     admin_auth_router,
     admin_settings_router,
     feedback_router,
+    intelligence_router,
+    style_preferences_router,
     workspace_admin_router,
     datasets_router,
     homepage_router,

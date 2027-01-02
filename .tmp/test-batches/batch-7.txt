@@ -1,0 +1,3 @@
+tests/test_intelligence_styling.py
+tests/test_learning_corrections.py
+tests/test_learning_guards.py

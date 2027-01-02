@@ -16,7 +16,8 @@ def observation(**changes):
 
 
 def details():
-    return Details.model_validate({name: [] if name in ("secondary_colours", "distinctive_design_elements") else None
+    return Details.model_validate({name: [] if name in ("secondary_colours", "distinctive_design_elements",
+                                  "aesthetic", "seasonal_suitability", "occasion_suitability", "layering_compatibility") else None
                                    for name in Details.model_fields})
 
 

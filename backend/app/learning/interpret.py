@@ -191,7 +191,7 @@ def by_rules(text: str) -> dict:
 def by_model(text: str, workspace_id) -> dict:
     from app.ai.providers import openai_provider
 
-    payload = {"feedback": text, "vocabulary": {c: list(p) for c, p in cat.CORRECTION.items()}}
+    payload = {"feedback": redact_feedback(text), "vocabulary": {c: list(p) for c, p in cat.CORRECTION.items()}}
     model, error, result = settings.feedback_model, None, None
     try:
         data, result = openai_provider.structured(
@@ -234,16 +234,32 @@ def _over_budget() -> bool:
         return _spend_today(db) >= settings.daily_ai_spend_cap_usd
 
 
+def redact_feedback(value: str) -> str:
+    """Remove contact details/links before external processing; retain the original locally for its owner."""
+    value = re.sub(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", "[REDACTED_EMAIL]", value)
+    value = re.sub(r"https?://\S+", "[REDACTED_URL]", value, flags=re.I)
+    return re.sub(r"(?<!\w)\+?\d(?:[\d ().-]{6,}\d)(?!\w)", "[REDACTED_NUMBER]", value)
+
+
 def process(feedback_id, *, final: bool = True) -> str:
     """Interpret one saved comment. The write is fenced on the revision that was read, so the result for an older
     wording can never replace a newer one, whichever job finishes last."""
+    from app.learning import runtime
     with sync_session() as db:
         row = db.get(GenerationFeedback, feedback_id)
         if row is None or row.corrections_status != "pending":
             return "skipped"
+        allowed = runtime.context(db, row.workspace_id)
+        if (not allowed or row.deleted_at is not None or row.updated_at < allowed[1].ml_consent_at
+                or row.settings_revision != allowed[0].revision):
+            return "skipped"
+        switch_revision, consent_at = allowed[0].revision, allowed[1].ml_consent_at
         revision, comment, signals, ws = row.revision, row.comment, list(row.signals), row.workspace_id
     result = interpret(comment, signals, ws, final=final)  # no connection is held during the provider call
     with sync_session() as db:
+        allowed = runtime.context(db, ws, lock=True)
+        if (not allowed or allowed[0].revision != switch_revision or allowed[1].ml_consent_at != consent_at):
+            return "skipped"
         saved = db.execute(
             update(GenerationFeedback)
             .where(GenerationFeedback.id == feedback_id, GenerationFeedback.revision == revision,

@@ -1,0 +1,18 @@
+{
+  "date": "2027-01-01",
+  "synthetic_software_test": true,
+  "test": "tests/test_online_intelligence.py::test_actual_update_checkpoint_reload_duplicate_off_and_rollback",
+  "model": "actual incremental logistic SGD",
+  "initial_untrained_probability": 0.5,
+  "after_positive_label": 0.5674611156530828,
+  "after_negative_label": 0.4912180239591605,
+  "restored_prediction": 0.5674611156530828,
+  "duplicate_did_not_create_version": true,
+  "master_off_preserved_checkpoint": true,
+  "rollback_pauses_learning": true,
+  "real_world_fashion_improvement": null,
+  "suite_result": "65 passed, 78 warnings in 36.12s",
+  "artifact": "backend/drapecam-validation.xml",
+  "actual_http_feedback_master_switch_and_rollback": true,
+  "terminal_event_records_shadow_prediction_with_learning_off": true
+}

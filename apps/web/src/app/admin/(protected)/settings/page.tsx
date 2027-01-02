@@ -67,7 +67,7 @@ export default function AdminSettingsPage() {
           <div className="min-w-0">
             <h2 id="self-learning-label" className="font-medium">Self-learning</h2>
             <p id="self-learning-help" className="mt-2 max-w-[60ch] text-sm leading-6 text-ink-soft">
-              Use eligible feedback to improve outfit styling and ranking. Turning this off returns new shoots to standard generation.
+              Use eligible feedback to improve best-shot ranking and apply fixed correction instructions. Turning this off returns new shoots to standard generation.
             </p>
           </div>
           {/* aria-disabled while saving, not disabled: a disabled button would drop the keyboard focus */}

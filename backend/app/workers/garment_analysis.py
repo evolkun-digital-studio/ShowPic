@@ -28,6 +28,14 @@ def _write(gid, run, stage, data, **fields):
             Apparel.id == gid, Apparel.status.in_(vision.ACTIVE),
             Apparel.Apparel_json["analysis_run"].astext == run,
         ).values(status=stage, Apparel_json=data, **fields))
+        if result.rowcount and stage == "VERIFIED" and settings.intelligence_enabled:
+            try:
+                with db.begin_nested():
+                    from app.workers.outbox import add
+                    add(db, job_type="intelligence.embed_garment", kwargs={"garment_id": str(gid)},
+                        queue="intelligence", logical_key=f"intelligence.embed:{gid}:{run}")
+            except Exception:
+                log.warning("Optional embedding dispatch unavailable; garment remains verified", exc_info=True)
     if not result.rowcount:
         raise RuntimeError("Analysis superseded")
     return data
@@ -35,7 +43,7 @@ def _write(gid, run, stage, data, **fields):
 
 def _infer_cached(images, workspace, details=False):
     key = "garment-analysis:" + vision.digest(json.dumps([
-        str(workspace), settings.garment_vision_model, vision.POLICY_VERSION,
+        str(workspace), settings.garment_vision_model, vision.POLICY_VERSION, "garment-profile-v1",
         details, *[vision.digest(raw) for raw in images],
     ]).encode())
     schema = vision.Verification if details else vision.Observation
@@ -145,6 +153,8 @@ def analyse(gid):
         data["timings"] = {"classification_ms": classification_ms,
                            "total_ms": round((time.perf_counter() - started) * 1000)}
         data["analysis"]["can_proceed"] = True
+        from app.intelligence.garment import profile
+        data["intelligence_profile"] = profile(data["analysis"], quality)
         _write(gid, run, "VERIFIED", data, input_quality=quality,
                clean_key=master_keys[0], category=category, signature=imaging.signature(images[0]))
         log.info("garment_scan garment=%s timings=%s", gid, data["timings"])

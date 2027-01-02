@@ -64,7 +64,7 @@ describe("the admin page", () => {
   it("has one labelled switch with the agreed helper text", () => {
     assert.equal(page.match(/role="switch"/g)?.length, 1);
     assert.match(page, />Self-learning</);
-    assert.ok(page.includes("Use eligible feedback to improve outfit styling and ranking. Turning this off returns new shoots to standard generation."));
+    assert.ok(page.includes("Use eligible feedback to improve best-shot ranking and apply fixed correction instructions. Turning this off returns new shoots to standard generation."));
   });
 
   it("is reachable through the admin proxy and the admin navigation", () => {

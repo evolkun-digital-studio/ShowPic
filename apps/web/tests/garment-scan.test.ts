@@ -1,11 +1,20 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { extractedDetails, monitorScan, rejectionMessage, scanCheck, type GarmentAnalysis, type ScanCheck } from "../src/lib/garment-scan.ts";
+import { confirmationValidationMessage, extractedDetails, monitorScan, parseColourNames, rejectionMessage, scanCheck, type GarmentAnalysis, type ScanCheck } from "../src/lib/garment-scan.ts";
 
 const accepted: GarmentAnalysis = { status: "ACCEPTED", object_detected: "Shirt", category: "upper_body",
   subcategory: "shirt", can_proceed: true, rejection_reason: null, confidence: null };
 
 describe("authoritative garment scanning", () => {
+  it("retains every colour from a multicolour scan and reports actionable confirmation errors", () => {
+    const colours = "multicolor, cream, green, pink, blue, orange, purple, black";
+    assert.deepEqual(parseColourNames(colours), colours.split(", "));
+    assert.deepEqual(parseColourNames("blue, Blue, , white "), ["blue", "white"]);
+    assert.equal(parseColourNames(Array.from({ length: 16 }, (_, i) => `colour ${i}`).join(",")).length, 16);
+    assert.throws(() => parseColourNames(Array.from({ length: 17 }, (_, i) => `colour ${i}`).join(",")), /up to 16 colour names/);
+    assert.equal(confirmationValidationMessage({ errors: [{ loc: ["body", "colour_names"], msg: "Too many colours" }] }), "Colour names: Too many colours");
+    assert.equal(confirmationValidationMessage(null), null);
+  });
   it("requires both VERIFIED state and an accepted decision", () => {
     for (const status of ["ready", "UPLOADED", "SCANNING", "CLASSIFYING", "ANALYSING", "QUALITY_CHECK", "FAILED", "NEEDS_REVIEW", "REJECTED"])
       assert.notEqual(scanCheck({ status, Apparel_json: { analysis: accepted } }).status, "ready");

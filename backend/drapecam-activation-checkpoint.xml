@@ -1,0 +1,1 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites><testsuite name="pytest" errors="0" failures="0" skipped="0" tests="1" time="8.110" timestamp="2027-01-02T07:15:29.914005+00:00" hostname="ddc906f65c19"><testcase classname="tests.test_online_intelligence" name="test_actual_update_checkpoint_reload_duplicate_off_and_rollback" time="6.488" /></testsuite></testsuites>

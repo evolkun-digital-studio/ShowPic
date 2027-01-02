@@ -1,0 +1,13 @@
+tests/test_intelligence_events.py
+tests/test_intelligence_lifecycle.py
+tests/test_fashion_sources.py
+tests/test_fashion_trends.py
+tests/test_intelligence_styling.py
+tests/test_online_intelligence.py
+tests/test_intelligence_operations.py
+tests/test_written_feedback.py
+tests/test_learning_runtime.py
+tests/test_credit_state.py
+tests/test_ledger.py
+tests/test_flow.py
+tests/test_reference_locked.py

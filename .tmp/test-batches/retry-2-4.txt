@@ -1,0 +1,6 @@
+tests/test_files.py
+tests/test_flow.py
+tests/test_garment_back.py
+tests/test_generation_speed.py
+tests/test_image_quality.py
+tests/test_intelligence_diagnostics.py

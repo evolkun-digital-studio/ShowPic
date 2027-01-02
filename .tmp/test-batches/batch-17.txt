@@ -1,0 +1,3 @@
+tests/test_tool_remove_background.py
+tests/test_training_proof_privacy.py
+tests/test_workspace_bootstrap.py

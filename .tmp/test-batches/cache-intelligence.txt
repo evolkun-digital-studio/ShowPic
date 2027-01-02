@@ -1,0 +1,17 @@
+tests/test_intelligence_events.py
+tests/test_intelligence_lifecycle.py
+tests/test_intelligence_garment.py
+tests/test_intelligence_embeddings.py
+tests/test_garment_confirmation.py
+tests/test_fashion_sources.py
+tests/test_fashion_trends.py
+tests/test_intelligence_styling.py
+tests/test_online_intelligence.py
+tests/test_style_preferences.py
+tests/test_intelligence_ratings.py
+tests/test_intelligence_diagnostics.py
+tests/test_learning_guards.py
+tests/test_training_proof_privacy.py
+tests/test_intelligence_migrations.py
+tests/test_reference_png_cache.py
+tests/test_style_library.py

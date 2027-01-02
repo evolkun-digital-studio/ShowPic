@@ -49,6 +49,7 @@ export default function SettingsPage() {
             </div>
             <MlConsentCard isOwner={me.data.role === "owner"} />
             <TrainingConsentCard isOwner={me.data.role === "owner"} />
+            <StylePreferencesCard isOwner={me.data.role === "owner"} />
           </>
         )}
       </div>
@@ -64,7 +65,10 @@ function MlConsentCard({ isOwner }: { isOwner: boolean }) {
     mutationFn: (on: boolean) => api.setMlConsent(on),
     onSuccess: (data) => {
       qc.setQueryData<MlConsent>(["ml-consent"], data);
-      return qc.invalidateQueries({ queryKey: ["training-consent"] }); // it ends with this one
+      return Promise.all([
+        qc.invalidateQueries({ queryKey: ["training-consent"] }),
+        qc.invalidateQueries({ queryKey: ["style-preferences"] }),
+      ]);
     },
   });
   const on = consent.data?.ml_consent ?? false;
@@ -127,6 +131,41 @@ function TrainingConsentCard({ isOwner }: { isOwner: boolean }) {
 }
 
 /** label: id prefix of the "-label" and "-help" texts that name and describe the switch. */
+function StylePreferencesCard({ isOwner }: { isOwner: boolean }) {
+  const qc = useQueryClient();
+  const preferences = useQuery({ queryKey: ["style-preferences"], queryFn: api.stylePreferences, retry: false });
+  const save = useMutation({
+    mutationFn: ({ enabled, colors }: { enabled: boolean; colors: string[] }) =>
+      api.setStylePreferences(enabled, preferences.data?.revision ?? 1, colors),
+    onSuccess: data => { qc.setQueryData(["style-preferences"], data); },
+    onError: () => { void qc.invalidateQueries({ queryKey: ["style-preferences"] }); },
+  });
+  const reset = useMutation({ mutationFn: api.deleteStylePreferences,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["style-preferences"] }) });
+  if (!preferences.data?.available) return null;
+  const on = preferences.data.enabled ?? false;
+  const colors = preferences.data.explicit?.colors ?? [];
+  const disabled = !isOwner || save.isPending || reset.isPending;
+  return <Card>
+    <div className="flex items-start justify-between gap-4">
+      <div><p id="style-preferences-label" className="text-[16px] font-semibold">Personalized styling colours</p>
+        <p id="style-preferences-help" className="mt-1 text-[14px] text-sp-text2">Use your permitted outfit feedback for eligible automatic studio styling. Your current shoot instructions always take priority. Learning consent is required.</p></div>
+      <Switch on={on} disabled={disabled} label="style-preferences" onClick={() => save.mutate({ enabled: !on, colors })} />
+    </div>
+    <label className="text-sm">Preferred supporting colour
+      <select className="mt-2 w-full rounded-lg border border-line p-2" disabled={disabled}
+        value={colors[0] ?? ""} onChange={e => save.mutate({ enabled: on, colors: e.target.value ? [e.target.value] : [] })}>
+        <option value="">Use eligible feedback</option>
+        {["black", "white", "cream", "grey", "navy", "blue", "brown", "beige", "olive", "green", "red", "pink", "purple", "yellow", "orange", "silver", "gold"].map(color => <option key={color} value={color}>{color}</option>)}
+      </select>
+    </label>
+    <p className="text-sm text-sp-text2">Eligible rated images: {preferences.data.evidence_count ?? 0}. Learned colour preferences require several distinct images.</p>
+    <button type="button" className="self-start text-sm underline disabled:opacity-40" disabled={disabled}
+      onClick={() => reset.mutate()}>Delete and reset my styling preferences</button>
+    {(save.isError || reset.isError) && <p role="alert" className="text-sm text-red-600">{(save.error ?? reset.error)?.message ?? "Could not save preferences. Please try again."}</p>}
+  </Card>;
+}
+
 function Switch({ on, disabled, label, onClick }: { on: boolean; disabled: boolean; label: string; onClick: () => void }) {
   return (
     <button

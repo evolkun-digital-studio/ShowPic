@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Image from "next/image";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -19,7 +19,8 @@ import { selectableStyles } from "@/lib/locked-shoot";
 import { modeFromSearch, type StudioMode } from "@/lib/studio-mode";
 import { loginHref, useSession } from "@/lib/use-session";
 import type { ApparelCategory, ApparelCheck, UploadedApparel } from "@/lib/types";
-import { extractedDetails, rejectionMessage, SCAN_LABEL } from "@/lib/garment-scan";
+import { extractedDetails, parseColourNames, rejectionMessage, SCAN_LABEL } from "@/lib/garment-scan";
+import { api } from "@/lib/api";
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 // Upload -> the garment is checked and analysed (Details) -> choose a compatible library photo -> generate, check
@@ -364,7 +365,7 @@ export function ShootFlow() {
     setSavingDetails(true);
     try {
       await confirmApparelDetails(apparel.id, {
-        colour_names: details.colours.split(",").map((c) => c.trim()).filter(Boolean),
+        colour_names: parseColourNames(details.colours),
         material: details.material.trim() || undefined,
         pattern: details.pattern || undefined,
         must_keep: details.mustKeep,
@@ -966,7 +967,7 @@ export function DetailsStep({ preview, warnings, details, setDetails, confirmed,
   const set = <K extends keyof Details>(key: K, value: Details[K]) => setDetails({ ...details, [key]: value });
   const addMustKeep = () => {
     const item = draft.trim();
-    if (item && !details.mustKeep.includes(item)) set("mustKeep", [...details.mustKeep, item]);
+    if (item && details.mustKeep.length < 12 && !details.mustKeep.includes(item)) set("mustKeep", [...details.mustKeep, item]);
     setDraft("");
   };
 
@@ -1033,14 +1034,14 @@ export function DetailsStep({ preview, warnings, details, setDetails, confirmed,
                   }
                 }}
               />
-              <button type="button" onClick={addMustKeep} disabled={!draft.trim()} className={cx(ghostBtn, "bg-[#F3F3F1]")}>
+              <button type="button" onClick={addMustKeep} disabled={!draft.trim() || details.mustKeep.length >= 12} className={cx(ghostBtn, "bg-[#F3F3F1]")}>
                 <Plus size={16} aria-hidden /> Add
               </button>
             </div>
           </div>
 
           <label htmlFor="d-notes" className={cx(labelCls, "mt-5")}>Notes for the photographer</label>
-          <input id="d-notes" className={fieldCls} placeholder="Worn untucked" value={details.notes}
+          <input id="d-notes" className={fieldCls} placeholder="Worn untucked" value={details.notes} maxLength={500}
             onChange={(e) => set("notes", e.target.value)} />
 
           {error && <div className="mt-5"><Problem text={error} /></div>}
@@ -1054,6 +1055,31 @@ export function ResultStep({ starting, startError, shoot, shootError, count, sum
   starting: boolean; startError: string | null; shoot?: Awaited<ReturnType<typeof getShoot>>; shootError: unknown;
   count: number; summary: string; onRetry: () => void;
 }) {
+  const qc = useQueryClient();
+  const cancelling = useRef(false);
+  const [cancelPending, setCancelPending] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const canCancel = !!shoot && !shoot.id.startsWith("mock-") && ["queued", "processing"].includes(shoot.status);
+  async function cancel() {
+    if (!shoot || !canCancel || cancelling.current) return;
+    cancelling.current = true;
+    setCancelPending(true);
+    setCancelError(null);
+    try {
+      await api.cancelShoot(shoot.id);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["studio-shoot", shoot.id] }),
+        qc.invalidateQueries({ queryKey: ["shoot", shoot.id] }),
+        qc.invalidateQueries({ queryKey: ["studio-credits"] }),
+        qc.invalidateQueries({ queryKey: ["credits"] }),
+      ]);
+    } catch (error) {
+      setCancelError(error instanceof Error ? error.message : "Could not cancel the shoot. Please try again.");
+    } finally {
+      cancelling.current = false;
+      setCancelPending(false);
+    }
+  }
   const done = shoot?.status === "done";
   const failed = shoot?.status === "failed";
   const working = !startError && !failed && !shootError && !done;
@@ -1076,6 +1102,12 @@ export function ResultStep({ starting, startError, shoot, shootError, count, sum
       {startError && <Problem text={startError} action={<button type="button" onClick={onRetry} className={solidBtn}>Try again</button>} />}
       {failed && <Problem text={shoot?.error || "The shoot failed. Your credits were returned."} action={<button type="button" onClick={onRetry} className={solidBtn}>Try again</button>} />}
       {!!shootError && <Problem text={shootError instanceof Error ? shootError.message : "Could not load the shoot."} />}
+      {canCancel && <div className="mb-6">
+        <button type="button" onClick={() => void cancel()} disabled={cancelPending} className={ghostBtn}>
+          {cancelPending ? "Cancelling…" : "Cancel shoot"}
+        </button>
+        {cancelError && <p role="alert" className="mt-2 text-sm text-red-700">{cancelError}</p>}
+      </div>}
 
       {working && (
         <div aria-busy="true" className="grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-4">

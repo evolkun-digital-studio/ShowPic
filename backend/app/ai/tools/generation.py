@@ -15,6 +15,11 @@ class TryOn(GarmentTool):
     Params = TryParams
     preserve = "Exact garment, construction, print, logos and colours."
 
+    def validate(self, shoot, params):
+        super().validate(shoot, params)
+        if params.auto_styling:
+            raise AppError('styling_unavailable', 'Use the Studio White shoot workflow for automatic styling.', 409)
+
 
 class Dress(GarmentTool):
     name, label = "dress_tryon", "Dress & gown try-on"

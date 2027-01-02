@@ -1,0 +1,3 @@
+tests/test_intelligence_styling.py
+tests/test_style_preferences.py
+tests/test_intelligence_operations.py

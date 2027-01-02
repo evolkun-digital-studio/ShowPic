@@ -9,13 +9,14 @@ import json
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.ai import imaging
 from app.core.config import settings
 from app.core.errors import AppError
 
 POLICY_VERSION = "garment-v1"
+MAX_COLOUR_NAMES = 16
 ACTIVE = ("UPLOADED", "SCANNING", "CLASSIFYING", "ANALYSING", "QUALITY_CHECK")
 TERMINAL = ("VERIFIED", "REJECTED", "NEEDS_REVIEW", "FAILED")
 TAXONOMY = {
@@ -68,7 +69,7 @@ class Observation(BaseModel):
 class Details(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     primary_colour: str | None
-    secondary_colours: list[str]
+    secondary_colours: list[str] = Field(max_length=MAX_COLOUR_NAMES - 1)
     material: str | None
     pattern: Literal["solid", "stripes", "check", "print", "logo", "other"] | None
     sleeve_length: str | None
@@ -87,12 +88,57 @@ class Details(BaseModel):
     embroidery: str | None
     fabric_texture: str | None
     distinctive_design_elements: list[str]
+    garment_length: str | None = None
+    cuffs: str | None = None
+    orientation: Literal["front", "back", "side", "detail", "unknown"] | None = None
+    aesthetic: list[str] = Field(default_factory=list, max_length=8)
+    seasonal_suitability: list[str] = Field(default_factory=list, max_length=4)
+    occasion_suitability: list[str] = Field(default_factory=list, max_length=8)
+    layering_compatibility: list[str] = Field(default_factory=list, max_length=8)
+    # Normalized image coordinates, never physical dimensions inferred from a photo.
+    logo_box: list[float] | None = Field(default=None, min_length=4, max_length=4,
+        description='Optional logo bounds in the FIRST supplied image: [left, top, right, bottom], '
+                    'normalized fractions from 0 to 1, with left < right and top < bottom. '
+                    'Never use pixel coordinates. Return null when the bounds are uncertain.')
+
+    @model_validator(mode="after")
+    def valid_logo_box(self):
+        if self.logo_box is not None:
+            x1, y1, x2, y2 = self.logo_box
+            if not (0 <= x1 < x2 <= 1 and 0 <= y1 < y2 <= 1):
+                raise ValueError("Logo box must be normalized xyxy coordinates")
+        return self
 
 
 class Verification(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     observation: Observation
     details: Details
+
+
+class _ProviderDetails(Details):
+    """An unusable optional localization is unknown, not a failed product identity scan.
+
+    Do not guess the provider's coordinate system or convert pixel/1000-unit boxes.
+    The authoritative Details schema remains strict for stored application records.
+    """
+    @field_validator('logo_box', mode='before')
+    @classmethod
+    def discard_unusable_logo_box(cls, value):
+        if value is None:
+            return None
+        if (isinstance(value, list) and len(value) == 4
+                and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in value)):
+            x1, y1, x2, y2 = value
+            if 0 <= x1 < x2 <= 1 and 0 <= y1 < y2 <= 1:
+                return value
+        return None
+
+
+class _ProviderVerification(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    observation: Observation
+    details: _ProviderDetails
 
 
 class Decision(BaseModel):
@@ -150,6 +196,8 @@ A matching shoe pair counts as one product. All supplied images must show views 
 Use uncertain / null when not visually established. A partial detail view is allowed if the first image shows
 the entire product clearly. Do not infer textile composition, invisible logos or unreadable text.
 Assess cropping, occlusion, background interference, compression and usability independently of product type.
+For logo_box use normalized fractions [left, top, right, bottom] in the FIRST image, each between 0 and 1.
+Never return pixel coordinates or coordinates on a 0-1000 scale. If uncertain, return null.
 Use only this taxonomy: """ + json.dumps(TAXONOMY)
 
 
@@ -169,7 +217,7 @@ def infer(images: list[bytes], details: bool = False):
         data, mime = imaging.provider_image(raw, 1024, "jpeg")
         content.append({"type": "input_image", "detail": "high",
                         "image_url": f"data:{mime};base64,{base64.b64encode(data).decode()}"})
-    schema = Verification if details else Observation
+    schema = _ProviderVerification if details else Observation
     response = _client(settings.openai_api_key, settings.garment_vision_timeout_seconds).responses.parse(
         model=settings.garment_vision_model, instructions=SYSTEM,
         input=[{"role": "user", "content": content}], text_format=schema, store=False,
@@ -178,7 +226,8 @@ def infer(images: list[bytes], details: bool = False):
     if response.status != "completed" or response.output_parsed is None:
         raise RuntimeError("Incomplete garment vision response")
     # Validate again even if a provider adapter supplied a Python object.
-    return schema.model_validate(response.output_parsed.model_dump())
+    authoritative_schema = Verification if details else Observation
+    return authoritative_schema.model_validate(response.output_parsed.model_dump())
 
 
 def digest(data: bytes) -> str:

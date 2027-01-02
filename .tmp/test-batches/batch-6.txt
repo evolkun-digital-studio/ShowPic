@@ -1,0 +1,3 @@
+tests/test_intelligence_lifecycle.py
+tests/test_intelligence_migrations.py
+tests/test_intelligence_ratings.py

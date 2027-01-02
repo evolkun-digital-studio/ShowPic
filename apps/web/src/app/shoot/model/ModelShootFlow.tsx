@@ -18,7 +18,7 @@ import {
 import { filterReferences, offeredFilters, usable, type ModelCollection, type ReferenceFilter } from "@/lib/model-shoot";
 import { useSession } from "@/lib/use-session";
 import type { ApparelCategory, ApparelCheck } from "@/lib/types";
-import { extractedDetails } from "@/lib/garment-scan";
+import { extractedDetails, parseColourNames } from "@/lib/garment-scan";
 import {
   BottomBar, CheckSkeleton, DetailsStep, EMPTY_DETAILS, Heading, Problem, ResultStep, Section, Segmented, SessionGate,
   ShootModeSwitch, Tile, TopBar, UploadStep, cx, ghostBtn, solidBtn, useObjectUrl, type Details,
@@ -169,7 +169,7 @@ export function ModelShootFlow() {
     setSaving(true);
     try {
       await confirmApparelDetails(garment.id, {
-        colour_names: details.colours.split(",").map((c) => c.trim()).filter(Boolean),
+        colour_names: parseColourNames(details.colours),
         material: details.material.trim() || undefined, pattern: details.pattern || undefined,
         must_keep: details.mustKeep, notes: details.notes.trim() || undefined,
       });
