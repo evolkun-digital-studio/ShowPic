@@ -6,7 +6,7 @@ import { adminFetch } from "@/lib/admin-client";
 import { intelligenceJson, intelligenceSwitches, parseObservationImport,
   type IntelligenceControls, type IntelligenceOverview, type FashionSource, type FashionTrend,
   type ShadowModel, type CrawlRun, type IntelligenceHealth, type IntelligenceJob,
-  type TrainingRun, type MasterLearning } from "@/lib/intelligence";
+  type TrainingRun, type MasterLearning, type FashionObservation } from "@/lib/intelligence";
 
 type Data = { overview: IntelligenceOverview; controls?: IntelligenceControls; sources: FashionSource[];
   models: ShadowModel[]; trends: FashionTrend[]; runs: CrawlRun[]; quality?: Quality;
@@ -32,6 +32,8 @@ export default function IntelligencePage() {
   const [independenceGroup, setIndependenceGroup] = useState("");
   const [sourceId, setSourceId] = useState("");
   const [records, setRecords] = useState("");
+  const [resultSource, setResultSource] = useState<string | null>(null);
+  const [observations, setObservations] = useState<FashionObservation[] | null>(null);
   const pending = useRef(false);
   const sequence = useRef(0);
   const invalidate = useCallback(() => { sequence.current++; }, []);
@@ -71,6 +73,19 @@ export default function IntelligencePage() {
     void read().catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not load intelligence."));
     return invalidate;
   }, [read, invalidate]);
+
+  useEffect(() => {
+    if (!resultSource) return;
+    const abort = new AbortController();
+    setObservations(null);
+    void adminFetch(`${base}/sources/${resultSource}/observations`, { signal: abort.signal })
+      .then(intelligenceJson<FashionObservation[]>).then(rows => {
+        if (!abort.signal.aborted) setObservations(rows);
+      }).catch((e: unknown) => {
+        if (!abort.signal.aborted) setError(e instanceof Error ? e.message : "Could not load crawl results.");
+      });
+    return () => abort.abort();
+  }, [resultSource, data?.sources]);
 
   async function mutate(path: string, method = "POST", body?: unknown, absolute = false) {
     if (pending.current) return;
@@ -148,10 +163,25 @@ export default function IntelligencePage() {
         {data.sources.map(source => <div key={source.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-line py-3 text-sm">
           <div><p className="font-medium">{source.name}</p><p className="text-ink-soft">{source.connector} · {source.permissions.license} · {source.enabled ? "Enabled" : "Disabled"}</p>
             <p className="text-ink-soft">Last successful crawl: {source.last_success_at ? new Date(source.last_success_at).toLocaleString() : "None"}</p></div>
-          <div className="flex gap-2"><button disabled={busy} className={button} onClick={() => void mutate(`/sources/${source.id}`, "PATCH", { enabled: !source.enabled })}>{source.enabled ? "Disable" : "Enable"}</button>
+          <div className="flex flex-wrap gap-2"><button className={button} aria-expanded={resultSource === source.id}
+              onClick={() => setResultSource(resultSource === source.id ? null : source.id)}>View results</button>
+            <button disabled={busy} className={button} onClick={() => void mutate(`/sources/${source.id}`, "PATCH", { enabled: !source.enabled })}>{source.enabled ? "Disable" : "Enable"}</button>
             {source.connector === "met_open_access" && <button className={button} disabled={busy || !source.enabled || !data.controls?.flags.crawler}
               onClick={() => void mutate(`/sources/${source.id}/crawl`)}>Queue crawl</button>}</div>
         </div>)}
+        {resultSource && <section aria-label="Crawl results" className="space-y-3 rounded-md border border-line p-4 text-sm">
+          <h2 className="font-medium">Crawl results · {data.sources.find(s => s.id === resultSource)?.name}</h2>
+          <p className="text-ink-soft">Latest 100 stored observations. Historical records and test fixtures do not establish current trends. Collecting records does not train a model.</p>
+          {observations === null && <p role="status">Loading crawl results…</p>}
+          {observations?.length === 0 && <p>No observations have been stored for this source.</p>}
+          {observations?.map(observation => <article key={observation.id} className="space-y-1 border-t border-line pt-3">
+            <p className="font-medium">Record {observation.external_id} · {observation.fixture ? "Test fixture" : observation.historical ? "Historical metadata" : "Source observation"}</p>
+            {observation.attributes.components.map((component, index) => <p key={index}>{component.category.replaceAll("_", " ")} · Colour: {component.color ?? "Unknown"} · Fit: {component.fit ?? "Unknown"}</p>)}
+            <p className="text-ink-soft">Collected {new Date(observation.collected_at).toLocaleString()}</p>
+            <a href={observation.source_url} target="_blank" rel="noopener noreferrer" className="underline">Open original source</a>
+            <details><summary className="cursor-pointer">View stored JSON</summary><pre className="mt-2 overflow-auto rounded bg-stone-50 p-3 text-xs">{JSON.stringify(observation, null, 2)}</pre></details>
+          </article>)}
+        </section>}
         <form className="space-y-3 border-t border-line pt-5" onSubmit={e => { e.preventDefault(); void mutate("/sources", "POST", { name, connector, license, terms_url: terms, metadata_retrieval: true, independence_group: independenceGroup || null }); }}>
           <h2 className="font-medium">Register an authorized source</h2>
           <label className="block text-sm">Name<input required className={input} value={name} onChange={e => setName(e.target.value)} /></label>
@@ -173,7 +203,7 @@ export default function IntelligencePage() {
           <button disabled={busy || !sourceId} className={button}>Import observations</button>
         </form>
         <div className="space-y-2"><h2 className="font-medium">Recent crawl runs</h2>
-          {data.runs.length === 0 ? <p className="text-sm text-ink-soft">No crawl runs.</p> : data.runs.map(r => <p className="text-sm" key={r.id}>{new Date(r.started_at).toLocaleString()} · {r.status} · {r.records} new records {r.error_code && `· ${r.error_code}`}</p>)}
+          {data.runs.length === 0 ? <p className="text-sm text-ink-soft">No crawl runs.</p> : data.runs.map(r => <p className="text-sm" key={r.id}>{data.sources.find(s => s.id === r.source_id)?.name ?? "Source"} · {new Date(r.started_at).toLocaleString()} · {r.status} · {r.records < 0 ? "Record count unavailable for this older run" : `${r.records} new records`} {r.error_code && `· ${r.error_code}`}</p>)}
         </div>
       </section>}
       {tab === "Fashion Trends" && <section className="space-y-4">

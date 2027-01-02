@@ -141,6 +141,19 @@ async def sources(admin: CurrentAdmin = Depends(current_admin), db: AsyncSession
              'next_fetch_at': s.next_fetch_at} for s in rows]
 
 
+@router.get('/sources/{source_id}/observations')
+async def source_observations(source_id: uuid.UUID, admin: CurrentAdmin = Depends(current_admin),
+                              db: AsyncSession = Depends(get_db)):
+    require_enabled()
+    if await db.get(FashionSource, source_id) is None:
+        raise not_found('Fashion source')
+    rows = (await db.scalars(select(FashionObservation).where(FashionObservation.source_id == source_id)
+        .order_by(FashionObservation.collected_at.desc(), FashionObservation.id).limit(100))).all()
+    return [{'id': str(row.id), 'external_id': row.external_id, 'source_url': row.source_url,
+             'attributes': row.attributes, 'historical': row.historical, 'fixture': row.fixture,
+             'published_at': row.published_at, 'collected_at': row.collected_at} for row in rows]
+
+
 class SourcePatch(BaseModel):
     model_config = ConfigDict(extra='forbid')
     enabled: StrictBool

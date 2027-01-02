@@ -78,6 +78,15 @@ async def test_admin_import_permissions_duplicates_and_persistent_controls(clien
     assert (await client.patch(url, headers=admin, json={'enabled': True})).status_code == 200
     first = await client.post(url + '/import', headers=admin, json=batch)
     assert first.status_code == 200, first.text
+    assert first.json()['inserted'] == 1
+    assert (await client.get(url + '/observations')).status_code == 401
+    assert (await client.get(url + '/observations', headers=ordinary)).status_code == 403
+    stored = await client.get(url + '/observations', headers=admin)
+    assert stored.status_code == 200, stored.text
+    assert len(stored.json()) == 1
+    assert stored.json()[0]['external_id'] == batch['records'][0]['external_id']
+    assert stored.json()[0]['fixture'] is True
+    assert (await client.get(path + f'/sources/{uuid.uuid4()}/observations', headers=admin)).status_code == 404
     assert first.json() == {'inserted': 1, 'duplicates': 0}
     assert (await client.post(url + '/import', headers=admin, json=batch)).json() == {'inserted': 0, 'duplicates': 1}
     assert (await client.patch(url, headers=admin, json={'enabled': False})).status_code == 200
