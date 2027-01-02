@@ -5,6 +5,10 @@ RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 COPY requirements.txt requirements-nodeps.txt ./
 RUN pip install -r requirements.txt && pip install --no-deps -r requirements-nodeps.txt
+# Optional AI Intelligence encoders (CPU torch + transformers, ~1 GB). Off unless built with INTELLIGENCE=1.
+ARG INTELLIGENCE=0
+COPY requirements-intelligence.txt ./
+RUN if [ "$INTELLIGENCE" = "1" ]; then pip install -r requirements-intelligence.txt; fi
 # Bake the clothing-segmentation model into the image so it is never downloaded at runtime.
 # Importing rembg also JIT-compiles pymatting's numba functions (~50 s); keeping that cache makes it ~2 s.
 ENV U2NET_HOME=/opt/u2net NUMBA_CACHE_DIR=/opt/numba-cache

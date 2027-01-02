@@ -5,10 +5,15 @@
 # Ports 8000/9000/9001 are published for local debugging only. To share: forward port 3000 (or `ngrok http 3000`).
 
 x-backend: &backend
-  build: ./backend
+  build:
+    context: ./backend
+    args:
+      INTELLIGENCE: ${INTELLIGENCE_BUILD:-1}  # CPU torch + transformers for the local image encoders
   env_file: .env
   environment:
     INTELLIGENCE_ENABLED: ${INTELLIGENCE_ENABLED:-false}
+    # One sub-directory per encoder (dinov2/, openclip/, siglip2/, fashionclip/), mounted read-only from ./models
+    INTELLIGENCE_EMBEDDING_MODEL_DIR: /models
     DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql+asyncpg://studio:studio@db:5432/studio}
     SYNC_DATABASE_URL: ${DOCKER_SYNC_DATABASE_URL:-postgresql+psycopg://studio:studio@db:5432/studio}
     DB_POOL_SIZE: ${DOCKER_DB_POOL_SIZE:-10}
@@ -120,7 +125,8 @@ services:
     <<: *backend
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
     ports: ["8000:8000"]
-    volumes: ["./backend/app:/app/app", "./datasets:/app/datasets"]  # datasets: GET /v1/admin/datasets
+    # datasets: GET /v1/admin/datasets; models: encoder manifests for the intelligence health report
+    volumes: ["./backend/app:/app/app", "./datasets:/app/datasets", "./models:/models:ro"]
     depends_on:
       migrate: { condition: service_completed_successfully }
       metadata-cleaner: { condition: service_healthy }
@@ -155,7 +161,8 @@ services:
       DB_SYNC_POOL_SIZE: "2"
       DB_SYNC_MAX_OVERFLOW: "0"
       S3_ENDPOINT_INTERNAL: http://minio:9000
-    volumes: ["./backend/app:/app/app"]
+      INTELLIGENCE_EMBEDDING_MODEL_DIR: /models
+    volumes: ["./backend/app:/app/app", "./models:/models:ro"]
     depends_on:
       migrate: { condition: service_completed_successfully }
 

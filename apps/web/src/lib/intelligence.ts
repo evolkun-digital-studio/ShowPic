@@ -1,7 +1,9 @@
 export type IntelligenceControls = { revision: number; flags: Record<string, boolean> };
 export type IntelligenceOverview = { status: "disabled" | "available"; metrics: Record<string, number> | null;
   latest?: Record<string, string | null> };
-export type IntelligenceHealth = { components: Record<string, { status: string; detail: string }>;
+export type IntelligenceHealth = { components: Record<string, { status: string; detail: string;
+  /** Image encoders only (DINOv2, OpenCLIP, SigLIP 2, FashionCLIP). */
+  model_id?: string; revision?: string | null; dimension?: number | null; purpose?: string }>;
   services: Record<string, { status: string; queues?: string[]; last_heartbeat?: string | null; records?: number }> };
 export type IntelligenceJob = { id: string; event_type: string; status: string; attempts: number;
   last_error: string | null; retry_eligible: boolean; created_at: string };

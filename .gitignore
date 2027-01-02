@@ -21,3 +21,6 @@ apps/web/.next-dev/
 
 # dataset exports (SHOWPIC_DATASET_V1.md), never committed
 /datasets/
+
+# local image-encoder weights (app.scripts.fetch_embedding_models), ~3 GB, never committed
+/models/

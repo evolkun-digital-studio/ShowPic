@@ -110,7 +110,7 @@ def plan(entry: dict | None, collection: str, category: str | None, garment_meta
         entry_id=entry["id"], category=category, master_png=master_png, placement=p,
         base_png=_png(canvas.to_canvas(Image.fromarray(sent), p)), mask_png=None,
         prompt=prompt.build(entry, slot, views=[m.viewing_angle for m in chosen], hidden=head.state == "hidden",
-                            remove_upper_layers=layers),
+                            remove_upper_layers=layers, garment_meta=garment_meta),
         head=head, model_images=chosen, portrait=model_images[0], garment_sha256=sha256(garment_png),
         meta={
             "pipeline_version": PIPELINE_VERSION,

@@ -44,6 +44,7 @@ def _write(gid, run, stage, data, **fields):
 def _infer_cached(images, workspace, details=False):
     key = "garment-analysis:" + vision.digest(json.dumps([
         str(workspace), settings.garment_vision_model, vision.POLICY_VERSION, "garment-profile-v1",
+        "scan-prompt-2027-01-02",
         details, *[vision.digest(raw) for raw in images],
     ]).encode())
     schema = vision.Verification if details else vision.Observation

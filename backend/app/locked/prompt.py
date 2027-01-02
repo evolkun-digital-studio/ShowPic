@@ -18,7 +18,7 @@ With a physique (settings.locked_physique) the build becomes slightly more athle
 
 from app.ai import prompts
 
-PROMPT_VERSION = "locked-2026-12-30.2"
+PROMPT_VERSION = "locked-2027-01-02.1"
 
 LIBRARY = "LIBRARY PHOTOGRAPH"
 PRODUCT = "PRODUCT"
@@ -143,6 +143,51 @@ HALLUCINATION_RULES = (
 
 COMPLEMENTARY_RULE = "Every other garment, shoe and accessory already in image 1 stays exactly as it is."
 
+# Why: without it the edit keeps the outline of the garment in image 1. A cropped jacket put on a photo of a hip-length
+# jacket came back hip length: the model filled the old garment's area instead of following the product's own cut.
+SHAPE_RULE = (
+    "LENGTH AND CUT: the {product}'s own length, hemline, sleeve length and fit decide where it ends on the body - "
+    "never the garment it replaces. Do not lengthen, shorten, widen or narrow it to fill the old garment's outline."
+)
+SHORTER_RULE = (
+    "Where the old garment reached further than the {product} does, show what is underneath there: any layer worn "
+    "under it continues naturally, or the waistband and top of the lower-body garment show. Hands that sat in "
+    "pockets of the old garment below the {product}'s hem stay where they are, now in the pockets or at the "
+    "waistband of what is underneath."
+)
+# Scanned values that mean the hem sits well above where most garments of the slot end
+_SHORT_WORDS = {
+    "upper": ("crop", "waist length", "waist-length", "above the waist", "short length", "boxy short"),
+    "outer": ("crop", "waist length", "waist-length", "above the waist", "short length", "boxy short"),
+    "lower": ("short", "crop", "capri", "knee", "mini", "three-quarter", "7/8", "ankle length", "ankle-length"),
+    "full": ("mini", "short", "above the knee", "knee length", "knee-length"),
+}
+_SHAPE_FIELDS = (("garment_length", "length"), ("silhouette", "silhouette"), ("fit", "fit"),
+                 ("sleeve_length", "sleeves"), ("cuffs", "hem and cuffs"))  # fmt: skip
+
+
+def _clean(value) -> str | None:
+    """A scanned value, made safe to quote: one short line of plain words, never instructions."""
+    if not isinstance(value, str):
+        return None
+    text = " ".join(value.replace("_", " ").split())[:60].strip(" .;:")
+    return text or None
+
+
+def garment_shape(garment_meta: dict | None, slot: str, product: str = PRODUCT) -> list[str]:
+    """SHAPE_RULE, plus the scan's own reading of the garment's length and cut when it has one (Apparel_json)."""
+    analysis = (garment_meta or {}).get("analysis") or {}
+    facts = [f"{label}: {v}" for key, label in _SHAPE_FIELDS if (v := _clean(analysis.get(key)))]
+    kind = _clean(analysis.get("subcategory"))
+    lines = [SHAPE_RULE.format(product=product)]
+    if facts:
+        lines.append(f"The {product}{f' ({kind})' if kind else ''} as scanned - " + "; ".join(facts) + ".")
+    text = " ".join(_clean(analysis.get(k)) or "" for k in ("garment_length", "silhouette", "subcategory")).lower()
+    if any(word in text for word in _SHORT_WORDS.get(slot, ())):
+        short = f"The {product} is a short cut: keep it exactly that short. "
+        lines.append(short + SHORTER_RULE.format(product=product))
+    return lines
+
 SINGLE_UPPER_GARMENT_RULE = (
     "ONE UPPER-BODY GARMENT ONLY: image 1 contains a visible upper-body layer underneath the garment being "
     "replaced. Remove every visible part of all original upper-body garments before dressing the person in the "
@@ -201,8 +246,10 @@ def build(
     scene_variation: bool = False,
     physique: str | None = None,
     remove_reference_upper_layers: bool = False,
+    garment_meta: dict | None = None,
 ) -> str:
-    """physique: a PHYSIQUE_CHANGE key, None = the body stays as photographed."""
+    """physique: a PHYSIQUE_CHANGE key, None = the body stays as photographed. garment_meta: the PRODUCT's
+    Apparel_json, whose scanned length and cut reach the prompt (garment_shape)."""
     fmt = {"library": LIBRARY, "product": PRODUCT, "slot": SLOT_TEXT[slot]}
     face_part = TASK_SCENE_FACE if face_variation or face_refresh else ""
     if scene_variation:
@@ -218,7 +265,8 @@ def build(
         lines += [FACE_TASK_PHYSIQUE if physique else FACE_TASK_SCENE if scene_variation else FACE_TASK]
     complementary = SINGLE_UPPER_GARMENT_RULE if remove_reference_upper_layers else COMPLEMENTARY_RULE
     garment = GARMENT_RULES.replace("existing pose and body", "existing pose and the build described under PHYSIQUE")
-    lines += [(garment if physique else GARMENT_RULES).format(**fmt), HALLUCINATION_RULES.format(**fmt), complementary]
+    lines += [(garment if physique else GARMENT_RULES).format(**fmt), *garment_shape(garment_meta, slot)]
+    lines += [HALLUCINATION_RULES.format(**fmt), complementary]
     if physique:
         lines += [rule.format(**fmt, change=PHYSIQUE_CHANGE[physique]) for rule in PHYSIQUE_RULES]
     if face_refresh:

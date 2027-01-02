@@ -2,15 +2,15 @@
 import hashlib
 from functools import lru_cache
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import Column, Index, Integer, MetaData, String, Table, and_, cast, select
 from sqlalchemy.dialects.postgresql import insert
-from pgvector.sqlalchemy import Vector
 
 from app.core import storage
 from app.core.config import settings
 from app.db.models import Apparel, TrainingConsent
 from app.db.session import sync_session
-from app.intelligence.embeddings import Embedding, LocalVisualEncoder
+from app.intelligence.embeddings import Embedding, EmbeddingUnavailable, discover
 from app.intelligence.models import GarmentEmbedding, IntelligenceControl
 from app.learning.runtime import context
 
@@ -30,11 +30,23 @@ def ensure_space_index(db, space, dimension):
 
 
 @lru_cache(maxsize=1)
-def encoder():
-    return LocalVisualEncoder(settings.intelligence_embedding_model_dir)
+def encoders():
+    """Every reviewed local encoder (DINOv2, OpenCLIP, SigLIP 2, FashionCLIP), keyed by family. Loaded lazily."""
+    return discover(settings.intelligence_embedding_model_dir)
+
+
+def loaded_encoders():
+    """Encoders whose files verified and whose dependencies are installed: {family: (encoder, status)}."""
+    out = {}
+    for family, provider in encoders().items():
+        status = provider.status()
+        if status['status'] == 'loaded':
+            out[family] = (provider, status)
+    return out
 
 
 def extract_garment(garment_id):
+    """Embeds one verified garment with every loaded encoder; one row per model space. Returns per-family results."""
     if not settings.intelligence_enabled:
         return 'disabled'
     from app.ai.garment_analysis import require_verified
@@ -50,22 +62,29 @@ def extract_garment(garment_id):
             return 'consent_required'
         key, workspace_id, epoch, revision = garment.clean_key, garment.workspace_id, allowed[1].ml_consent_at, allowed[0].revision
         require_verified(garment)
+    # Loading checks local artifacts, never fetches weights. Absence is an honest unavailable result.
+    available = loaded_encoders()
+    if not available:
+        reasons = {family: provider.status().get('reason') for family, provider in encoders().items()}
+        return {'status': 'unavailable', 'reason': 'NO_LOCAL_ENCODER_LOADED' if not reasons else reasons}
     raw = storage.get_bytes(key)
     digest = hashlib.sha256(raw).hexdigest()
-    # Loading checks local artifacts, never fetches weights. Absence is an honest unavailable result.
-    from app.intelligence.embeddings import EmbeddingUnavailable
-    try:
-        provider = encoder()
-        status = provider.status()
-        if status['status'] != 'loaded':
-            return status
-        with sync_session() as db:
-            if db.scalar(select(GarmentEmbedding.id).where(GarmentEmbedding.garment_id == garment_id,
-                    GarmentEmbedding.space == status['space'], GarmentEmbedding.content_hash == digest)):
-                return 'cached'
-        vector = provider.extract([raw])[0]
-    except EmbeddingUnavailable as exc:
-        return {'status': 'unavailable', 'reason': str(exc)}
+    results, vectors = {}, []
+    with sync_session() as db:
+        stored = set(db.scalars(select(GarmentEmbedding.space).where(GarmentEmbedding.garment_id == garment_id,
+            GarmentEmbedding.content_hash == digest)))
+    for family, (provider, status) in available.items():
+        if status['space'] in stored:
+            results[family] = 'cached'
+            continue
+        try:
+            vectors.append(provider.extract([raw])[0])
+            results[family] = 'stored'
+        except EmbeddingUnavailable as exc:
+            results[family] = f'unavailable:{exc}'
+    if not vectors:
+        cached = all(r == 'cached' for r in results.values())
+        return {'status': 'cached' if cached else 'unavailable', 'models': results}
     with sync_session() as db:
         allowed = context(db, workspace_id, lock=True)
         controls = db.get(IntelligenceControl, 1)
@@ -76,17 +95,18 @@ def extract_garment(garment_id):
                 and consent.granted_at >= epoch and allowed[1].ml_consent_at == epoch
                 and allowed[0].revision == revision and garment and garment.clean_key == key):
             return 'stale'
-        db.execute(insert(GarmentEmbedding).values(workspace_id=workspace_id, garment_id=garment_id,
-            space=vector.space, dimension=len(vector.values), content_hash=digest,
-            vector=list(vector.values)).on_conflict_do_nothing(constraint='uq_garment_embedding_asset_space'))
-        # Exact filtered retrieval still works if the deployment reserves index DDL for administrators.
-        try:
-            with db.begin_nested():
-                ensure_space_index(db, vector.space, len(vector.values))
-        except Exception:
-            import logging
-            logging.getLogger(__name__).warning('Per-space ANN index unavailable; exact tenant-space filtering remains active')
-    return 'stored'
+        for vector in vectors:
+            db.execute(insert(GarmentEmbedding).values(workspace_id=workspace_id, garment_id=garment_id,
+                space=vector.space, dimension=len(vector.values), content_hash=digest,
+                vector=list(vector.values)).on_conflict_do_nothing(constraint='uq_garment_embedding_asset_space'))
+            # Exact filtered retrieval still works if the deployment reserves index DDL for administrators.
+            try:
+                with db.begin_nested():
+                    ensure_space_index(db, vector.space, len(vector.values))
+            except Exception:
+                import logging
+                logging.getLogger(__name__).warning('Per-space ANN index unavailable; exact tenant-space filtering remains active')
+    return {'status': 'stored', 'models': results}
 
 
 def find_similar_garments(db, workspace_id, query: Embedding, *, category=None, limit=10):

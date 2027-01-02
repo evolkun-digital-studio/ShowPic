@@ -1,15 +1,14 @@
 """Bounded administrator operations; existing consumers enforce consent again at execution."""
 import asyncio
 import importlib.util
-import json
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 from sqlalchemy import func, select, text
 
 from app.core.config import settings
 from app.core.errors import AppError
 from app.db.models import Apparel, LearningRun, LearningSettings, Workspace
+from app.intelligence.embeddings import MODELS, discover, read_manifest
 from app.intelligence.events import default_flags
 from app.intelligence.fashion_models import FashionSource
 from app.intelligence.learning_models import LearningCheckpoint
@@ -29,23 +28,25 @@ async def health(db):
     vector = await db.scalar(text("SELECT extversion FROM pg_extension WHERE extname = 'vector'"))
     await db.commit()  # release the scarce database connection before broker checks
     components = {}
-    manifest = None
-    directory = Path(settings.intelligence_embedding_model_dir) if settings.intelligence_embedding_model_dir else None
-    if directory and (directory / 'manifest.json').is_file():
-        try:
-            manifest = json.loads((directory / 'manifest.json').read_text())
-        except (OSError, ValueError):
-            manifest = {'family': 'invalid'}
+    # Each encoder has its own reviewed directory (embeddings.discover); the API only reads manifests here; the
+    # intelligence worker loads and verifies the weights when it embeds.
+    found = await asyncio.to_thread(discover, settings.intelligence_embedding_model_dir)
     dependencies = all(importlib.util.find_spec(name) is not None for name in ('torch', 'transformers'))
-    for family, name in [('dinov2', 'DINOv2'), ('openclip', 'OpenCLIP'), ('siglip2', 'SigLIP2'), ('fashionclip', 'FashionCLIP')]:
-        status, reason = 'NOT CONFIGURED', 'No reviewed local model directory for this encoder.'
-        if manifest and manifest.get('family') == family:
+    for family, spec in MODELS.items():
+        manifest = read_manifest(found[family].directory) if family in found else None
+        status, reason = 'NOT CONFIGURED', ('No reviewed local model directory for this encoder. '
+                                            'Run app.scripts.fetch_embedding_models.')
+        if manifest:
             status, reason = ('LOADING', 'Configured; inference has not been verified in this API process.') if dependencies else (
                 'NOT INSTALLED', 'Optional torch/transformers dependencies are missing.')
-        if manifest and manifest.get('family') == family and dependencies and not flags['embedding_extraction']:
+        if manifest and dependencies and not flags['embedding_extraction']:
             status, reason = 'DISABLED', 'Embedding extraction is switched off.'
-        components[name] = {'status': status, 'detail': reason, 'inference_verified': False,
-                            'enabled': flags['embedding_extraction'], 'dependencies_installed': dependencies}
+        components[spec.label] = {'status': status, 'detail': reason, 'inference_verified': False,
+                                  'enabled': flags['embedding_extraction'], 'dependencies_installed': dependencies,
+                                  'family': family, 'model_id': (manifest or {}).get('model_id') or spec.model_id,
+                                  'revision': (manifest or {}).get('revision'),
+                                  'dimension': (manifest or {}).get('dimension'),
+                                  'purpose': spec.purpose}
     components['Outfit ranking model'] = {'status': 'ACTIVE' if ranking else 'INSUFFICIENT DATA',
         'detail': f'{ranking} validated active models; rule-based styling remains available.'}
     components['Online learning model'] = {'status': 'DISABLED' if not (switch and switch.enabled and flags['online_learning'])
@@ -97,13 +98,16 @@ def queue_operation(db, action):
     elif action == 'generate_embeddings':
         if not flags['embedding_extraction']:
             raise AppError('embeddings_disabled', 'Enable embedding extraction first.', 409)
-        from app.intelligence.retrieval import encoder
-        if encoder().status()['status'] != 'loaded':
+        from app.intelligence.retrieval import loaded_encoders
+        spaces = [status['space'] for _, status in loaded_encoders().values()]
+        if not spaces:
             raise AppError('encoder_unavailable', 'Configure reviewed local model files and dependencies first.', 409)
         # Candidate selection is bounded; extract_garment rechecks current consent and model-space duplicates.
+        # A garment qualifies while any loaded encoder has no vector for it yet.
+        have = select(func.count(func.distinct(GarmentEmbedding.space))).where(
+            GarmentEmbedding.garment_id == Apparel.id, GarmentEmbedding.space.in_(spaces)).scalar_subquery()
         query = select(Apparel).join(Workspace, Workspace.id == Apparel.workspace_id).where(
-            Apparel.clean_key.is_not(None), Workspace.ml_consent.is_(True),
-            ~select(GarmentEmbedding.id).where(GarmentEmbedding.garment_id == Apparel.id).exists()).limit(100)
+            Apparel.clean_key.is_not(None), Workspace.ml_consent.is_(True), have < len(spaces)).limit(100)
         for garment in db.scalars(query):
             count += int(outbox.add(db, job_type='intelligence.embed_garment', kwargs={'garment_id': str(garment.id)},
                 queue='intelligence', logical_key=f'intelligence.admin:embed:{garment.id}:{bucket}', workspace_id=garment.workspace_id))

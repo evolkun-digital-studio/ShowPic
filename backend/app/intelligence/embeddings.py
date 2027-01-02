@@ -15,6 +15,63 @@ class EmbeddingUnavailable(RuntimeError):
 
 
 @dataclass(frozen=True)
+class ModelSpec:
+    """A reviewed encoder: where app.scripts.fetch_embedding_models gets it and how its vector size is read."""
+    family: str
+    label: str
+    model_id: str
+    license: str
+    model_type: str          # transformers config.model_type the weights must declare
+    purpose: str
+
+
+# The four encoder families, each in its own embedding space (vectors are never compared across them).
+MODELS = {
+    "dinov2": ModelSpec("dinov2", "DINOv2", "facebook/dinov2-base", "apache-2.0", "dinov2",
+                        "Self-supervised visual features: texture, pattern and shape similarity."),
+    "openclip": ModelSpec("openclip", "OpenCLIP", "laion/CLIP-ViT-B-32-laion2B-s34B-b79K", "mit", "clip",
+                          "General image-text space trained on LAION-2B."),
+    # Fixed-resolution SigLIP 2 checkpoints use the SigLIP architecture (model_type "siglip"); only the NaFlex
+    # variants declare "siglip2". The weights are SigLIP 2's either way.
+    "siglip2": ModelSpec("siglip2", "SigLIP 2", "google/siglip2-base-patch16-224", "apache-2.0", "siglip",
+                         "Sigmoid-loss image-text space; strong zero-shot retrieval."),
+    "fashionclip": ModelSpec("fashionclip", "FashionCLIP", "patrickjohncyh/fashion-clip", "mit", "clip",
+                             "CLIP fine-tuned on fashion products: category, style and attribute similarity."),
+}
+
+
+def read_manifest(directory) -> dict | None:
+    """The manifest of one model directory, or None. Cheap: no checksums, no model load."""
+    path = Path(directory) / "manifest.json"
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text())
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def discover(root) -> dict[str, "LocalVisualEncoder"]:
+    """Encoders under INTELLIGENCE_EMBEDDING_MODEL_DIR, keyed by family.
+
+    The directory is either one model (it holds manifest.json) or a root with one sub-directory per model
+    (dinov2/, openclip/, siglip2/, fashionclip/). Unknown or duplicate families are ignored; each encoder still
+    verifies its own files before it loads."""
+    if not root:
+        return {}
+    base = Path(root)
+    manifest = read_manifest(base)
+    candidates = [base] if manifest else sorted(p for p in base.iterdir() if p.is_dir()) if base.is_dir() else []
+    found: dict[str, LocalVisualEncoder] = {}
+    for directory in candidates:
+        family = (read_manifest(directory) or {}).get("family")
+        if family in LocalVisualEncoder.FAMILIES and family not in found:
+            found[family] = LocalVisualEncoder(directory)
+    return found
+
+
+@dataclass(frozen=True)
 class Embedding:
     space: str
     values: tuple[float, ...]
@@ -42,7 +99,7 @@ class LocalVisualEncoder:
     manifest.json {family, model_id, revision, dimension, license, files:{name:sha256}}.
     No pickle weights, remote code, network resolution or arbitrary provider URLs.
     """
-    FAMILIES = {"dinov2", "siglip2", "openclip", "fashionclip"}
+    FAMILIES = set(MODELS)
 
     def __init__(self, directory):
         self.directory = Path(directory).resolve() if directory else None
@@ -81,7 +138,7 @@ class LocalVisualEncoder:
                                                                 trust_remote_code=False)
             loaded = AutoModel.from_pretrained(str(self.directory), local_files_only=True,
                                                trust_remote_code=False, use_safetensors=True).eval().to("cpu")
-            expected_type = {'dinov2': 'dinov2', 'siglip2': 'siglip2', 'openclip': 'clip', 'fashionclip': 'clip'}[data['family']]
+            expected_type = MODELS[data['family']].model_type
             if loaded.config.model_type != expected_type:
                 raise ValueError('Manifest family does not match the actual model architecture')
             self._model = loaded
@@ -95,7 +152,8 @@ class LocalVisualEncoder:
         try:
             with self._lock:
                 self._load()
-            return {"status": "loaded", "space": self.space, "dimension": self.manifest["dimension"],
+            return {"status": "loaded", "family": self.manifest["family"], "model_id": self.manifest["model_id"],
+                    "space": self.space, "dimension": self.manifest["dimension"],
                     "device": "cpu", "inference_verified": False}
         except EmbeddingUnavailable as exc:
             return {"status": "unavailable", "reason": str(exc), "inference_verified": False}

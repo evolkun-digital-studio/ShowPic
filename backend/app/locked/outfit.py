@@ -129,7 +129,7 @@ def _replace_once(text: str, old: str, new: str) -> str:
     return text.replace(old, new)
 
 
-def pair_prompt(single: str) -> str:
+def pair_prompt(single: str, bottom_meta: dict | None = None) -> str:
     """The top's single-garment locked prompt, extended to the bottom as image 3."""
     image2 = f"Image 2 is the {locked_prompt.PRODUCT}: a photo of the customer's garment on its own."
     text = _replace_once(single, image2, f"{image2} {BOTTOM_INPUT}")
@@ -142,6 +142,7 @@ def pair_prompt(single: str) -> str:
     bottom_rules = [
         TWO_GARMENTS,
         locked_prompt.GARMENT_RULES.format(**fmt),
+        *locked_prompt.garment_shape(bottom_meta, BOTTOM_SLOT, BOTTOM),
         locked_prompt.HALLUCINATION_RULES.format(**fmt),
         BOTTOM_FIT,
     ]
@@ -166,7 +167,7 @@ def plan_pair(
     bottom_sha = hashlib.sha256(bottom_png).hexdigest()
     return dataclasses.replace(
         lp,
-        prompt=pair_prompt(lp.prompt),
+        prompt=pair_prompt(lp.prompt, bottom_meta),
         meta={**lp.meta, "outfit": True, "bottom_sha256": bottom_sha, "bottom_slot": BOTTOM_SLOT},
     )
 

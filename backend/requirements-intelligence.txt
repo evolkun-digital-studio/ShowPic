@@ -1,0 +1,8 @@
+# Optional AI Intelligence encoders (app/intelligence/embeddings.py): DINOv2, OpenCLIP, SigLIP 2, FashionCLIP.
+# CPU-only torch from the PyTorch index (no CUDA libraries). Installed when the image is built with
+# --build-arg INTELLIGENCE=1 (docker-compose.yml does this locally). Weights are never downloaded at runtime:
+# fetch them once with `python -m app.scripts.fetch_embedding_models --out <dir>`.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.6.0+cpu
+# 4.49+ is needed for SigLIP 2 (model_type "siglip2")
+transformers==4.51.3

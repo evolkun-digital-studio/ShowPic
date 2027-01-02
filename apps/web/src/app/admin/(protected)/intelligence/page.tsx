@@ -217,7 +217,9 @@ export default function IntelligencePage() {
       {tab === "Model Registry" && <section className="space-y-4">
         {data.health && <div className="grid gap-4 sm:grid-cols-2">{Object.entries(data.health.components).map(([name, component]) =>
           <div key={name} className="rounded-md border border-line p-3 text-sm"><h2 className="font-medium">{name}</h2>
-            <p className="mt-1">{component.status}</p><p className="mt-1 text-ink-soft">{component.detail}</p></div>)}</div>}
+            <p className="mt-1">{component.status}</p><p className="mt-1 text-ink-soft">{component.detail}</p>
+            {component.model_id && <p className="mt-1 break-all text-xs text-ink-mute">{component.model_id}{component.revision ? `@${component.revision.slice(0, 8)}` : ""}{component.dimension ? ` · ${component.dimension}-d image vectors` : ""}</p>}
+            {component.purpose && <p className="mt-1 text-xs text-ink-soft">{component.purpose}</p>}</div>)}</div>}
         <p className="text-sm text-ink-soft">These models predict output acceptance from QA measurements. They do not train the image provider. Rollback restores a checkpoint and pauses further updates for that workspace.</p>
         {data.models.length === 0 && <p className="text-sm">No trained shadow models.</p>}
         {data.models.map(m => <div key={m.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-line py-3 text-sm">

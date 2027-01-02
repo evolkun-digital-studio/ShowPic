@@ -59,7 +59,8 @@ def _moment(entry: dict) -> str:
     return f"In image 1 the person has this {'; '.join(parts)}. Keep that. " if parts else ""
 
 
-def build(entry: dict, slot: str, *, views: list[str], hidden: bool, remove_upper_layers: bool) -> str:
+def build(entry: dict, slot: str, *, views: list[str], hidden: bool, remove_upper_layers: bool,
+          garment_meta: dict | None = None) -> str:
     """views: the viewing angles of the model images sent, in order."""
     if hidden:
         model_images = BACK_IMAGE if views == ["back"] else SKIN_IMAGE
@@ -69,7 +70,8 @@ def build(entry: dict, slot: str, *, views: list[str], hidden: bool, remove_uppe
     lines = [TASK.format(**fmt, model_images=model_images.format(**fmt))]
     lines += [HIDDEN] if hidden else [IDENTITY.format(**fmt)]
     lines += [HAIR.format(**fmt), SCENE.format(**fmt, moment="" if hidden else _moment(entry)), SKIN.format(**fmt)]
-    lines += [locked.GARMENT_RULES.format(**fmt), locked.HALLUCINATION_RULES.format(**fmt)]
+    lines += [locked.GARMENT_RULES.format(**fmt), *locked.garment_shape(garment_meta, slot),
+              locked.HALLUCINATION_RULES.format(**fmt)]
     lines += [locked.SINGLE_UPPER_GARMENT_RULE if remove_upper_layers else locked.COMPLEMENTARY_RULE]
     lines += [locked.PHOTO_REAL_RULES, prompts.ADULT_RULE]
     return "\n".join(lines)

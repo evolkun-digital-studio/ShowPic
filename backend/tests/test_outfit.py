@@ -186,3 +186,10 @@ async def test_bad_pairs_are_refused_before_credits(client, provider_spy):  # no
     assert r.status_code == 404
     assert provider_spy == []
     assert (await client.get("/v1/credits", headers=h)).json()["balance"] == before
+
+
+def test_pair_prompt_carries_the_bottom_length():
+    shorts = {"analysis": {"subcategory": "shorts", "garment_length": "mid-thigh shorts"}}
+    text = outfit.pair_prompt(locked_prompt.build("upper"), shorts)
+    assert f"The {outfit.BOTTOM} (shorts) as scanned" in text
+    assert f"The {outfit.BOTTOM} is a short cut" in text

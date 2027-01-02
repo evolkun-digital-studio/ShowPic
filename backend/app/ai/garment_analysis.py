@@ -198,6 +198,10 @@ the entire product clearly. Do not infer textile composition, invisible logos or
 Assess cropping, occlusion, background interference, compression and usability independently of product type.
 For logo_box use normalized fractions [left, top, right, bottom] in the FIRST image, each between 0 and 1.
 Never return pixel coordinates or coordinates on a 0-1000 scale. If uncertain, return null.
+For garment_length describe where the hem sits when worn, starting with one of: cropped (above the natural
+waist), waist length, hip length, thigh length, knee length, midi, ankle length, full length; add a few words
+if useful (e.g. "cropped, boxy"). Judge it from the garment's proportions, not from the photo's framing.
+For silhouette and fit name the cut (e.g. boxy, oversized, fitted, relaxed, straight leg, wide leg).
 Use only this taxonomy: """ + json.dumps(TAXONOMY)
 
 

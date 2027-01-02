@@ -106,6 +106,7 @@ def plan(
             scene_variation=scene,
             physique=physique,
             remove_reference_upper_layers=reference_upper_layer,
+            garment_meta=garment_meta,
         ),
         meta={
             "prompt_version": prompt.PROMPT_VERSION,

@@ -16,7 +16,7 @@ own code path: nothing in this package runs for it.
 REFERENCE_LOCKED = "REFERENCE_LOCKED"
 MODEL_IDENTITY_REFERENCE = "MODEL_IDENTITY_REFERENCE"
 MODES = (REFERENCE_LOCKED, MODEL_IDENTITY_REFERENCE)
-PIPELINE_VERSION = "identity-2026-12-31.1"
+PIPELINE_VERSION = "identity-2027-01-02.1"
 
 
 def is_identity(params: dict | None) -> bool:
