@@ -124,7 +124,8 @@ export async function createShoot(req: ShootRequest, mode: StudioMode): Promise<
     if (!preset) throw new Error("No scene presets are set up on the server.");
     // Reference-locked: the library photo is the model and the scene; only the garment changes
     const s = await api.createShoot(
-      lockedShootBody({ apparelId: req.apparelId, presetId: preset.id, styleId: req.styleId, shots: req.shots }),
+      lockedShootBody({ apparelId: req.apparelId, presetId: preset.id, styleId: req.styleId, shots: req.shots,
+        bottomApparelId: req.bottomApparelId }),
       newIdempotencyKey(),
     );
     return { shootId: s.id, status: s.status };
@@ -196,11 +197,11 @@ function fromLive(s: Shoot, apparel: { name: string; url: string | null; categor
 }
 
 /** Which library photos this garment can be generated on. Demo garments: every photo (nothing is generated). */
-export async function getReferenceCompatibility(apparelId: string, styleIds: string[]): Promise<ReferenceCompatibility[]> {
+export async function getReferenceCompatibility(apparelId: string, styleIds: string[], bottomApparelId?: string | null): Promise<ReferenceCompatibility[]> {
   if (isMock(apparelId)) {
     return styleIds.map((id) => ({ style_id: id, name: id, compatible: true, reason: null, message: null }));
   }
-  return api.referenceCompatibility(apparelId);
+  return api.referenceCompatibility(apparelId, bottomApparelId);
 }
 
 export async function getShoot(id: string): Promise<ShootResult> {

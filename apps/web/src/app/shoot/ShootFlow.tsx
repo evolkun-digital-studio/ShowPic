@@ -20,6 +20,8 @@ import { modeFromSearch, type StudioMode } from "@/lib/studio-mode";
 import { loginHref, useSession } from "@/lib/use-session";
 import type { ApparelCategory, ApparelCheck, UploadedApparel } from "@/lib/types";
 import { extractedDetails, rejectionMessage, SCAN_LABEL } from "@/lib/garment-scan";
+import { canAddBottom } from "@/lib/outfit";
+import { BottomPicker, BottomStatus, useBottom } from "./BottomPiece";
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 // Upload -> the garment is checked and analysed (Details) -> choose a compatible library photo -> generate, check
@@ -219,6 +221,10 @@ export function ShootFlow() {
   const scanAbort = useRef<AbortController | null>(null);
   const uploading = useRef(false);
   useEffect(() => () => { uploadRun.current++; scanAbort.current?.abort(); }, []);
+  // optional bottom worn with a top, hoodie, sweatshirt or jacket (./BottomPiece.tsx): both garments change
+  const bottom = useBottom(mode);
+  const bottomFileUrl = useObjectUrl(bottom.file);
+  const withBottom = canAddBottom(category);
 
   // 2 · details (optional: confirmed colours, pattern, material, must-keep items and notes)
   const [details, setDetails] = useState<Details>(EMPTY_DETAILS);
@@ -261,9 +267,9 @@ export function ShootFlow() {
 
   // Which library photos this garment can be generated on (refused pairs never cost a credit or a provider call)
   const compat = useQuery({
-    queryKey: ["reference-compatibility", apparel?.id, libraryPhotos.map((p) => p.styleId).join(",")],
-    queryFn: () => getReferenceCompatibility(apparel!.id, libraryPhotos.map((p) => p.styleId)),
-    enabled: !!apparel && check?.status === "ready",
+    queryKey: ["reference-compatibility", apparel?.id, bottom.id, libraryPhotos.map((p) => p.styleId).join(",")],
+    queryFn: () => getReferenceCompatibility(apparel!.id, libraryPhotos.map((p) => p.styleId), bottom.id),
+    enabled: !!apparel && check?.status === "ready" && bottom.canContinue,
     staleTime: Infinity,
   });
   const selectable = selectableStyles(libraryPhotos.map((p) => p.styleId), compat.data);
@@ -380,7 +386,7 @@ export function ShootFlow() {
   }
 
   async function generate() {
-    if (!apparel || !category || !photo || !selectable.has(photo.styleId)) return;
+    if (!apparel || !category || !photo || !selectable.has(photo.styleId) || !bottom.canContinue) return;
     setStartError(null);
     setStarting(true);
     setShootId(null);
@@ -390,6 +396,7 @@ export function ShootFlow() {
         apparelId: apparel.id, apparelUrl: apparel.url, apparelName: apparel.name, category,
         modelName: "Library model", scene: photo.group === "studio" ? "Studio" : "Street", shots: count,
         tool: "try-on", presetSlug: photo.preset, styleId: photo.styleId, sceneLabel: photo.label,
+        bottomApparelId: bottom.id,
       }, mode);
       setShootId(id);
     } catch (e) {
@@ -407,12 +414,13 @@ export function ShootFlow() {
     setStep(0); setPreview(null); setApparel(null); setCheck(null); setShootId(null); setStartError(null);
     setDetails(EMPTY_DETAILS); setConfirmed(false); setDetailsError(null);
     setPhotoId(null);
+    bottom.reset();
     window.history.replaceState(null, "", demo ? "/shoot?demo=1" : "/shoot");
   }
 
   const ready = check?.status === "ready";
   const canContinue =
-    step === 1 ? ready : step === 2 ? ready && !!photo && selectable.has(photo.styleId) && !lowCredits : false;
+    step === 1 ? ready : step === 2 ? ready && bottom.canContinue && !!photo && selectable.has(photo.styleId) && !lowCredits : false;
 
   const summary = photo ? `${photo.label} · ${count} photo${count > 1 ? "s" : ""}` : "";
 
@@ -446,11 +454,18 @@ export function ShootFlow() {
             onPlace={placePhotos}
             onRemove={(side) => setPhotos(removeUploadPhoto(photos, side))}
             onSwap={() => setPhotos(swapUploadPhotos(photos))}
-            onContinue={() => { if (photos.front) void handleFile(photos.front, photos.back); }}
+            onContinue={() => {
+              if (!photos.front) return;
+              if (withBottom) void bottom.start(); else bottom.remove();
+              void handleFile(photos.front, photos.back);
+            }}
             error={uploadError}
+            extra={withBottom && <BottomPicker bottom={bottom} fileUrl={bottomFileUrl} />}
           />
           </div>
         )}
+
+        {(step === 1 || step === 2) && <BottomStatus bottom={bottom} />}
 
         {step === 1 && (
           !ready ? (
@@ -711,11 +726,13 @@ export function useObjectUrl(file: File | null): string | null {
 
 type Side = "front" | "back";
 
-export function UploadStep({ category, setCategory, photos, frontUrl, backUrl, onPlace, onRemove, onSwap, onContinue, error }: {
+export function UploadStep({ category, setCategory, photos, frontUrl, backUrl, onPlace, onRemove, onSwap, onContinue, error, extra }: {
   category: ApparelCategory | null; setCategory: (c: ApparelCategory) => void;
   photos: UploadPhotos<File>; frontUrl: string | null; backUrl: string | null;
   onPlace: (side: Side, files: File[]) => void; onRemove: (side: Side) => void; onSwap: () => void;
   onContinue: () => void; error: string | null;
+  /** Optional section under the photos (the bottom, ./BottomPiece.tsx). */
+  extra?: React.ReactNode;
 }) {
   const both = !!photos.front && !!photos.back;
   const status = !category
@@ -754,6 +771,8 @@ export function UploadStep({ category, setCategory, photos, frontUrl, backUrl, o
               </button>
             )}
           </div>
+
+          {extra}
 
           {error && <div className="mt-5"><Problem text={error} /></div>}
 

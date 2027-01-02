@@ -308,8 +308,9 @@ export const api = {
   shoot: (id: string) => request<Shoot>(`/v1/shoots/${id}`),
   /** Reference-locked shoots only (lib/locked-shoot.ts builds the body): no look, camera or light fields. */
   createShoot: (d: LockedShootBody | ModelShootBody, idempotencyKey: string) => post<Shoot>("/v1/shoots", d, { idempotencyKey }),
-  referenceCompatibility: (apparelId: string) =>
-    request<ReferenceCompatibility[]>(`/v1/reference-compatibility?apparel_id=${encodeURIComponent(apparelId)}`),
+  referenceCompatibility: (apparelId: string, bottomApparelId?: string | null) =>
+    request<ReferenceCompatibility[]>(`/v1/reference-compatibility?apparel_id=${encodeURIComponent(apparelId)}${
+      bottomApparelId ? `&bottom_apparel_id=${encodeURIComponent(bottomApparelId)}` : ""}`),
   keep: (shootId: string, outputId: string) => post<Output>(`/v1/shoots/${shootId}/outputs/${outputId}/keep`),
   redo: (shootId: string, outputId: string, reason: RedoReason) =>
     post<Output>(`/v1/shoots/${shootId}/outputs/${outputId}/redo`, { reason }),

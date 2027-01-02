@@ -30,6 +30,7 @@ from app.identity import engine as identity_engine
 from app.identity import store as identity_store
 from app.locked import engine as locked_engine
 from app.learning import corrections, outcomes
+from app.locked import outfit as locked_outfit
 from app.locked import prompt as locked_prompt
 from app.modules.credits import output_credits
 from app.workers import previews
@@ -518,6 +519,10 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
             # look, camera, light, copy_look, brand model and custom text stored on the shoot are never read here,
             # so no legacy default can override the photograph.
             apparel = db.get(Apparel, shoot.Apparel_id)
+            try:  # top + bottom (app.locked.outfit): None for a single garment
+                bottom = locked_outfit.bottom_for(db, shoot)
+            except locked_engine.LockedRefused as exc:
+                raise PermanentProviderError(str(exc)) from exc
             if _spend_today(db) >= settings.daily_ai_spend_cap_usd:
                 raise PermanentProviderError("daily AI spend cap reached")
             output = db.get(Output, output_id)
@@ -529,8 +534,14 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
             style_entry = style_library.get_entry((output.generation_meta or {}).get("style_reference"))
             style_entry = style_entry or style_library.get_entry(chosen_id)
             Apparel_png, g_sig = apparel_inputs(garment_input_key(apparel, style_entry))
+            bottom_png = apparel_inputs(garment_input_key(bottom, style_entry))[0] if bottom else None
             try:
-                locked_plan = locked_engine.plan(style_entry, apparel.category, apparel.Apparel_json, Apparel_png)
+                locked_plan = (
+                    locked_outfit.plan_pair(style_entry, apparel.category, apparel.Apparel_json, Apparel_png,
+                                            bottom.category, bottom.Apparel_json, bottom_png)  # fmt: skip
+                    if bottom else
+                    locked_engine.plan(style_entry, apparel.category, apparel.Apparel_json, Apparel_png)
+                )
             except locked_engine.LockedRefused as exc:
                 raise PermanentProviderError(str(exc)) from exc
             # what the shoot was created with, read independently of the plan (QA: correct photo and garment)
@@ -539,10 +550,12 @@ def generate_output(shoot_id: uuid.UUID, output_id: uuid.UUID, lease_owner: uuid
                 apparel_inputs(shoot.source_keys[0])[0] if shoot.source_keys else b"",
             )
             sent_product, _ = sent_image(Apparel_png, settings.provider_product_max_side, "png")
-            sent_refs = []
-            image_labels = [locked_prompt.LIBRARY, locked_prompt.PRODUCT]
-            input_sizes = [image_size(locked_plan.base_png), image_size(sent_product)]
-            input_bytes = len(locked_plan.base_png) + len(sent_product)
+            # the bottom, if any, is image 3 (the provider sends the library photo, the product, then references)
+            sent_refs = [sent_image(bottom_png, settings.provider_product_max_side, "png")] if bottom else []
+            image_labels = [locked_prompt.LIBRARY, locked_prompt.PRODUCT, *([locked_outfit.BOTTOM] if bottom else [])]
+            input_sizes = [image_size(locked_plan.base_png), image_size(sent_product),
+                           *(image_size(b) for b, _ in sent_refs)]  # fmt: skip
+            input_bytes = len(locked_plan.base_png) + len(sent_product) + sum(len(b) for b, _ in sent_refs)
             input_prep_ms = int((time.perf_counter() - prep_started) * 1000)
             prompt = locked_plan.prompt
             refs_used = []

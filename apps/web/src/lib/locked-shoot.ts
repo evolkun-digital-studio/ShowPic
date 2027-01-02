@@ -4,7 +4,11 @@
 // the server also resets them if an old client does (backend app/ai/tools/base.py TryParams).
 // No imports on purpose: tests/locked-shoot.test.ts runs this file directly with node --test.
 
-export type LockedShootInput = { apparelId: string; presetId: string; styleId: string; shots: number };
+export type LockedShootInput = {
+  apparelId: string; presetId: string; styleId: string; shots: number;
+  /** Optional bottom worn with a top, hoodie, sweatshirt or jacket (lib/outfit.ts): both garments change. */
+  bottomApparelId?: string | null;
+};
 
 export type LockedShootBody = {
   Apparel_id: string;
@@ -13,6 +17,7 @@ export type LockedShootBody = {
   prompt_mode: "realistic";
   style_id: string;
   reference_locked: true;
+  bottom_apparel_id?: string;
 };
 
 export function lockedShootBody(i: LockedShootInput): LockedShootBody {
@@ -24,6 +29,7 @@ export function lockedShootBody(i: LockedShootInput): LockedShootBody {
     prompt_mode: "realistic",
     style_id: i.styleId,
     reference_locked: true,
+    ...(i.bottomApparelId ? { bottom_apparel_id: i.bottomApparelId } : {}),
   };
 }
 

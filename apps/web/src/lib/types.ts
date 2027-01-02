@@ -27,6 +27,8 @@ export type ShootRequest = {
   presetSlug?: string;
   styleId: string;
   sceneLabel?: string;
+  /** Optional bottom worn with the top (reference-locked only, lib/outfit.ts). */
+  bottomApparelId?: string | null;
 };
 
 export type ShotImage = {

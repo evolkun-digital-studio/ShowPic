@@ -35,6 +35,7 @@ from app.identity import store as identity_store
 from app.locked import preflight
 from app.modules.credits import ledger, output_credits
 from app.modules.shoots import cleaning
+from app.modules.shoots import outfit as shoot_outfit
 from app.workers import previews
 
 router = APIRouter(prefix="/v1", tags=["shoots"])
@@ -349,6 +350,7 @@ class ReferenceCompatibility(BaseModel):
 @router.get("/reference-compatibility", response_model=list[ReferenceCompatibility])
 async def reference_compatibility(
     apparel_id: uuid.UUID = Query(...),
+    bottom_apparel_id: uuid.UUID | None = Query(None),
     user: CurrentUser = Depends(current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -360,9 +362,11 @@ async def reference_compatibility(
     if not apparel or apparel.workspace_id != user.workspace_id:
         raise not_found("Apparel")
     await run_in_threadpool(require_verified, apparel, user.user_id)
+    bottom = (await shoot_outfit.load_bottom(db, user, bottom_apparel_id, apparel))[0] if bottom_apparel_id else None
     out = []
     for entry in style_library.load_library():
-        d = preflight.decide(apparel.category, apparel.Apparel_json, entry, len(apparel.source_keys))
+        d = (shoot_outfit.decide(apparel, bottom, entry) if bottom else
+             preflight.decide(apparel.category, apparel.Apparel_json, entry, len(apparel.source_keys)))
         out.append(ReferenceCompatibility(style_id=entry["id"], name=display_name(entry), compatible=d.compatible,
                                           reason=d.reason, message=d.message))  # fmt: skip
     return out
@@ -370,7 +374,7 @@ async def reference_compatibility(
 
 @router.post("/shoots", response_model=ShootOut, status_code=201)
 async def create_shoot(
-    body: ShootIn,
+    body: shoot_outfit.OutfitShootIn,
     idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=8, max_length=200),
     user: CurrentUser = Depends(current_user),
     db: AsyncSession = Depends(get_db),
@@ -401,6 +405,8 @@ async def create_shoot(
                 "incompatible_reference", decision.message, 422,
                 {"reason": decision.reason, "rules_version": decision.rules_version},
             )  # fmt: skip
+    # top + bottom (app.locked.outfit): {} for a single garment
+    outfit_params = await shoot_outfit.shoot_params(db, user, body, apparel, style_library.get_entry(body.style_id))
     model = None
     if body.generation_mode == MODEL_IDENTITY_REFERENCE:  # all refusals come before the credit hold
         model = await db.run_sync(lambda s: identity_store.available_one(s, body.model_identity_id))
@@ -435,7 +441,7 @@ async def create_shoot(
         preset_id=preset.id,
         source_keys=[(apparel.Apparel_json or {}).get("back_source_key", apparel.clean_key)
                      if preflight.view(style_library.get_entry(body.style_id) or {}) == "back" else apparel.clean_key],
-        params=body.stored_params(exclude={"Apparel_id", "num_images"}),
+        params={**body.stored_params(exclude={"Apparel_id", "num_images"}), **outfit_params},
         brand_model_id=body.brand_model_id,
         preset_snapshot={
             "garment_verification": proof,
